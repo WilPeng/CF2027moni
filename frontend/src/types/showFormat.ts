@@ -1,0 +1,329 @@
+import type { PerformanceGenerationMode } from './performance'
+
+export const showLabels = {
+  pre_show: '赛前秀',
+  team_show: '团秀',
+  x_show: 'X 秀',
+  captain_show: '队长秀',
+  pk_show: 'PK 秀'
+} as const
+
+export type ShowKind = keyof typeof showLabels
+export type SafetySource = ShowKind | 'overall'
+export interface RankSafetyRule { source: SafetySource; top: number }
+export interface MatchupSafetyRule { source: 'matchup'; compareBy: SafetySource; teamIds: string[] }
+export type SafetyRule = RankSafetyRule | MatchupSafetyRule
+export interface SafeShowTeam {
+  teamId: string
+  teamName: string | null
+  playerIds: string[]
+  reasons: Array<{ source: SafetySource; rank: number; group?: string } |
+    { source: SafetySource; opponents: Array<{ teamId: string; teamName: string }> } |
+    { source: 'team_show'; opponentTeamId: string; opponentTeamName: string }>
+}
+
+export function safetyReasonLabel(reason: SafeShowTeam['reasons'][number]) {
+  if ('opponents' in reason) return matchupSourceLabel(reason.source) + ' PK 战胜' + reason.opponents.map(team => team.teamName).join('、')
+  if ('opponentTeamName' in reason) return '团秀 PK 战胜' + reason.opponentTeamName
+  const label = reason.source === 'overall' ? '公演总榜' : showLabels[reason.source]
+  return [label, reason.group === '全场' ? null : reason.group, '第 ' + reason.rank + ' 名'].filter(Boolean).join(' · ')
+}
+
+export function matchupSourceLabel(source: SafetySource) {
+  return source === 'overall' ? '公演总分' : showLabels[source]
+}
+
+export function safetySources(shows: ShowConfig[]): SafetySource[] {
+  const enabled = shows.filter(show => show.enabled)
+  const sources: SafetySource[] = enabled.map(show => show.kind)
+  if (enabled.some(show => show.includeScore || (show.rankBonuses ?? [show.winnerBonus]).some(points => points > 0))) {
+    sources.unshift('overall')
+  }
+  return sources
+}
+
+export function matchupError(rules: MatchupSafetyRule[], teams: ShowTeam[], sources: SafetySource[], lockedSources: SafetySource[]) {
+  const validIds = new Set(teams.map(team => team.id))
+  const locked = new Set<SafetySource>(lockedSources)
+  const groups = new Set<string>()
+  for (const [index, rule] of rules.entries()) {
+    if (locked.has(rule.compareBy)) continue
+    if (!sources.includes(rule.compareBy)) return `请为第 ${index + 1} 场 PK 选择有效的比较依据。`
+    const selected = rule.teamIds.filter(Boolean)
+    if (selected.some(id => !validIds.has(id))) return `请更新第 ${index + 1} 场 PK 中已移除的队伍。`
+    if (new Set(selected).size !== selected.length) return `第 ${index + 1} 场 PK 有重复的队伍。`
+    if (selected.length !== rule.teamIds.length) continue
+    const key = JSON.stringify([rule.compareBy, ...selected.sort()])
+    if (groups.has(key)) return '同一成绩来源下，参赛队伍完全相同的 PK 只能设置一场。'
+    groups.add(key)
+  }
+  return ''
+}
+export type ShowScoreSource = 'simulated' | 'manual' | 'approval' | 'choice' | 'stage_choice'
+export type ShowVoteMode = Extract<ShowScoreSource, 'approval' | 'choice' | 'stage_choice'>
+export type RevealDigit = 0 | 1 | 2 | 3 | 4
+export type RevealPosition = RevealDigit | 'all'
+
+export const scoreSourceLabels: Record<ShowScoreSource, string> = {
+  approval: '大众评审 · 舞台赞成票',
+  choice: '大众评审 · 每人一票选选手',
+  stage_choice: '大众评审 · 每人一票选舞台',
+  simulated: '模拟成绩 · 参演者平均分',
+  manual: '管理员录入舞台分或票数'
+}
+
+export const showGameOptions: Array<{ value: PerformanceGenerationMode | 'none'; label: string }> = [
+  { value: 'none', label: '关闭' },
+  { value: 'random', label: '随机老虎机' },
+  { value: 'pointer', label: '摆动指针' },
+  { value: 'speed', label: '手速挑战' },
+  { value: 'strategy', label: '策略抉择' },
+  { value: 'reflex', label: '反应力测试' },
+  { value: 'memory', label: '记忆配对' },
+  { value: 'bomb', label: '数字炸弹' },
+  { value: 'spot_diff', label: '找不同' },
+  { value: 'math', label: '算术挑战' }
+]
+
+export interface ShowEntry {
+  id: string
+  teamId: string
+  name: string
+  group: string
+  songId: string | null
+  playerIds: string[]
+  score: number | null
+  allowGuests?: boolean
+}
+export type ShowLineupEntry = Omit<ShowEntry, 'id' | 'score'> & { id?: string }
+export type ShowLineupMode = 'cast' | 'songs'
+export interface ShowLineup {
+  castEditable: boolean
+  songsEditable: boolean
+  captainTeamId: string | null
+  revision: number
+  shows: Array<{ kind: ShowKind; scoreSource: ShowScoreSource; stageCount?: number; locked: boolean; entries: Array<ShowLineupEntry & { id: string }> }>
+  teams: ShowTeam[]
+  songs: Array<{ id: string; name: string }>
+}
+
+export interface ShowConfig {
+  kind: ShowKind
+  enabled: boolean
+  scoreSource: ShowScoreSource
+  includeScore: boolean
+  winnerBonus: number
+  rankBonuses?: number[]
+  abstainRange?: { min: number; max: number }
+  abstainRate?: number
+  gameMode?: PerformanceGenerationMode | 'none' | null
+  filmEnabled?: boolean
+  teamRankBy?: 'best' | 'total'
+  tieAward: 'all' | 'none'
+  stageCount?: number
+  entries: ShowEntry[]
+}
+
+export interface ShowTeam {
+  id: string
+  name: string
+  songId: string | null
+  players: Array<{ id: string; name: string }>
+}
+
+export interface ScheduledStage {
+  id: string
+  name: string
+  group: string
+  teamName?: string
+  songName?: string | null
+  gameMode?: PerformanceGenerationMode | 'none' | null
+  gameOpen?: boolean
+}
+
+export interface StageFilm {
+  heading: string
+  scenes: Array<{ label: string; text: string }>
+}
+
+export interface ScoreVisibility {
+  display: string
+  digits: RevealDigit[]
+  complete: boolean
+  startsAt?: Partial<Record<RevealDigit, number>>
+}
+
+export interface ScoreReveal {
+  kind: ShowKind
+  targetId: string
+  digits: RevealDigit[]
+  full: boolean
+  startsAt?: Partial<Record<RevealDigit, number>>
+}
+
+export interface StageRatingReveal {
+  stageId: string
+  playerIds: string[]
+}
+
+export interface StageMemberResult {
+  playerId: string
+  playerName: string
+  teamId?: string
+  teamName?: string
+  playerScore: number | null
+  stageRating: string | null
+  stageRatingText?: string | null
+  ratingAvailable?: boolean
+  ratingRoll?: number | null
+  ratingFaces?: { a: number; b: number; c: number; d: number }
+  ratingMainAttr?: string
+  ratingMainBase?: number
+  ratingDifficulty?: number
+  ratingRisk?: number
+  ratingExcess?: number
+  ratingDeficit?: number
+  performanceValue: number | null
+  targetId?: string
+  votes?: number | null
+  voteRank?: number | null
+  voteProbability?: number | null
+  voteWeight?: number | null
+  weightBreakdown?: {
+    attributes: number
+    performance: number
+    game: number
+    gameSource?: string
+  } | null
+  visibility?: ScoreVisibility
+}
+
+export interface ScoredStage extends ScheduledStage {
+  teamId: string
+  teamRating?: string | null
+  rank: number | null
+  score: number | null
+  scorePoints: number | null
+  bonusPoints: number | null
+  votes?: number | null
+  voteProbability?: number | null
+  voteWeight?: number | null
+  approvalBreakdown?: {
+    avgCharmPerf: number
+    maxCharmPerf: number
+    teamWeight: number
+    globalMaxCharmPerf: number
+  } | null
+  visibility?: ScoreVisibility
+  film?: StageFilm | null
+  credits?: Array<{ teamId: string; teamName: string; scorePoints: number; bonusPoints: number }>
+  members: StageMemberResult[]
+}
+
+export interface ShowResult {
+  kind: ShowKind
+  label: string
+  stages: ScoredStage[]
+  scoreSource?: ShowScoreSource
+  fullyRevealed?: boolean
+  awardScope?: 'stage'
+  matrixGroups?: Array<{ group: string; mode: ShowVoteMode; stageId?: string }>
+  teamAwards?: Array<{ group: string; teamId: string; teamName: string; rank: number; score: number; bonusPoints: number; stageId: string }>
+}
+
+export interface ShowVoteMatrix {
+  roundId: string
+  group: string
+  mode: ShowVoteMode
+  stageId?: string
+  columns: Array<{
+    id: string
+    label: string
+    stageId: string
+    teamId: string
+    teamName?: string
+    playerId?: string
+    votes?: number
+    probability?: number
+    rank?: number
+  }>
+  rows: Array<{ seatNumber: number; choices: string[]; audienceId: string | null; name: string | null; age: number | null; occupation: string | null }>
+  total: number
+  page: number
+  pageSize: number
+  abstainRate?: number
+  abstentions?: number
+}
+
+export interface ShowStanding {
+  teamId: string
+  teamName: string
+  rank: number | null
+  points: number
+  breakdown: Array<{
+    kind: ShowKind
+    stageId: string
+    stageName: string
+    scorePoints: number
+    bonusPoints: number
+  }>
+}
+
+export interface ShowStandingColumn {
+  kind: ShowKind
+  label: string
+  stageId?: string
+  songName?: string | null
+}
+
+export interface ShowFormatResult {
+  shows: ShowResult[]
+  standings: ShowStanding[]
+  scored: boolean
+}
+
+export interface LiveShowStandings {
+  standings: ShowStanding[]
+  scored: boolean
+  rankedShows: ShowKind[]
+  nextRevealAt: number | null
+}
+
+export interface AdminShowFormatState {
+  revision: number
+  shows: ShowConfig[] | null
+  result: ShowFormatResult | null
+  stageResults: ShowResult[]
+  revealed: ShowKind[]
+  openedShows?: ShowKind[]
+  scoreReveals?: ScoreReveal[]
+  ratingReveals?: StageRatingReveal[]
+  liveStandings: LiveShowStandings | null
+  standingsColumns: ShowStandingColumn[]
+  published: boolean
+  locked: boolean
+  rulesLocked: boolean
+  matchupsEditable: boolean
+  safetyRules: SafetyRule[]
+  safeTeams: SafeShowTeam[]
+  teams: ShowTeam[]
+  songs: Array<{ id: string; name: string }>
+}
+
+export interface PlayerShowFormatState {
+  schedule: Array<{ kind: ShowKind; label: string; stages: ScheduledStage[]; gameMode?: PerformanceGenerationMode | 'none' | null }>
+  shows: ShowResult[]
+  published: boolean
+  liveStandings: LiveShowStandings
+  standingsColumns: ShowStandingColumn[]
+  safeTeams: SafeShowTeam[]
+}
+
+export function defaultShows(): ShowConfig[] {
+  return (Object.keys(showLabels) as ShowKind[]).map(kind => ({
+    kind, enabled: kind === 'team_show', scoreSource: kind === 'pk_show' ? 'choice' : 'approval',
+    includeScore: kind === 'team_show', winnerBonus: 0, rankBonuses: [], abstainRange: { min: 0.05, max: 0.05 }, gameMode: 'none',
+    filmEnabled: true, teamRankBy: 'best', tieAward: 'all', entries: []
+  }))
+}
+

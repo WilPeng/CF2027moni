@@ -1,0 +1,433 @@
+<section id="sf-difficulty-preview" data-viz-composition aria-label="第 19 轮公演曲目难度试算">
+  <div id="sf-attribute-plot" data-viz-container></div>
+  <div class="viz-controls">
+    <label class="form-label">
+      评级方案
+      <select class="form-select" id="sf-rating-selection" disabled>
+        <option value="baseline">当前曲库、均值与中位数</option>
+        <option value="entry">入门候选</option>
+        <option value="standard">标准候选</option>
+        <option value="challenge">挑战候选</option>
+      </select>
+    </label>
+  </div>
+  <div id="sf-rating-plot" data-viz-container></div>
+  <p id="sf-choice-coverage" class="text-small tabular-nums" aria-live="polite"></p>
+  <script type="application/json" id="sf-config-distribution" data-viz-chart>
+    {
+      "id": "sf-attribute-distribution",
+      "title": "第 19 轮选手属性分布",
+      "description": "本机赛季 · 18 位未淘汰选手",
+      "height": 262,
+      "spec": {
+        "type": "bar",
+        "x": "属性区间",
+        "y": [
+          "Vocal",
+          "Dance",
+          "Charm"
+        ],
+        "xLabel": "属性值（点）",
+        "yLabel": "人数",
+        "showLegend": true,
+        "yDomain": [
+          0,
+          8
+        ],
+        "valueDecimals": 0
+      },
+      "columns": [
+        "属性区间",
+        "Vocal",
+        "Dance",
+        "Charm"
+      ],
+      "rows": [
+        [
+          "≤124",
+          1,
+          2,
+          0
+        ],
+        [
+          "125–174",
+          6,
+          6,
+          7
+        ],
+        [
+          "175–224",
+          7,
+          7,
+          4
+        ],
+        [
+          "225–274",
+          4,
+          2,
+          6
+        ],
+        [
+          "275–324",
+          0,
+          0,
+          1
+        ],
+        [
+          "≥325",
+          0,
+          1,
+          0
+        ]
+      ]
+    }
+  </script>
+  <script type="application/json" id="sf-config-baseline" data-viz-chart>
+    {
+      "id": "sf-rating-comparison",
+      "title": "基准对个人评级的影响",
+      "description": "曲库按 1,093 首等权。其余方案按 Vocal / Dance 主属性等权，统一 4 面骰、风险 10。",
+      "height": 310,
+      "spec": {
+        "type": "horizontalStackedBar",
+        "y": "方案",
+        "x": [
+          "S",
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "xLabel": "个人评级概率",
+        "xDomain": [
+          0,
+          1
+        ],
+        "valueFormat": {
+          "style": "percent",
+          "maximumFractionDigits": 1
+        },
+        "showLegend": true,
+        "colors": {
+          "S": "var(--chart-1)",
+          "A": "var(--chart-2)",
+          "B": "var(--chart-3)",
+          "C": "var(--chart-4)",
+          "D": "var(--chart-5)"
+        }
+      },
+      "columns": [
+        "方案",
+        "S",
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "rows": [
+        [
+          "现有曲库",
+          0.12107519230117555,
+          0.440391778852417,
+          0.2764363086564972,
+          0.16209672018988713,
+          0
+        ],
+        [
+          "均值 · 185/190",
+          0.027777777777777776,
+          0.041666666666666664,
+          0.06944444444444445,
+          0.4166666666666667,
+          0.4444444444444444
+        ],
+        [
+          "中位数 +15 · 196/196",
+          0.013888888888888888,
+          0.027777777777777776,
+          0.0763888888888889,
+          0.3194444444444444,
+          0.5625
+        ],
+        [
+          "中位数 · 181/181",
+          0.027777777777777776,
+          0.041666666666666664,
+          0.09027777777777778,
+          0.4791666666666667,
+          0.3611111111111111
+        ],
+        [
+          "中位数 −15 · 166/166",
+          0.04861111111111111,
+          0.04861111111111111,
+          0.1736111111111111,
+          0.4444444444444444,
+          0.2847222222222222
+        ],
+        [
+          "中位数 −30 · 151/151",
+          0.05555555555555555,
+          0.09027777777777778,
+          0.2708333333333333,
+          0.4375,
+          0.14583333333333334
+        ],
+        [
+          "中位数 −45 · 136/136",
+          0.09027777777777778,
+          0.1388888888888889,
+          0.2847222222222222,
+          0.4097222222222222,
+          0.0763888888888889
+        ]
+      ]
+    }
+  </script>
+  <script type="application/json" id="sf-config-entry" data-viz-chart>
+    {
+      "id": "sf-rating-comparison",
+      "title": "入门曲目候选",
+      "description": "基准按 Vocal / Dance 显示。三个候选均为 4 面骰、风险 10。",
+      "height": 220,
+      "spec": {
+        "type": "horizontalStackedBar",
+        "y": "方案",
+        "x": [
+          "S",
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "xLabel": "个人评级概率",
+        "xDomain": [
+          0,
+          1
+        ],
+        "valueFormat": {
+          "style": "percent",
+          "maximumFractionDigits": 1
+        },
+        "showLegend": true,
+        "colors": {
+          "S": "var(--chart-1)",
+          "A": "var(--chart-2)",
+          "B": "var(--chart-3)",
+          "C": "var(--chart-4)",
+          "D": "var(--chart-5)"
+        }
+      },
+      "columns": [
+        "方案",
+        "S",
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "rows": [
+        [
+          "偏 Vocal 125/110",
+          0.1388888888888889,
+          0.18055555555555555,
+          0.2638888888888889,
+          0.4027777777777778,
+          0.013888888888888888
+        ],
+        [
+          "偏 Dance 110/125",
+          0.1388888888888889,
+          0.1527777777777778,
+          0.3055555555555556,
+          0.3472222222222222,
+          0.05555555555555555
+        ],
+        [
+          "均衡 · Charm 130/130",
+          0.1388888888888889,
+          0.1527777777777778,
+          0.3472222222222222,
+          0.3055555555555556,
+          0.05555555555555555
+        ]
+      ]
+    }
+  </script>
+  <script type="application/json" id="sf-config-standard" data-viz-chart>
+    {
+      "id": "sf-rating-comparison",
+      "title": "标准曲目候选",
+      "description": "基准按 Vocal / Dance 显示。三个候选均为 4 面骰、风险 10。",
+      "height": 220,
+      "spec": {
+        "type": "horizontalStackedBar",
+        "y": "方案",
+        "x": [
+          "S",
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "xLabel": "个人评级概率",
+        "xDomain": [
+          0,
+          1
+        ],
+        "valueFormat": {
+          "style": "percent",
+          "maximumFractionDigits": 1
+        },
+        "showLegend": true,
+        "colors": {
+          "S": "var(--chart-1)",
+          "A": "var(--chart-2)",
+          "B": "var(--chart-3)",
+          "C": "var(--chart-4)",
+          "D": "var(--chart-5)"
+        }
+      },
+      "columns": [
+        "方案",
+        "S",
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "rows": [
+        [
+          "偏 Vocal 140/125",
+          0.08333333333333333,
+          0.125,
+          0.3333333333333333,
+          0.4027777777777778,
+          0.05555555555555555
+        ],
+        [
+          "偏 Dance 125/140",
+          0.09722222222222222,
+          0.125,
+          0.2638888888888889,
+          0.4305555555555556,
+          0.08333333333333333
+        ],
+        [
+          "均衡 · Charm 140/140",
+          0.1388888888888889,
+          0.1388888888888889,
+          0.2777777777777778,
+          0.375,
+          0.06944444444444445
+        ]
+      ]
+    }
+  </script>
+  <script type="application/json" id="sf-config-challenge" data-viz-chart>
+    {
+      "id": "sf-rating-comparison",
+      "title": "挑战曲目候选",
+      "description": "基准按 Vocal / Dance 显示。三个候选均为 4 面骰、风险 10。",
+      "height": 220,
+      "spec": {
+        "type": "horizontalStackedBar",
+        "y": "方案",
+        "x": [
+          "S",
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "xLabel": "个人评级概率",
+        "xDomain": [
+          0,
+          1
+        ],
+        "valueFormat": {
+          "style": "percent",
+          "maximumFractionDigits": 1
+        },
+        "showLegend": true,
+        "colors": {
+          "S": "var(--chart-1)",
+          "A": "var(--chart-2)",
+          "B": "var(--chart-3)",
+          "C": "var(--chart-4)",
+          "D": "var(--chart-5)"
+        }
+      },
+      "columns": [
+        "方案",
+        "S",
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "rows": [
+        [
+          "偏 Vocal 150/135",
+          0.06944444444444445,
+          0.08333333333333333,
+          0.3333333333333333,
+          0.4027777777777778,
+          0.1111111111111111
+        ],
+        [
+          "偏 Dance 135/150",
+          0.06944444444444445,
+          0.09722222222222222,
+          0.25,
+          0.4583333333333333,
+          0.125
+        ],
+        [
+          "均衡 · Charm 150/150",
+          0.08333333333333333,
+          0.125,
+          0.2222222222222222,
+          0.4583333333333333,
+          0.1111111111111111
+        ]
+      ]
+    }
+  </script>
+</section>
+<style>
+  #sf-difficulty-preview {
+    display: grid;
+    gap: var(--font-size-base);
+  }
+  #sf-difficulty-preview > div {
+    min-width: 0;
+  }
+  #sf-difficulty-preview label {
+    display: grid;
+    gap: calc(var(--font-size-base) * .5);
+  }
+  #sf-choice-coverage:empty {
+    display: none;
+  }
+</style>
+<script type="module">
+  import { mountChart } from "https://persistent.oaistatic.com/plugins/visualize/charts/1.8.1/element.js";
+
+  const root = document.getElementById("sf-difficulty-preview");
+  const config = mode => JSON.parse(root.querySelector("#sf-config-" + mode).textContent);
+  const selection = root.querySelector("#sf-rating-selection");
+  const coverage = root.querySelector("#sf-choice-coverage");
+  const coverageByTier = { entry: 16, standard: 14, challenge: 14 };
+
+  mountChart(root.querySelector("#sf-attribute-plot"), config("distribution"));
+  const ratingChart = mountChart(root.querySelector("#sf-rating-plot"), config("baseline"));
+  selection.addEventListener("change", () => {
+    const tier = selection.value;
+    ratingChart.config = config(tier);
+    coverage.textContent = Object.hasOwn(coverageByTier, tier)
+      ? `${coverageByTier[tier]} / 18 人至少有一首候选的 B 及以上概率达到 50%`
+      : "";
+  });
+  selection.disabled = false;
+</script>

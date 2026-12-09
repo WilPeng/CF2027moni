@@ -1,0 +1,178 @@
+<template>
+  <div class="player-concurrent work-view" data-layout="play" data-view="PlayerConcurrentView">
+    <header class="view-intro"><div><h1>本轮任务</h1><p>第 {{ currentRound }} 公演 · 并发行动</p></div>
+      <t-tag variant="light" theme="primary">{{ completedCount }} / {{ tasks.length }} 已完成</t-tag></header>
+    <div class="round-desk">
+      <section class="round-panel"><div class="round-panel-head"><h2>可以开始</h2></div>
+        <article v-for="task in pending" :key="task.to" class="round-row">
+          <div><strong>{{ task.title }}</strong><span class="round-inline-note">{{ task.detail }}</span></div>
+          <t-tag theme="primary" variant="light">待完成</t-tag>
+          <router-link class="round-inline-link" :to="task.to">进入{{ task.title }}</router-link>
+        </article>
+        <p v-if="!pending.length">{{ !releaseStatus ? '正在等待本轮行动状态' : completedCount === tasks.length ? '本轮任务已全部完成。' : '目前没有可开始的任务，请等待开放。' }}</p>
+      </section>
+      <aside class="round-stack">
+        <section v-if="waiting.length" class="round-panel"><div class="round-panel-head"><h2>等待开放</h2></div><dl class="round-summary">
+          <div v-for="task in waiting" :key="task.to"><dt>{{ task.title }}</dt><dd>{{ releaseStatus ? '未开放' : '状态待更新' }}</dd></div>
+        </dl></section>
+        <section v-if="completed.length" class="round-panel"><div class="round-panel-head"><h2>已完成</h2></div><dl class="round-summary">
+          <div v-for="task in completed" :key="task.to"><dt>{{ task.title }}</dt><dd><router-link class="round-inline-link" :to="task.to">查看</router-link></dd></div>
+        </dl></section>
+      </aside>
+    </div>
+    <section v-if="preShowStages.length" class="round-panel">
+      <div class="round-panel-head"><h2>我的赛前秀</h2></div>
+      <article v-for="stage in preShowStages" :key="stage.id" class="pre-show-task">
+        <strong>{{ stage.name || stage.teamName }}</strong>
+        <ShowStageGame v-if="stage.gameMode" :round-id="'round-' + currentRound"
+          kind="pre_show" :stage-id="stage.id" :mode="stage.gameMode" :open="stage.gameOpen" />
+      </article>
+    </section>
+  </div>
+</template>
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useSfRefresh } from '../../composables/useSfRefresh'
+import { useRoute } from 'vue-router'
+import { useAuthStore } from '../../stores/authStore'
+import { useTeamStore } from '../../stores/teamStore'
+import { useSongStore } from '../../stores/songStore'
+import ShowStageGame from '../../components/common/ShowStageGame.vue'
+import { getPlayerPerformanceStatus, getConcurrentReleaseStatus, getGroupingMode, getTrainingFinishStatus } from '../../services/api'
+import { getPlayerShowFormat } from '../../services/showFormatService'
+import type { GroupingMode } from '../../services/api'
+import type { ConcurrentReleaseStatusResponse } from '../../types/season'
+import type { PerformanceGenerationMode } from '../../types/performance'
+import type { ScheduledStage } from '../../types/showFormat'
+
+const route = useRoute()
+const authStore = useAuthStore()
+const teamStore = useTeamStore()
+const songStore = useSongStore()
+
+const gamePrefix = computed(() => `/games/${authStore.currentGameId}`)
+const currentRound = computed(() => parseInt(route.params.round as string, 10) || 1)
+const currentUserId = computed(() => authStore.currentUser?.id || '')
+const preShowStages = ref<Array<ScheduledStage & { gameMode: PerformanceGenerationMode }>>([])
+
+async function loadPreShow() {
+  const round = currentRound.value
+  const format = await getPlayerShowFormat('round-' + round).catch(() => undefined)
+  if (round !== currentRound.value || format === undefined) return
+  const stages = format?.schedule.find(show => show.kind === 'pre_show')?.stages ?? []
+  preShowStages.value = stages.flatMap(stage => {
+    const gameMode = stage.gameMode
+    return gameMode && gameMode !== 'none' ? [{ ...stage, gameMode }] : []
+  })
+}
+
+const myTeam = computed(() => {
+  return teamStore.teams.find(t => t.members?.some(m => m.playerId === currentUserId.value))
+})
+
+const hasTeam = computed(() => !!myTeam.value)
+const hasSong = computed(() => {
+  if (!myTeam.value) return false
+  // 按歌分组模式：已入组即已选歌
+  if (groupingMode.value === 'song') return true
+  return songStore.teamSongs.some(ts => ts.teamId === myTeam.value!.id)
+})
+const trainingCompleted = ref(false)
+const perfValueDrawn = ref(false)
+const releaseStatus = ref<ConcurrentReleaseStatusResponse | null>(null)
+const isPerformanceReleased = computed(() => !!releaseStatus.value?.performanceReleased)
+const groupingMode = ref<GroupingMode>('captain')
+const groupingTeamPath = computed(() => {
+  const base = `${gamePrefix.value}/player/round/${currentRound.value}`
+  switch (groupingMode.value) {
+    case 'song': return `${base}/song-group`
+    case 'captain_choice': return `${base}/captain-choice`
+    case 'free': return `${base}/free-team`
+    case 'captain_draft': return `${base}/captain-draft`
+    default: return `${base}/team`
+  }
+})
+const groupingTitle = computed(() => ({ song: '按歌分组', captain_choice: '选择意向队长', free: '自由组建', captain_draft: '队长蛇形选人' } as Record<string, string>)[groupingMode.value] || '组队')
+const groupingDesc = computed(() => ({ song: '选手直接选歌，同歌自动成组', captain_choice: '选择你的意向队长', free: '按歌曲自由加入队伍', captain_draft: '队长轮流选人' } as Record<string, string>)[groupingMode.value] || '申请入队或管理队伍')
+let releaseTimer: number | undefined
+let progressTimer: number | undefined
+
+// websocket：并发行动开放/关闭、组队、选歌等实时刷新
+useSfRefresh(() => {
+  loadReleaseStatus()
+  loadGroupingMode()
+  refreshProgress()
+  void loadPreShow()
+}, /\/(?:concurrent|teams|songs|training|performance)\//)
+
+onMounted(() => {
+  loadGroupingMode()
+  refreshProgress()
+  loadReleaseStatus()
+  void loadPreShow()
+  releaseTimer = window.setInterval(() => { if (!document.hidden) loadReleaseStatus() }, 8000)
+  // 轮询刷新发挥值状态：抽取后回到本页能自动更新
+  progressTimer = window.setInterval(() => { if (!document.hidden) refreshProgress() }, 8000)
+})
+
+onBeforeUnmount(() => {
+  if (releaseTimer) window.clearInterval(releaseTimer)
+  if (progressTimer) window.clearInterval(progressTimer)
+})
+
+const base = computed(() => gamePrefix.value + '/player/round/' + currentRound.value)
+const tasks = computed(() => {
+  const state = releaseStatus.value
+  const items = [
+    { title: groupingTitle.value, detail: groupingDesc.value, to: groupingTeamPath.value, done: hasTeam.value, open: state?.teamReleased || (groupingMode.value === 'song' && state?.songReleased) },
+    { title: '选歌', detail: '查看队伍曲目或开放抢选的歌曲', to: base.value + '/song-selection', done: hasSong.value, open: state?.songReleased },
+    { title: '训练', detail: '抽卡提升属性，完成后确认训练', to: base.value + '/training', done: trainingCompleted.value, open: state?.trainingReleased },
+    { title: '抽取发挥值', detail: '完成本轮小游戏并保存成绩', to: base.value + '/performance-draw', done: perfValueDrawn.value, open: state?.performanceReleased },
+  ]
+  return groupingMode.value === 'song' ? items.filter(item => item.title !== '选歌') : items
+})
+const pending = computed(() => tasks.value.filter(task => !task.done && task.open))
+const waiting = computed(() => tasks.value.filter(task => !task.done && !task.open))
+const completed = computed(() => tasks.value.filter(task => task.done))
+const completedCount = computed(() => completed.value.length)
+let fetchingProgress = false
+
+async function refreshProgress() {
+  if (fetchingProgress) return
+  fetchingProgress = true
+  const roundId = 'round-' + currentRound.value
+  try {
+    await Promise.allSettled([teamStore.fetchTeams(roundId), songStore.fetchTeamSongs(roundId), checkPerfValueDrawn(),
+      getTrainingFinishStatus(roundId).then(result => { trainingCompleted.value = result.finished })])
+  } finally { fetchingProgress = false }
+}
+
+async function loadReleaseStatus() {
+  try {
+    releaseStatus.value = await getConcurrentReleaseStatus(`round-${currentRound.value}`)
+  } catch {
+    releaseStatus.value = null
+  }
+}
+
+async function loadGroupingMode() {
+  try {
+    groupingMode.value = await getGroupingMode(`round-${currentRound.value}`)
+  } catch (e) {
+    groupingMode.value = 'captain'
+  }
+}
+
+async function checkPerfValueDrawn() {
+  try {
+    const uid = authStore.currentUser?.id
+    if (!uid) return
+    const status = await getPlayerPerformanceStatus(`round-${currentRound.value}`)
+    const me = status?.players?.find(p => p.playerId === uid)
+    perfValueDrawn.value = !!me?.generated
+  } catch {
+    perfValueDrawn.value = false
+  }
+}
+</script>
+
