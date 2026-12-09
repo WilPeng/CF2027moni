@@ -41,8 +41,27 @@
                 <caption class="sr-only">参赛选手与个人属性</caption>
                 <thead>
                   <tr><th scope="col">选手</th><th scope="col">登录账户</th>
-                    <th scope="col" class="number-cell">Vocal</th><th scope="col" class="number-cell">Dance</th>
-                    <th scope="col" class="number-cell">Charm</th><th scope="col">操作</th></tr>
+                    <th scope="col" class="number-cell" :aria-sort="ariaSort('vocal')">
+                      <button type="button" class="sort-button" @click="toggleSort('vocal')">
+                        Vocal <span class="sort-indicator">{{ sortIndicator('vocal') }}</span>
+                      </button>
+                    </th>
+                    <th scope="col" class="number-cell" :aria-sort="ariaSort('dance')">
+                      <button type="button" class="sort-button" @click="toggleSort('dance')">
+                        Dance <span class="sort-indicator">{{ sortIndicator('dance') }}</span>
+                      </button>
+                    </th>
+                    <th scope="col" class="number-cell" :aria-sort="ariaSort('charm')">
+                      <button type="button" class="sort-button" @click="toggleSort('charm')">
+                        Charm <span class="sort-indicator">{{ sortIndicator('charm') }}</span>
+                      </button>
+                    </th>
+                    <th scope="col" class="number-cell" :aria-sort="ariaSort('total')">
+                      <button type="button" class="sort-button" @click="toggleSort('total')">
+                        属性之和 <span class="sort-indicator">{{ sortIndicator('total') }}</span>
+                      </button>
+                    </th>
+                    <th scope="col">操作</th></tr>
                 </thead>
                 <tbody>
                   <tr v-for="player in pagedPlayers" :key="player.id">
@@ -64,6 +83,7 @@
                     <td class="number-cell">{{ player.attributes?.vocal ?? '—' }}</td>
                     <td class="number-cell">{{ player.attributes?.dance ?? '—' }}</td>
                     <td class="number-cell">{{ player.attributes?.charm ?? '—' }}</td>
+                    <td class="number-cell total-cell">{{ attributeTotal(player) }}</td>
                     <td><div class="row-actions">
                       <t-button variant="text" theme="primary" size="small" :disabled="!dataReady" @click="openOwnerDialog(player)">改归属</t-button>
                       <t-button variant="text" size="small" @click="openEditDialog(player)">编辑</t-button>
@@ -72,7 +92,7 @@
                       </t-popconfirm>
                     </div></td>
                   </tr>
-                  <tr v-if="!pagedPlayers.length && !loading"><td class="empty-row" colspan="6">{{ playerSearch || focusedPlayer ? '没有符合条件的选手' : '暂无参赛选手' }}</td></tr>
+                  <tr v-if="!pagedPlayers.length && !loading"><td class="empty-row" colspan="7">{{ playerSearch || focusedPlayer ? '没有符合条件的选手' : '暂无参赛选手' }}</td></tr>
                 </tbody>
               </table>
             </div>
@@ -238,9 +258,52 @@ const filteredAccounts = computed(() => {
   return loginAccounts.value.filter(account => [account.name, ...account.playerIds.flatMap(id => [id, playersById.value.get(id)?.name])]
     .some(field => field?.toLowerCase().includes(term)))
 })
-const pagedPlayers = computed(() => filteredPlayers.value.slice((playerPage.value - 1) * playerPageSize.value, playerPage.value * playerPageSize.value))
+type PlayerSortKey = 'vocal' | 'dance' | 'charm' | 'total'
+const playerSortKey = ref<PlayerSortKey | null>(null)
+const playerSortOrder = ref<'asc' | 'desc'>('desc')
+function attributeTotal(player: User): number {
+  const attributes = player.attributes
+  return (attributes?.vocal ?? 0) + (attributes?.dance ?? 0) + (attributes?.charm ?? 0)
+}
+function attributeValue(player: User, key: PlayerSortKey): number {
+  if (key === 'total') return attributeTotal(player)
+  return Number(player.attributes?.[key] ?? 0)
+}
+const sortedPlayers = computed(() => {
+  const key = playerSortKey.value
+  if (!key) return filteredPlayers.value
+  const direction = playerSortOrder.value === 'asc' ? 1 : -1
+  return [...filteredPlayers.value].sort((a, b) => {
+    const difference = attributeValue(a, key) - attributeValue(b, key)
+    return difference !== 0 ? difference * direction : a.name.localeCompare(b.name, 'zh-CN')
+  })
+})
+function toggleSort(key: PlayerSortKey) {
+  if (playerSortKey.value !== key) {
+    playerSortKey.value = key
+    playerSortOrder.value = 'desc'
+    return
+  }
+  if (playerSortOrder.value === 'desc') {
+    playerSortOrder.value = 'asc'
+    return
+  }
+  // 第三次点击恢复默认顺序
+  playerSortKey.value = null
+  playerSortOrder.value = 'desc'
+}
+function ariaSort(key: PlayerSortKey): 'ascending' | 'descending' | 'none' {
+  if (playerSortKey.value !== key) return 'none'
+  return playerSortOrder.value === 'asc' ? 'ascending' : 'descending'
+}
+function sortIndicator(key: PlayerSortKey): string {
+  if (playerSortKey.value !== key) return '↕'
+  return playerSortOrder.value === 'asc' ? '↑' : '↓'
+}
+const pagedPlayers = computed(() => sortedPlayers.value.slice((playerPage.value - 1) * playerPageSize.value, playerPage.value * playerPageSize.value))
 const pagedAccounts = computed(() => filteredAccounts.value.slice((accountPage.value - 1) * accountPageSize.value, accountPage.value * accountPageSize.value))
 watch([playerSearch, focusedPlayer], () => { playerPage.value = 1 })
+watch([playerSortKey, playerSortOrder], () => { playerPage.value = 1 })
 watch([accountSearch, focusedAccount], () => { accountPage.value = 1 })
 watch([filteredPlayers, playerPageSize], () => {
   playerPage.value = Math.min(playerPage.value, Math.max(1, Math.ceil(filteredPlayers.value.length / playerPageSize.value)))
@@ -859,12 +922,17 @@ onMounted(loadData)
 .tools-menu .danger-text { color: var(--td-error-color); }
 .focused-record { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; margin: 0 0 12px; border-radius: 6px; background: var(--td-brand-color-light); color: var(--td-text-color-primary); font-size: 13px; }
 .table-frame { max-width: 100%; overflow-x: auto; border: 1px solid var(--td-component-stroke); border-radius: 10px; background: var(--td-bg-color-container); }
-table { width: 100%; min-width: 650px; border-collapse: collapse; text-align: left; color: var(--td-text-color-primary); }
+table { width: 100%; min-width: 760px; border-collapse: collapse; text-align: left; color: var(--td-text-color-primary); }
 thead { background: var(--td-bg-color-secondarycontainer); color: var(--td-text-color-secondary); }
 th, td { padding: 12px 14px; border-bottom: 1px solid var(--td-component-stroke); font-size: 14px; }
 tbody tr:last-child > * { border-bottom: 0; }
 tbody tr:hover { background: var(--td-bg-color-container-hover); }
 .number-cell { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sort-button { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.sort-button:hover { color: var(--td-brand-color); }
+.sort-indicator { width: 1em; color: var(--td-text-color-placeholder); font-size: 11px; }
+th[aria-sort='ascending'] .sort-indicator, th[aria-sort='descending'] .sort-indicator { color: var(--td-brand-color); }
+.total-cell { font-weight: 600; }
 .player-name-cell, .avatar-editor { display: flex; align-items: center; gap: 10px; }
 .record-label { display: grid; gap: 2px; min-width: 0; }
 .record-id { font-size: 11px; font-weight: 400; overflow-wrap: anywhere; max-width: 250px; }
