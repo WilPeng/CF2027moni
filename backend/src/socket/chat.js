@@ -6,11 +6,8 @@ const { authenticateSocket } = require('./session')
 
 // 获取聊天室配置（默认开启）
 const getChatConfig = async () => {
-  let config = await ChatConfig.findOne({ id: 'default' })
-  if (!config) {
-    config = { id: 'default', enabled: true }
-  }
-  return config
+  const config = await ChatConfig.findOne({ id: 'default' })
+  return { enabled: config ? config.enabled !== false : true }
 }
 
 const initChatSocket = (io) => {
@@ -48,7 +45,7 @@ const initChatSocket = (io) => {
 
       try {
         const config = await getChatConfig()
-        if (!config.enabled) return callback?.({ success: false, error: '聊天室已关闭' })
+        if (!config.enabled) return callback?.({ success: false, error: '聊天室已关闭发言', code: 'CHAT_DISABLED' })
         const userDoc = await User.findOne({ id: userId })
         const senderName = userDoc?.name || socket.user.name || '未知用户'
         const senderAvatar = userDoc?.avatar ?? null

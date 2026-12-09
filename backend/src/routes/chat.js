@@ -4,6 +4,7 @@ const { v4: generateId } = require('uuid')
 const ChatMessage = require('../models/ChatMessage')
 const ChatConfig = require('../models/ChatConfig')
 const User = require('../models/User')
+const { logAction } = require('../utils/helpers')
 
 // 简单的 ID 生成（纯数字字符串）
 const genId = () => Math.random().toString(36).substring(2, 10) + Date.now().toString(36)
@@ -14,11 +15,9 @@ const { auth, requireAdmin } = require('../middleware/auth')
 // 获取聊天室配置（enabled 状态）
 router.get('/config', auth, async (req, res) => {
   try {
-    let config = await ChatConfig.findOne({ id: 'default' })
-    if (!config) {
-      config = { id: 'default', enabled: true }
-    }
-    res.json({ success: true, data: { enabled: config.enabled } })
+    const config = await ChatConfig.findOne({ id: 'default' })
+    const enabled = config ? config.enabled !== false : true
+    res.json({ success: true, data: { enabled } })
   } catch (error) {
     console.error('Get chat config error:', error)
     res.status(500).json({ success: false, error: '获取聊天室配置失败', code: 'SERVER_ERROR' })
@@ -42,6 +41,16 @@ router.put('/config', auth, requireAdmin, async (req, res) => {
       await config.save()
     }
 
+    await logAction(
+      req.user.userId,
+      req.user.name,
+      req.user.role,
+      'update_chat_config',
+      'chat',
+      'default',
+      enabled ? '管理员开启聊天室发言' : '管理员关闭聊天室发言'
+    )
+
     // 通过 io 对象广播给所有 WebSocket 客户端（io 会通过 req.app.get('io') 获取）
     const io = req.app.get('io')
     if (io) {
@@ -60,24 +69,9 @@ router.get('/messages', auth, async (req, res) => {
   try {
     const { page = 1, pageSize = 50, keyword } = req.query
 
-    // 检查聊天室是否开启
+    // 关闭发言不影响查看历史，只阻止发送
     const config = await ChatConfig.findOne({ id: 'default' })
-    if (config && !config.enabled) {
-      // 管理员可以查看历史，选手返回空
-      if (req.user.role !== 'admin') {
-        return res.json({
-          success: true,
-          data: {
-            list: [],
-            total: 0,
-            page: 1,
-            pageSize: 50,
-            totalPages: 0,
-            disabled: true
-          }
-        })
-      }
-    }
+    const disabled = config ? config.enabled === false : false
 
     let messages = await ChatMessage.find()
 
@@ -117,7 +111,8 @@ router.get('/messages', auth, async (req, res) => {
         total,
         page: p,
         pageSize: ps,
-        totalPages: Math.ceil(total / ps)
+        totalPages: Math.ceil(total / ps),
+        disabled
       }
     })
   } catch (error) {
@@ -146,10 +141,10 @@ router.get('/messages/unread-count', auth, async (req, res) => {
 // 发送消息（HTTP 备用接口，WebSocket 为主要方式）
 router.post('/messages', auth, async (req, res) => {
   try {
-    // 检查聊天室是否开启
+    // 检查聊天室是否允许发言
     const config = await ChatConfig.findOne({ id: 'default' })
-    if (config && !config.enabled) {
-      return res.status(403).json({ success: false, error: '聊天室已关闭', code: 'CHAT_DISABLED' })
+    if (config && config.enabled === false) {
+      return res.status(403).json({ success: false, error: '聊天室已关闭发言', code: 'CHAT_DISABLED' })
     }
 
     const { content } = req.body

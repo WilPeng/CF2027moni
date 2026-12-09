@@ -10,6 +10,14 @@
           @change="handleSearch"
           style="width: 200px"
         />
+        <label v-if="authStore.isAdmin" class="chat-switch">
+          <span class="chat-switch-label">{{ chatStore.enabled ? '允许发言' : '已关闭发言' }}</span>
+          <t-switch
+            :value="chatStore.enabled"
+            :loading="chatStore.configLoading"
+            @change="handleToggleChat"
+          />
+        </label>
         <t-button
           v-if="authStore.isAdmin"
           theme="danger"
@@ -19,6 +27,13 @@
           清空聊天
         </t-button>
       </div>
+    </div>
+
+    <div v-if="!chatStore.enabled" class="chat-disabled-banner">
+      <t-icon name="lock-on" size="16px" />
+      <span>
+        {{ authStore.isAdmin ? '已关闭全体成员发言，可随时重新开启' : '管理员已关闭聊天室发言，暂时只能查看历史消息' }}
+      </span>
     </div>
 
     <div class="chat-messages" ref="messagesContainer">
@@ -88,13 +103,14 @@
     <div class="chat-input-area">
       <t-textarea
         v-model="inputMessage"
-        placeholder="输入消息..."
+        :placeholder="chatStore.enabled ? '输入消息...' : '聊天室已关闭发言，暂时无法发送'"
+        :disabled="!chatStore.enabled"
         :autosize="{ minRows: 1, maxRows: 4 }"
         @keydown.enter.exact="handleSend"
       />
       <t-button
         theme="primary"
-        :disabled="!inputMessage.trim()"
+        :disabled="!chatStore.enabled || !inputMessage.trim()"
         :loading="sending"
         @click="handleSend"
       >
@@ -165,23 +181,38 @@ async function handleSend(e?: KeyboardEvent) {
   if (e && e.shiftKey) return
   if (e) e.preventDefault()
 
+  if (!chatStore.enabled) {
+    MessagePlugin.warning('聊天室已关闭发言')
+    return
+  }
+
   const content = inputMessage.value.trim()
   if (!content) return
 
   sending.value = true
   try {
-    const success = await chatStore.sendMessage(content)
-    if (success) {
+    const result = await chatStore.sendMessage(content)
+    if (result.success) {
       inputMessage.value = ''
       MessagePlugin.success('发送成功')
       scrollToBottom()
     } else {
-      MessagePlugin.error('发送失败')
+      MessagePlugin.error(result.error || '发送失败')
     }
   } catch (error) {
     MessagePlugin.error('发送失败')
   } finally {
     sending.value = false
+  }
+}
+
+// 管理员切换聊天室发言开关
+async function handleToggleChat(value: boolean) {
+  const ok = await chatStore.setEnabled(value)
+  if (ok) {
+    MessagePlugin.success(value ? '已开启聊天室发言' : '已关闭聊天室发言')
+  } else {
+    MessagePlugin.error('操作失败，请重试')
   }
 }
 
@@ -234,6 +265,7 @@ async function pollUnread() {
   if (disposed || polling || document.hidden || searchKeyword.value.trim()) return
   polling = true
   try {
+    await chatStore.fetchConfig()
     await chatStore.checkUnread()
     if (!disposed && chatStore.unreadCount > 0) {
       await chatStore.fetchMessages(1, 50, searchKeyword.value)
@@ -256,14 +288,20 @@ function stopPolling() {
   }
 }
 
-// websocket：任意写操作（发送消息等）后立即刷新消息列表
+// websocket：任意写操作（发送消息、开关发言等）后立即刷新消息列表和配置
 useSfRefresh(async () => {
-  await chatStore.fetchMessages(1, 50, searchKeyword.value)
+  await Promise.all([
+    chatStore.fetchMessages(1, 50, searchKeyword.value),
+    chatStore.fetchConfig()
+  ])
   scrollToBottom()
 }, '/chat')
 
 onMounted(async () => {
-  await chatStore.fetchMessages(1, 50, searchKeyword.value)
+  await Promise.all([
+    chatStore.fetchMessages(1, 50, searchKeyword.value),
+    chatStore.fetchConfig()
+  ])
   if (disposed) return
   scrollToBottom()
   startPolling()
@@ -312,6 +350,32 @@ onUnmounted(() => {
       background: rgba(255, 255, 255, 0.9);
     }
   }
+
+  .chat-switch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 4px;
+    color: #fff;
+    font-size: 13px;
+    white-space: nowrap;
+    cursor: pointer;
+
+    .chat-switch-label {
+      opacity: 0.92;
+    }
+  }
+}
+
+.chat-disabled-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px;
+  background: #fff7e6;
+  border-bottom: 1px solid #ffe7ba;
+  color: #ad6800;
+  font-size: 13px;
 }
 
 .chat-messages {

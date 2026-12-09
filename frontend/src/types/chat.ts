@@ -15,4 +15,10 @@ export interface ChatMessageListResponse {
   total: number
   page: number
   pageSize: number
+  disabled?: boolean
+}
+
+// 聊天室配置
+export interface ChatConfig {
+  enabled: boolean
 }

@@ -2682,7 +2682,7 @@ export async function addLogAPI(log: Omit<OperationLog, 'id' | 'createdAt'>): Pr
 
 // ================== 聊天 ==================
 
-export async function getChatMessages(params?: { page?: number; pageSize?: number; keyword?: string }): Promise<{ list: any[]; total: number; page: number; pageSize: number }> {
+export async function getChatMessages(params?: { page?: number; pageSize?: number; keyword?: string }): Promise<{ list: any[]; total: number; page: number; pageSize: number; disabled?: boolean }> {
   return safeCall(
     async () => {
       const query = new URLSearchParams()
@@ -2695,11 +2695,37 @@ export async function getChatMessages(params?: { page?: number; pageSize?: numbe
         list: res?.list || [],
         total: res?.total || 0,
         page: res?.page || params?.page || 1,
-        pageSize: res?.pageSize || params?.pageSize || 50
+        pageSize: res?.pageSize || params?.pageSize || 50,
+        disabled: Boolean(res?.disabled)
       }
     },
-    async () => ({ list: [], total: 0, page: 1, pageSize: params?.pageSize || 50 }),
+    async () => ({ list: [], total: 0, page: 1, pageSize: params?.pageSize || 50, disabled: false }),
     'getChatMessages'
+  )
+}
+
+export async function getChatConfig(): Promise<{ enabled: boolean }> {
+  return safeCall(
+    async () => {
+      const res = await doRequest<any>('/chat/config')
+      return { enabled: res?.enabled !== false }
+    },
+    async () => ({ enabled: true }),
+    'getChatConfig'
+  )
+}
+
+export async function updateChatConfig(enabled: boolean): Promise<{ enabled: boolean }> {
+  return safeCall(
+    async () => {
+      const res = await doRequest<any>('/chat/config', {
+        method: 'PUT',
+        body: JSON.stringify({ enabled })
+      })
+      return { enabled: res?.enabled !== false }
+    },
+    async () => ({ enabled }),
+    'updateChatConfig'
   )
 }
 

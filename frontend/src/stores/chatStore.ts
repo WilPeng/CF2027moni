@@ -6,7 +6,9 @@ import {
   sendChatMessage as apiSendChatMessage,
   deleteChatMessage as apiDeleteChatMessage,
   clearChatMessages as apiClearChatMessages,
-  getUnreadChatCount as apiGetUnreadChatCount
+  getUnreadChatCount as apiGetUnreadChatCount,
+  getChatConfig as apiGetChatConfig,
+  updateChatConfig as apiUpdateChatConfig
 } from '../services/api'
 
 export const useChatStore = defineStore('chat', () => {
@@ -16,6 +18,8 @@ export const useChatStore = defineStore('chat', () => {
   const pageSize = ref(50)
   const loading = ref(false)
   const unreadCount = ref(0)
+  const enabled = ref(true)
+  const configLoading = ref(false)
   const lastFetchTime = ref<string>(new Date().toISOString())
   let messageRequest = 0
   let activeKeyword = ''
@@ -36,6 +40,7 @@ export const useChatStore = defineStore('chat', () => {
       total.value = result.total
       page.value = result.page
       pageSize.value = result.pageSize
+      enabled.value = !result.disabled
       lastFetchTime.value = new Date().toISOString()
     } catch (e) {
       if (request === messageRequest) console.error('加载聊天消息失败', e)
@@ -64,15 +69,44 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   // 发送消息
-  async function sendMessage(content: string): Promise<boolean> {
+  async function sendMessage(content: string): Promise<{ success: boolean; error?: string }> {
+    if (!enabled.value) {
+      return { success: false, error: '聊天室已关闭发言' }
+    }
     try {
       await apiSendChatMessage(content)
       // 发送成功后刷新消息列表
       await fetchMessages(1, pageSize.value)
-      return true
-    } catch (e) {
+      return { success: true }
+    } catch (e: any) {
+      if (e?.code === 'CHAT_DISABLED') enabled.value = false
       console.error('发送消息失败', e)
+      return { success: false, error: e?.message || '发送失败' }
+    }
+  }
+
+  // 获取聊天室发言开关
+  async function fetchConfig(): Promise<void> {
+    try {
+      const config = await apiGetChatConfig()
+      enabled.value = config.enabled
+    } catch (e: any) {
+      console.error('获取聊天室配置失败', e)
+    }
+  }
+
+  // 修改聊天室发言开关（仅管理员）
+  async function setEnabled(value: boolean): Promise<boolean> {
+    configLoading.value = true
+    try {
+      const config = await apiUpdateChatConfig(value)
+      enabled.value = config.enabled
+      return true
+    } catch (e: any) {
+      console.error('更新聊天室配置失败', e)
       return false
+    } finally {
+      configLoading.value = false
     }
   }
 
@@ -129,6 +163,8 @@ export const useChatStore = defineStore('chat', () => {
     pageSize,
     loading,
     unreadCount,
+    enabled,
+    configLoading,
     lastFetchTime,
     fetchMessages,
     loadMore,
@@ -136,6 +172,8 @@ export const useChatStore = defineStore('chat', () => {
     deleteMessage,
     clearAllMessages,
     checkUnread,
-    resetUnread
+    resetUnread,
+    fetchConfig,
+    setEnabled
   }
 })
