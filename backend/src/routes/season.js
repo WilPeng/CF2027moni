@@ -78,10 +78,10 @@ router.post('/initial-attributes/reroll', auth, initialAttributesHandler(
   (id, req) => rerollInitialAttribute(id, req.user.userId, req.body)
 ))
 router.post('/initial-attributes/reopen', auth, requireAdmin, initialAttributesHandler(async (id, req) => {
-  const data = await reopenInitialAttributes(id)
+  const data = await reopenInitialAttributes(id, req.body?.playerIds)
   await logAction(
     req.user.userId, req.user.name, req.user.role,
-    'initial_attributes_reopen', 'season', id, '重新开放初始属性补抽'
+    'initial_attributes_reopen', 'season', id, `重新开放初始属性补抽（${data.redraw} 人）`
   )
   return data
 }))

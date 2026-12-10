@@ -73,19 +73,28 @@ function validateConfig(input) {
 
 async function getAdminStatus(season) {
   const users = getCollection('User')
-  const [total, claimed, drawing, redraw] = await Promise.all([
+  const [total, claimed, drawing, candidates] = await Promise.all([
     users.countDocuments(participantRoles),
     users.countDocuments({ ...participantRoles, initialAttributesClaim: { $exists: true } }),
     users.countDocuments({ ...eligiblePlayers, initialAttributesDraw: { $exists: true } }),
-    users.countDocuments({ ...eligiblePlayers, initialAttributesReopenEligible: true })
+    users.find({ ...eligiblePlayers, 'initialAttributesClaim.automatic': true }).toArray()
   ])
+  const redrawCandidates = candidates.map(player => ({
+    id: player.id,
+    name: player.name,
+    attributes: player.attributes ?? null,
+    claimedAt: player.initialAttributesClaim?.claimedAt ?? null,
+    selected: player.initialAttributesReopenEligible === true,
+    drawing: Boolean(player.initialAttributesDraw)
+  })).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
   return {
     config: getConfig(season),
     editable: canConfigure(season),
     total,
     claimed,
     drawing,
-    redraw,
+    redraw: redrawCandidates.filter(candidate => candidate.selected).length,
+    redrawCandidates,
     locked: Boolean(season?.initialAttributesLocked),
     reopened: Boolean(season?.initialAttributesReopened) && !season?.initialAttributesLocked
   }
@@ -260,36 +269,58 @@ function rerollInitialAttribute(seasonId, userId, input) {
   })
 }
 
-async function reopenInitialAttributes(seasonId) {
+async function reopenInitialAttributes(seasonId, playerIds = []) {
+  const requested = Array.isArray(playerIds)
+    ? [...new Set(playerIds.filter(id => typeof id === 'string' && id))]
+    : []
+  if (!requested.length) {
+    throw new InitialAttributesError(400, 'INITIAL_REDRAW_EMPTY', '请选择至少一位需要补抽的选手')
+  }
+  const requestedSet = new Set(requested)
+
   return serializePreseasonMutation(async () => {
     const seasons = getCollection('Season')
+    const users = getCollection('User')
     const season = await seasons.findOne({ id: seasonId })
     if (!season) throw new InitialAttributesError(404, 'SEASON_NOT_FOUND', '赛季不存在')
-    if (season.initialAttributesReopened && !season.initialAttributesLocked) {
-      return getAdminStatus(season)
+
+    const candidates = await users.find({
+      ...eligiblePlayers,
+      'initialAttributesClaim.automatic': true
+    }).toArray()
+    const candidateIds = new Set(candidates.map(player => player.id))
+    if (requested.some(id => !candidateIds.has(id))) {
+      throw new InitialAttributesError(400, 'INITIAL_REDRAW_INVALID', '所选选手已不在可补抽名单中，请刷新后重试')
     }
+    const selected = candidates.map(player => player.id).filter(id => requestedSet.has(id))
+    const deselected = candidates.map(player => player.id).filter(id => !requestedSet.has(id))
 
     await runBatch(async options => {
-      const config = { ...getConfig(season), enabled: true, version: randomUUID() }
-      const result = await seasons.updateOne({
-        id: seasonId
-      }, {
-        $set: {
-          initialAttributesLocked: false,
-          initialAttributesReopened: true,
-          initialAttributesReopenedAt: new Date().toISOString(),
-          initialAttributesOpened: true,
-          initialAttributeConfig: config
+      if (!season.initialAttributesReopened || season.initialAttributesLocked) {
+        const config = { ...getConfig(season), enabled: true, version: randomUUID() }
+        const result = await seasons.updateOne({ id: seasonId }, {
+          $set: {
+            initialAttributesLocked: false,
+            initialAttributesReopened: true,
+            initialAttributesReopenedAt: new Date().toISOString(),
+            initialAttributesOpened: true,
+            initialAttributeConfig: config
+          }
+        }, options)
+        if (!result.matchedCount) {
+          throw new InitialAttributesError(409, 'INITIAL_ATTRIBUTES_BUSY', '初始属性正在切换状态，请稍后重试')
         }
-      }, options)
-      if (!result.matchedCount) {
-        throw new InitialAttributesError(409, 'INITIAL_ATTRIBUTES_BUSY', '初始属性正在切换状态，请稍后重试')
       }
-      // 只标记赛前被系统自动锁定的选手；已经手动抽取的选手不受影响
-      await getCollection('User').updateMany({
-        ...eligiblePlayers,
-        'initialAttributesClaim.automatic': true
-      }, { $set: { initialAttributesReopenEligible: true } }, options)
+      if (selected.length) {
+        await users.updateMany({ id: { $in: selected } }, {
+          $set: { initialAttributesReopenEligible: true }
+        }, options)
+      }
+      if (deselected.length) {
+        await users.updateMany({ id: { $in: deselected } }, {
+          $unset: { initialAttributesReopenEligible: '', initialAttributesDraw: '' }
+        }, options)
+      }
     })
 
     const updated = await seasons.findOne({ id: seasonId })

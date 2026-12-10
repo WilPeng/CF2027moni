@@ -6,7 +6,8 @@
       </t-tag>
       <span>已锁定 {{ settings.claimed }} / {{ settings.total }} 人</span>
       <span v-if="settings.drawing">重抽中 {{ settings.drawing }} 人</span>
-      <span v-if="settings.redraw">可补抽 {{ settings.redraw }} 人</span>
+      <span v-if="settings.reopened">补抽中 {{ settings.redraw }} 人</span>
+      <span v-else-if="settings.redrawCandidates.length">可补抽 {{ settings.redrawCandidates.length }} 人</span>
     </p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="loading && !draft" role="status">正在加载领取规则…</p>
@@ -14,9 +15,12 @@
     <div v-if="draft && settings?.reopened" class="reopen-banner">
       <div>
         <strong>补抽开放中</strong>
-        <p>赛前被系统自动锁定的选手现在可以重新抽取；已手动抽取的选手不受影响。结束补抽时，未抽取的选手会自动锁定。</p>
+        <p>只有被选中的选手可以重新抽取；已手动抽取的选手不受影响。结束补抽时，未抽取的选手会自动锁定。</p>
       </div>
-      <t-button theme="danger" variant="outline" :loading="closing" @click="handleClose">结束补抽并锁定</t-button>
+      <div class="reopen-actions">
+        <t-button variant="outline" :disabled="closing" @click="openReopenDialog">调整补抽名单</t-button>
+        <t-button theme="danger" variant="outline" :loading="closing" @click="handleClose">结束补抽并锁定</t-button>
+      </div>
     </div>
 
     <form v-if="draft && settings?.editable" class="rules" @submit.prevent="save">
@@ -55,12 +59,42 @@
     </form>
     <t-button v-else-if="error" variant="outline" :loading="loading" @click="load(true)">重试</t-button>
     <div v-else-if="settings" class="closed-state">
-      <p>赛程已离开一公预先准备。开赛时由系统自动锁定的选手，可以在这里重新开放补抽。</p>
-      <t-button theme="primary" :loading="reopening" @click="handleReopen">
-        重新开放补抽{{ settings.redraw ? '（' + settings.redraw + ' 人）' : '' }}
+      <p>赛程已离开一公预先准备。可以选择开赛时被系统自动锁定的选手重新开放补抽。</p>
+      <t-button v-if="settings.redrawCandidates.length" theme="primary" :loading="reopening" @click="openReopenDialog">
+        选择补抽选手（{{ settings.redrawCandidates.length }} 人）
       </t-button>
+      <span v-else class="muted">没有需要补抽的选手</span>
     </div>
   </t-card>
+
+  <t-dialog
+    v-model:visible="showReopenDialog"
+    :header="settings?.reopened ? '调整补抽名单' : '选择补抽选手'"
+    width="min(560px, calc(100vw - 32px))"
+    :close-on-overlay-click="false"
+    :confirm-btn="{ content: settings?.reopened ? '保存名单' : '开放补抽', loading: reopening }"
+    @confirm="submitReopen"
+  >
+    <div class="reopen-dialog">
+      <p class="hint">只对选中的选手开放补抽；已手动抽取过的选手不会出现在名单中。补抽会更新选手属性，可能影响已进行的训练或结算。</p>
+      <div class="reopen-toolbar">
+        <t-input v-model="reopenSearch" size="small" clearable placeholder="搜索选手" style="width: 180px" />
+        <t-button size="small" variant="text" @click="selectAllCandidates">全选</t-button>
+        <t-button size="small" variant="text" @click="clearSelection">全不选</t-button>
+        <span class="selection-count">已选 {{ selectedPlayerIds.length }} 人</span>
+      </div>
+      <t-checkbox-group v-if="filteredCandidates.length" v-model="selectedPlayerIds" class="reopen-list">
+        <div v-for="candidate in filteredCandidates" :key="candidate.id" class="reopen-item">
+          <t-checkbox :value="candidate.id" :disabled="candidate.drawing">
+            <span class="candidate-name">{{ candidate.name }}</span>
+          </t-checkbox>
+          <span class="candidate-attrs">{{ candidateAttributes(candidate) }}</span>
+          <t-tag v-if="candidate.drawing" size="small" theme="warning" variant="light">抽取中</t-tag>
+        </div>
+      </t-checkbox-group>
+      <t-empty v-else description="没有可补抽的选手" />
+    </div>
+  </t-dialog>
 </template>
 
 <script setup lang="ts">
@@ -70,7 +104,9 @@ import { useSfRefresh } from '../../composables/useSfRefresh'
 import {
   closeInitialAttributes, getInitialAttributeSettings, reopenInitialAttributes, saveInitialAttributeSettings
 } from '../../services/api'
-import { initialAttributeFields, type InitialAttributeConfig, type InitialAttributeSettings } from '../../types/initialAttributes'
+import {
+  initialAttributeFields, type InitialAttributeConfig, type InitialAttributeRedrawCandidate, type InitialAttributeSettings
+} from '../../types/initialAttributes'
 
 const settings = ref<InitialAttributeSettings | null>(null)
 const draft = ref<InitialAttributeConfig | null>(null)
@@ -81,6 +117,16 @@ const isOpen = computed(() => settings.value?.editable && settings.value.config.
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(settings.value?.config ?? null))
 const reopening = ref(false)
 const closing = ref(false)
+const showReopenDialog = ref(false)
+const reopenSearch = ref('')
+const selectedPlayerIds = ref<string[]>([])
+const filteredCandidates = computed(() => {
+  const term = reopenSearch.value.trim().toLowerCase()
+  const candidates = settings.value?.redrawCandidates ?? []
+  if (!term) return candidates
+  return candidates.filter(candidate =>
+    candidate.name.toLowerCase().includes(term) || candidate.id.toLowerCase().includes(term))
+})
 
 async function load(resetDraft = false) {
   if (loading.value || saving.value) return
@@ -123,29 +169,54 @@ async function save() {
   }
 }
 
-function handleReopen() {
-  const count = settings.value?.redraw ?? 0
-  const dialog = DialogPlugin.confirm({
-    header: '重新开放初始属性补抽',
-    body: `将为赛前被系统自动锁定的 ${count} 位选手重新开放抽取，已手动抽取的选手不受影响。补抽会更新这些选手的属性，可能影响已经进行的训练或结算，确认继续？`,
-    theme: 'warning',
-    confirmBtn: '重新开放',
-    onConfirm: async () => {
-      dialog.hide()
-      if (reopening.value) return
-      reopening.value = true
-      error.value = ''
-      try {
-        settings.value = await reopenInitialAttributes()
-        draft.value = JSON.parse(JSON.stringify(settings.value.config))
-        MessagePlugin.success('已重新开放初始属性补抽')
-      } catch (e) {
-        error.value = e instanceof Error ? e.message : '重新开放补抽失败'
-      } finally {
-        reopening.value = false
-      }
-    }
-  })
+function candidateAttributes(candidate: InitialAttributeRedrawCandidate): string {
+  const attributes = candidate.attributes
+  if (!attributes) return ''
+  return `声乐 ${attributes.vocal} · 舞蹈 ${attributes.dance} · 魅力 ${attributes.charm}`
+}
+
+function openReopenDialog() {
+  const current = settings.value
+  if (!current) return
+  selectedPlayerIds.value = current.reopened
+    ? current.redrawCandidates.filter(candidate => candidate.selected || candidate.drawing).map(candidate => candidate.id)
+    : current.redrawCandidates.map(candidate => candidate.id)
+  reopenSearch.value = ''
+  showReopenDialog.value = true
+}
+
+function selectAllCandidates() {
+  const selectable = filteredCandidates.value.filter(candidate => !candidate.drawing).map(candidate => candidate.id)
+  selectedPlayerIds.value = [...new Set([...selectedPlayerIds.value, ...selectable])]
+}
+
+function clearSelection() {
+  // 正在补抽的选手不能取消，保留其选中状态
+  selectedPlayerIds.value = (settings.value?.redrawCandidates ?? [])
+    .filter(candidate => candidate.drawing)
+    .map(candidate => candidate.id)
+}
+
+async function submitReopen() {
+  if (reopening.value) return
+  const playerIds = [...new Set(selectedPlayerIds.value)]
+  if (!playerIds.length) {
+    MessagePlugin.warning('请至少选择一位需要补抽的选手')
+    return
+  }
+  reopening.value = true
+  error.value = ''
+  try {
+    settings.value = await reopenInitialAttributes(playerIds)
+    draft.value = JSON.parse(JSON.stringify(settings.value.config))
+    showReopenDialog.value = false
+    MessagePlugin.success('补抽名单已保存')
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '保存补抽名单失败'
+    MessagePlugin.error(error.value)
+  } finally {
+    reopening.value = false
+  }
 }
 
 function handleClose() {
@@ -162,6 +233,7 @@ function handleClose() {
       try {
         settings.value = await closeInitialAttributes()
         draft.value = null
+        showReopenDialog.value = false
         MessagePlugin.success('已结束补抽并锁定属性')
       } catch (e) {
         error.value = e instanceof Error ? e.message : '结束补抽失败'
@@ -185,8 +257,18 @@ defineExpose({ refresh: load })
 .reopen-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; padding: 12px; border: 1px solid #ffe7ba; border-radius: 8px; background: #fff7e6; }
 .reopen-banner strong { color: #ad6800; }
 .reopen-banner p { margin: 4px 0 0; color: var(--text-secondary); }
+.reopen-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.reopen-dialog { display: grid; gap: 12px; }
+.reopen-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.reopen-toolbar .selection-count { margin-inline-start: auto; color: var(--text-secondary); font-size: 13px; }
+.reopen-list { display: grid; gap: 2px; max-height: 320px; overflow-y: auto; padding: 4px 2px; border: 1px solid var(--card-border); border-radius: 8px; }
+.reopen-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 36px; padding: 2px 8px; border-radius: 6px; }
+.reopen-item:hover { background: var(--td-bg-color-container-hover); }
+.reopen-item .candidate-name { font-weight: 500; }
+.reopen-item .candidate-attrs { margin-inline-start: auto; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .closed-state { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .closed-state p { margin: 0; color: var(--text-secondary); }
+.muted { color: var(--text-secondary); }
 .rules fieldset { min-width: 0; margin: 0; padding: 8px 10px 10px; border: 1px solid var(--card-border); border-radius: 8px; }
 .rules label { display: inline-flex; gap: 6px; align-items: center; }
 .rule-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 10px; }

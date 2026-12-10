@@ -18,14 +18,27 @@ export interface InitialAttributeConfig {
   version: string | null
 }
 
+export interface InitialAttributeRedrawCandidate {
+  id: string
+  name: string
+  attributes: AttributeValues | null
+  claimedAt: string | null
+  /** 当前是否已被管理员选中补抽 */
+  selected: boolean
+  /** 已开始补抽（正在重抽中），不建议取消 */
+  drawing: boolean
+}
+
 export interface InitialAttributeSettings {
   config: InitialAttributeConfig
   editable: boolean
   total: number
   claimed: number
   drawing: number
-  /** 可补抽人数（赛前被系统自动锁定的选手） */
+  /** 当前已选中补抽的人数 */
   redraw: number
+  /** 可补抽名单（赛前被系统自动锁定、尚未手动抽取的选手） */
+  redrawCandidates: InitialAttributeRedrawCandidate[]
   locked: boolean
   reopened: boolean
 }

@@ -250,17 +250,41 @@ test('preseason draws require every reroll and settle unfinished players at kick
   assert.equal((await reroll(partial, partialDraw, 0)).status, 409)
   const settled = await read(absent)
 
-  const reopenResponse = await request(root + '/reopen', { token: admin, method: 'POST' })
+  const reopenResponse = await request(root + '/reopen', {
+    token: admin, method: 'POST', body: { playerIds: ['partial'] }
+  })
   assert.equal(reopenResponse.status, 200, JSON.stringify(reopenResponse.json))
   const reopened = reopenResponse.json.data
   assert.equal(reopened.reopened, true)
-  assert.equal(reopened.redraw, 2)
-  assert.equal((await request(root + '/reopen', { token: player, method: 'POST' })).status, 403)
+  assert.equal(reopened.redraw, 1)
+  assert.equal(reopened.redrawCandidates.length, 2)
+  assert.equal(reopened.redrawCandidates.find(candidate => candidate.id === 'partial').selected, true)
+  assert.equal(reopened.redrawCandidates.find(candidate => candidate.id === 'absent').selected, false)
+  const forbidden = await request(root + '/reopen', {
+    token: player, method: 'POST', body: { playerIds: ['partial'] }
+  })
+  assert.equal(forbidden.status, 403)
+  assert.equal((await request(root + '/reopen', {
+    token: admin, method: 'POST', body: { playerIds: [] }
+  })).status, 400)
+  assert.equal((await request(root + '/reopen', {
+    token: admin, method: 'POST', body: { playerIds: ['player'] }
+  })).status, 400)
   const redrawable = await read(partial)
   assert.equal(redrawable.open, true)
   assert.equal(redrawable.claim, null)
   assert.equal(redrawable.redraw, true)
-  assert.equal((await read(absent)).claim, null)
+  const adjusted = (await request(root + '/reopen', {
+    token: admin, method: 'POST', body: { playerIds: ['partial', 'absent'] }
+  })).json.data
+  assert.equal(adjusted.redraw, 2)
+  const adjustedBack = (await request(root + '/reopen', {
+    token: admin, method: 'POST', body: { playerIds: ['partial'] }
+  })).json.data
+  assert.equal(adjustedBack.redraw, 1)
+  const untouched = await read(absent)
+  assert.equal(untouched.redraw, false)
+  assert.equal(untouched.claim.automatic, true)
   let redraw = (await claim(partial, redrawable.version)).json.data
   assert.ok(redraw.draw)
   while (redraw.draw) {
@@ -268,7 +292,9 @@ test('preseason draws require every reroll and settle unfinished players at kick
   }
   assert.equal(redraw.claim.automatic, false)
   assert.deepEqual(redraw.attributes, redraw.claim.attributes)
-  assert.equal((await read(admin)).redraw, 1)
+  const afterRedraw = await read(admin)
+  assert.equal(afterRedraw.redraw, 0)
+  assert.equal(afterRedraw.redrawCandidates.length, 1)
   const closedAgain = (await request(root + '/close', { token: admin, method: 'POST' })).json.data
   assert.equal(closedAgain.reopened, false)
   assert.equal(closedAgain.locked, true)
