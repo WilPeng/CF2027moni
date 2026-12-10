@@ -24,6 +24,10 @@ export interface InitialAttributeSettings {
   total: number
   claimed: number
   drawing: number
+  /** 可补抽人数（赛前被系统自动锁定的选手） */
+  redraw: number
+  locked: boolean
+  reopened: boolean
 }
 
 export interface InitialAttributeClaim {
@@ -45,6 +49,8 @@ export interface InitialAttributeStatus extends InitialAttributeResult {
   ranges: AttributeRanges
   rerolls: number
   version: string | null
+  /** 管理员已重新开放补抽，可覆盖当前自动锁定的属性 */
+  redraw?: boolean
 }
 
 export interface InitialAttributeResult {

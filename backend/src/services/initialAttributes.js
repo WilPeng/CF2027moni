@@ -35,7 +35,9 @@ function isPreseason(season) {
 }
 
 function canConfigure(season) {
-  return isPreseason(season) && !season.initialAttributesLocked
+  if (!season || season.initialAttributesLocked) return false
+  // 正常赛前窗口，或管理员在赛程中途重新开放的补抽窗口
+  return isPreseason(season) || season.initialAttributesReopened === true
 }
 
 function getConfig(season) {
@@ -71,12 +73,22 @@ function validateConfig(input) {
 
 async function getAdminStatus(season) {
   const users = getCollection('User')
-  const [total, claimed, drawing] = await Promise.all([
+  const [total, claimed, drawing, redraw] = await Promise.all([
     users.countDocuments(participantRoles),
     users.countDocuments({ ...participantRoles, initialAttributesClaim: { $exists: true } }),
-    users.countDocuments({ ...eligiblePlayers, initialAttributesDraw: { $exists: true } })
+    users.countDocuments({ ...eligiblePlayers, initialAttributesDraw: { $exists: true } }),
+    users.countDocuments({ ...eligiblePlayers, initialAttributesReopenEligible: true })
   ])
-  return { config: getConfig(season), editable: canConfigure(season), total, claimed, drawing }
+  return {
+    config: getConfig(season),
+    editable: canConfigure(season),
+    total,
+    claimed,
+    drawing,
+    redraw,
+    locked: Boolean(season?.initialAttributesLocked),
+    reopened: Boolean(season?.initialAttributesReopened) && !season?.initialAttributesLocked
+  }
 }
 
 function playerResult(player) {
@@ -94,13 +106,18 @@ async function getInitialAttributesStatus(seasonId, user) {
   const player = await getCollection('User').findOne({ ...participantRoles, id: user.userId })
   const config = getConfig(season)
   const eligible = player && player.status !== 'eliminated' && canConfigure(season)
+  const redraw = Boolean(player?.initialAttributesReopenEligible === true &&
+    player?.initialAttributesClaim?.automatic === true)
   return {
     open: Boolean(eligible && (config.enabled || player.initialAttributesDraw)),
     mode: config.mode,
     ranges: config.ranges,
     rerolls: config.rerolls,
     version: config.version,
-    ...playerResult(player)
+    claim: redraw ? null : player?.initialAttributesClaim ?? null,
+    draw: player?.initialAttributesDraw ?? null,
+    attributes: player?.attributes ?? null,
+    redraw
   }
 }
 
@@ -119,10 +136,17 @@ async function configureInitialAttributes(seasonId, input) {
     const config = { ...rule, version: randomUUID() }
     const updates = { initialAttributeConfig: config }
     if (config.enabled) updates.initialAttributesOpened = true
-    const result = await seasons.updateOne({
-      id: seasonId, currentRound: 1, currentStage: season.currentStage, initialAttributesLocked: { $ne: true },
+    const filter = {
+      id: seasonId,
+      initialAttributesLocked: { $ne: true },
       'initialAttributeConfig.version': previous?.version ?? null
-    }, { $set: updates })
+    }
+    // 补抽开放时允许在赛程中途修改规则；正常赛前窗口仍绑定一公预先准备
+    if (!season.initialAttributesReopened) {
+      filter.currentRound = 1
+      filter.currentStage = season.currentStage
+    }
+    const result = await seasons.updateOne(filter, { $set: updates })
     if (!result.matchedCount) {
       throw new InitialAttributesError(409, 'INITIAL_RULE_CHANGED', '领取状态已更新，请刷新后再修改')
     }
@@ -148,7 +172,7 @@ function saveClaim(users, filter, attributes, automatic, options) {
   const claimedAt = new Date().toISOString()
   return users.findOneAndUpdate(filter, {
     $set: { initialAttributesClaim: { attributes, claimedAt, automatic }, attributes, updatedAt: claimedAt },
-    $unset: { initialAttributesDraw: '' }
+    $unset: { initialAttributesDraw: '', initialAttributesReopenEligible: '' }
   }, { ...options, returnDocument: 'after' })
 }
 
@@ -172,7 +196,9 @@ function mutatePlayerDraw(seasonId, userId, operation) {
 
 function claimInitialAttributes(seasonId, userId, version) {
   return mutatePlayerDraw(seasonId, userId, async (player, season, users, filter, options) => {
-    if (player.initialAttributesClaim || player.initialAttributesDraw) return playerResult(player)
+    const redraw = player.initialAttributesReopenEligible === true &&
+      player.initialAttributesClaim?.automatic === true
+    if ((player.initialAttributesClaim && !redraw) || player.initialAttributesDraw) return playerResult(player)
 
     const config = getConfig(season)
     if (!canConfigure(season) || !config.enabled) {
@@ -183,11 +209,15 @@ function claimInitialAttributes(seasonId, userId, version) {
     }
 
     const attributes = drawAttributes(config)
-    const undrawn = { ...filter, initialAttributesDraw: { $exists: false } }
+    const baseFilter = { ...filter }
+    delete baseFilter.initialAttributesClaim
+    const claimable = redraw
+      ? { ...baseFilter, 'initialAttributesClaim.automatic': true, initialAttributesReopenEligible: true }
+      : { ...filter, initialAttributesDraw: { $exists: false } }
     const draw = { id: randomUUID(), attributes, required: config.rerolls, used: 0 }
     const updated = config.rerolls === 0
-      ? await saveClaim(users, undrawn, attributes, false, options)
-      : await users.findOneAndUpdate(undrawn, { $set: { initialAttributesDraw: draw } }, {
+      ? await saveClaim(users, claimable, attributes, false, options)
+      : await users.findOneAndUpdate(claimable, { $set: { initialAttributesDraw: draw } }, {
         ...options, returnDocument: 'after'
       })
     if (updated) return playerResult(updated)
@@ -204,7 +234,9 @@ function rerollInitialAttribute(seasonId, userId, input) {
     throw new InitialAttributesError(400, 'INVALID_INITIAL_DIGIT', '请选择要重抽的一位数字')
   }
   return mutatePlayerDraw(seasonId, userId, async (player, season, users, filter, options) => {
-    if (player.initialAttributesClaim || !canConfigure(season)) {
+    const redraw = player.initialAttributesReopenEligible === true &&
+      player.initialAttributesClaim?.automatic === true
+    if ((player.initialAttributesClaim && !redraw) || !canConfigure(season)) {
       throw new InitialAttributesError(409, 'INITIAL_ATTRIBUTES_CLOSED', '初始属性已锁定')
     }
     const draw = player.initialAttributesDraw
@@ -215,7 +247,9 @@ function rerollInitialAttribute(seasonId, userId, input) {
     const key = attributeKeys[Math.floor(digit / 2)]
     const attributes = { ...draw.attributes, [key]: rerollDigit(draw.attributes[key], digit % 2 === 0 ? 10 : 1) }
     const next = { ...draw, attributes, used: used + 1 }
-    const expected = { ...filter, 'initialAttributesDraw.id': drawId, 'initialAttributesDraw.used': used }
+    const baseFilter = { ...filter }
+    delete baseFilter.initialAttributesClaim
+    const expected = { ...baseFilter, 'initialAttributesDraw.id': drawId, 'initialAttributesDraw.used': used }
     const updated = next.used === draw.required
       ? await saveClaim(users, expected, attributes, false, options)
       : await users.findOneAndUpdate(expected, { $set: { initialAttributesDraw: next } }, {
@@ -223,6 +257,72 @@ function rerollInitialAttribute(seasonId, userId, input) {
       })
     if (updated) return playerResult(updated)
     throw new InitialAttributesError(409, 'INITIAL_DRAW_CHANGED', '抽取进度已更新，请查看当前数字')
+  })
+}
+
+async function reopenInitialAttributes(seasonId) {
+  return serializePreseasonMutation(async () => {
+    const seasons = getCollection('Season')
+    const season = await seasons.findOne({ id: seasonId })
+    if (!season) throw new InitialAttributesError(404, 'SEASON_NOT_FOUND', '赛季不存在')
+    if (season.initialAttributesReopened && !season.initialAttributesLocked) {
+      return getAdminStatus(season)
+    }
+
+    await runBatch(async options => {
+      const config = { ...getConfig(season), enabled: true, version: randomUUID() }
+      const result = await seasons.updateOne({
+        id: seasonId
+      }, {
+        $set: {
+          initialAttributesLocked: false,
+          initialAttributesReopened: true,
+          initialAttributesReopenedAt: new Date().toISOString(),
+          initialAttributesOpened: true,
+          initialAttributeConfig: config
+        }
+      }, options)
+      if (!result.matchedCount) {
+        throw new InitialAttributesError(409, 'INITIAL_ATTRIBUTES_BUSY', '初始属性正在切换状态，请稍后重试')
+      }
+      // 只标记赛前被系统自动锁定的选手；已经手动抽取的选手不受影响
+      await getCollection('User').updateMany({
+        ...eligiblePlayers,
+        'initialAttributesClaim.automatic': true
+      }, { $set: { initialAttributesReopenEligible: true } }, options)
+    })
+
+    const updated = await seasons.findOne({ id: seasonId })
+    return getAdminStatus(updated)
+  })
+}
+
+async function closeInitialAttributes(seasonId) {
+  return serializePreseasonMutation(async () => {
+    const seasons = getCollection('Season')
+    const users = getCollection('User')
+    const season = await seasons.findOne({ id: seasonId })
+    if (!season) throw new InitialAttributesError(404, 'SEASON_NOT_FOUND', '赛季不存在')
+    if (season.initialAttributesLocked && !season.initialAttributesReopened) {
+      return getAdminStatus(season)
+    }
+
+    await runBatch(async options => {
+      // 补抽结束时，仍未抽取的选手按规则自动锁定，避免出现没有初始属性的选手
+      await settleIncompleteInitialAttributes(season, options)
+      await users.updateMany({ initialAttributesReopenEligible: true }, {
+        $unset: { initialAttributesReopenEligible: '', initialAttributesDraw: '' }
+      }, options)
+      await users.updateMany({ initialAttributesDraw: { $exists: true } }, {
+        $unset: { initialAttributesDraw: '' }
+      }, options)
+      await seasons.updateOne({ id: seasonId }, {
+        $set: { initialAttributesLocked: true, initialAttributesReopened: false }
+      }, options)
+    })
+
+    const updated = await seasons.findOne({ id: seasonId })
+    return getAdminStatus(updated)
   })
 }
 
@@ -242,5 +342,6 @@ async function settleIncompleteInitialAttributes(season, options) {
 module.exports = {
   InitialAttributesError, serializePreseasonMutation, isPreseason,
   getInitialAttributesStatus, configureInitialAttributes, claimInitialAttributes,
-  rerollInitialAttribute, settleIncompleteInitialAttributes
+  rerollInitialAttribute, settleIncompleteInitialAttributes,
+  reopenInitialAttributes, closeInitialAttributes
 }

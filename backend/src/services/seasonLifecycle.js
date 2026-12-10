@@ -71,7 +71,7 @@ async function changeSeason(seasonId, { preserveHistory }) {
       const updatedAt = new Date().toISOString()
       const { matchedCount } = await getCollection('User').updateMany({ role: { $ne: 'admin' } }, {
         $set: { status: 'active', role: 'player', teamId: null, trainingCount: 0, attributes: { vocal: 30, dance: 30, charm: 30 }, updatedAt },
-        $unset: { initialAttributesClaim: '', initialAttributesDraw: '' }
+        $unset: { initialAttributesClaim: '', initialAttributesDraw: '', initialAttributesReopenEligible: '' }
       }, options)
       const newState = { currentRound: 1, currentStage: 'preparation' }
       const seasons = getCollection('Season')
@@ -82,7 +82,10 @@ async function changeSeason(seasonId, { preserveHistory }) {
       }
       await seasons.updateOne({ id: seasonId }, {
         $set: updates,
-        $unset: { initialAttributesLocked: '', initialAttributesOpened: '', initialAttributeClaimSequence: '' }
+        $unset: {
+          initialAttributesLocked: '', initialAttributesOpened: '', initialAttributeClaimSequence: '',
+          initialAttributesReopened: '', initialAttributesReopenedAt: ''
+        }
       }, options)
 
       return {

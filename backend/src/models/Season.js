@@ -1,6 +1,6 @@
 const BaseModel = require('./BaseModel')
 const { isDeepStrictEqual } = require('node:util')
-const { runBatch } = require('../config/db')
+const { getCollection, runBatch } = require('../config/db')
 const { isPreseason, serializePreseasonMutation, settleIncompleteInitialAttributes } = require('../services/initialAttributes')
 
 /**
@@ -80,7 +80,14 @@ class Season extends BaseModel {
             if (isPreseason(current) && !current.initialAttributesLocked) {
               await settleIncompleteInitialAttributes(current, options)
             }
-            await collection.updateOne(filter, { $set: { ...updates, initialAttributesLocked: true } }, options)
+            if (current.initialAttributesReopened) {
+              await getCollection('User').updateMany({ initialAttributesReopenEligible: true }, {
+                $unset: { initialAttributesReopenEligible: '', initialAttributesDraw: '' }
+              }, options)
+            }
+            await collection.updateOne(filter, {
+              $set: { ...updates, initialAttributesLocked: true, initialAttributesReopened: false }
+            }, options)
           })
         } else {
           await collection.updateOne(filter, { $set: updates })

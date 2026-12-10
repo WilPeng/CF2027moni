@@ -11,7 +11,12 @@
         <p>点击要重抽的一位数字，可以多次选择同一位。用完次数后自动锁定。</p>
       </template>
       <p v-else-if="showClaim">
-        {{ isRandom ? '按下列范围抽取起始值。' : '抽取下列起始值。' }}
+        <template v-if="status?.redraw">
+          管理员已重新开放补抽，你可以重新抽取初始属性，抽取结果会覆盖当前属性。
+        </template>
+        <template v-else>
+          {{ isRandom ? '按下列范围抽取起始值。' : '抽取下列起始值。' }}
+        </template>
         <template v-if="status?.rerolls">抽取后须用完 {{ status.rerolls }} 次重抽。</template>
       </p>
     </div>
@@ -48,7 +53,7 @@
     <div v-if="showClaim || error">
       <t-button v-if="showClaim" theme="primary" :loading="requesting || rollingDigits.length > 0"
         :disabled="busy" @click="claim">
-        抽取初始属性
+        {{ status?.redraw ? '重新抽取初始属性' : '抽取初始属性' }}
       </t-button>
       <t-button v-else-if="error" variant="outline" :loading="loading" @click="load()">重新加载</t-button>
     </div>
@@ -188,7 +193,7 @@ function reroll(digit: number) {
 }
 
 onMounted(load)
-useSfRefresh(load, /\/season\/(?!initial-attributes\/)|\/admin\/progress\/|\/performance\/|\/admin\/concurrent\/publish/)
+useSfRefresh(load, /\/season\/(?!initial-attributes\/(?:claim|reroll))|\/admin\/progress\/|\/performance\/|\/admin\/concurrent\/publish/)
 </script>
 
 <style scoped>

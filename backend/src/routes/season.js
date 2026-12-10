@@ -21,7 +21,7 @@ const { visibleFormatResults, hiddenTeamRatingPlayers } = require('../services/p
 const { changeSeason, LifecycleBusyError } = require('../services/seasonLifecycle')
 const {
   InitialAttributesError, getInitialAttributesStatus, configureInitialAttributes, claimInitialAttributes,
-  rerollInitialAttribute
+  rerollInitialAttribute, reopenInitialAttributes, closeInitialAttributes
 } = require('../services/initialAttributes')
 
 // ===== 辅助函数 =====
@@ -77,6 +77,22 @@ router.post('/initial-attributes/claim', auth, initialAttributesHandler(
 router.post('/initial-attributes/reroll', auth, initialAttributesHandler(
   (id, req) => rerollInitialAttribute(id, req.user.userId, req.body)
 ))
+router.post('/initial-attributes/reopen', auth, requireAdmin, initialAttributesHandler(async (id, req) => {
+  const data = await reopenInitialAttributes(id)
+  await logAction(
+    req.user.userId, req.user.name, req.user.role,
+    'initial_attributes_reopen', 'season', id, '重新开放初始属性补抽'
+  )
+  return data
+}))
+router.post('/initial-attributes/close', auth, requireAdmin, initialAttributesHandler(async (id, req) => {
+  const data = await closeInitialAttributes(id)
+  await logAction(
+    req.user.userId, req.user.name, req.user.role,
+    'initial_attributes_close', 'season', id, '结束初始属性补抽并锁定'
+  )
+  return data
+}))
 
 /**
  * 清除指定轮次的业务数据（进入新轮次时调用）

@@ -337,6 +337,14 @@ export function rerollInitialAttribute(drawId: string, digit: number, used: numb
   return doRequest('/season/initial-attributes/reroll', { method: 'POST', body: JSON.stringify({ drawId, digit, used }) })
 }
 
+export function reopenInitialAttributes(): Promise<InitialAttributeSettings> {
+  return doRequest('/season/initial-attributes/reopen', { method: 'POST' })
+}
+
+export function closeInitialAttributes(): Promise<InitialAttributeSettings> {
+  return doRequest('/season/initial-attributes/close', { method: 'POST' })
+}
+
 export async function getSeasonProgress(): Promise<SeasonProgressResponse> {
   return safeCall(
     () => doRequest<SeasonProgressResponse>('/season/progress'),

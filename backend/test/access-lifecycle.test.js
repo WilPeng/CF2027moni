@@ -76,7 +76,10 @@ config.getCollection = name => ({
   },
   async updateMany(query, update) {
     const rows = data[name].filter(row => matches(row, query))
-    for (const row of rows) Object.assign(row, update.$set)
+    for (const row of rows) {
+      Object.assign(row, update.$set)
+      for (const key of Object.keys(update.$unset || {})) delete row[key]
+    }
     return { matchedCount: rows.length }
   }
 })
@@ -246,11 +249,41 @@ test('preseason draws require every reroll and settle unfinished players at kick
   assert.deepEqual(data.User.find(user => user.id === 'eliminated').attributes, original)
   assert.equal((await reroll(partial, partialDraw, 0)).status, 409)
   const settled = await read(absent)
+
+  const reopenResponse = await request(root + '/reopen', { token: admin, method: 'POST' })
+  assert.equal(reopenResponse.status, 200, JSON.stringify(reopenResponse.json))
+  const reopened = reopenResponse.json.data
+  assert.equal(reopened.reopened, true)
+  assert.equal(reopened.redraw, 2)
+  assert.equal((await request(root + '/reopen', { token: player, method: 'POST' })).status, 403)
+  const redrawable = await read(partial)
+  assert.equal(redrawable.open, true)
+  assert.equal(redrawable.claim, null)
+  assert.equal(redrawable.redraw, true)
+  assert.equal((await read(absent)).claim, null)
+  let redraw = (await claim(partial, redrawable.version)).json.data
+  assert.ok(redraw.draw)
+  while (redraw.draw) {
+    redraw = (await reroll(partial, redraw.draw, 0)).json.data
+  }
+  assert.equal(redraw.claim.automatic, false)
+  assert.deepEqual(redraw.attributes, redraw.claim.attributes)
+  assert.equal((await read(admin)).redraw, 1)
+  const closedAgain = (await request(root + '/close', { token: admin, method: 'POST' })).json.data
+  assert.equal(closedAgain.reopened, false)
+  assert.equal(closedAgain.locked, true)
+  assert.equal((await read(partial)).open, false)
+  assert.deepEqual((await read(partial)).claim, redraw.claim)
+  assert.equal((await read(admin)).redraw, 0)
+
   assert.equal((await request('/season/set', {
     token: admin, method: 'POST', body: { round: 1, stage: 'preparation' }
   })).status, 200)
   assert.equal((await advance()).status, 200)
-  assert.deepEqual(await read(absent), settled)
+  const afterReset = await read(absent)
+  assert.deepEqual(afterReset.claim, settled.claim)
+  assert.deepEqual(afterReset.attributes, settled.attributes)
+  assert.equal(afterReset.open, settled.open)
 })
 
 test('user directory hides credentials from players and logout only revokes the current session', async t => {
