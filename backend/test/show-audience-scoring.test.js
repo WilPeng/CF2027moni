@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { SHOW_LABELS, normalizeShows, calculateShow, calculateFormat, rankShowTeamsByGroup } = require('../src/services/performanceFormat')
 const { approvalProbability } = require('../src/services/showAudienceScoring')
-const { selectMatrixBallot } = require('../src/services/performanceFormatReveal')
+const { selectMatrixBallot, liveFormatStandings } = require('../src/services/performanceFormatReveal')
 
 function player(id, attribute) {
   return { id, name: id, attributes: { vocal: attribute, dance: attribute, charm: attribute } }
@@ -32,6 +32,20 @@ function setup(options = {}) {
   }
   return { show: shows.find(item => item.enabled), shows, context }
 }
+
+test('overall standings order tied and unrevealed teams by team name', () => {
+  const { shows, context } = setup({ includeScore: false, winnerBonus: 0, rankBonuses: [] })
+  const teams = [context.teams[2], context.teams[1], context.teams[0]]
+  const reordered = { ...context, teams }
+  const final = calculateFormat(shows, reordered)
+  assert.deepEqual(final.standings.map(team => [team.teamId, team.rank, team.points]), [
+    ['a', null, 0], ['b', null, 0], ['c', null, 0]
+  ])
+  const live = liveFormatStandings({ shows, revealed: [], scoreReveals: [], published: false }, teams)
+  assert.deepEqual(live.standings.map(team => [team.teamId, team.rank]), [
+    ['a', null], ['b', null], ['c', null]
+  ])
+})
 
 test('show approval keeps the legacy probability formula and casts one independent ballot for each stage', () => {
   assert.equal(approvalProbability({ avgCharmPerf: 50, maxCharmPerf: 100, teamWeight: 0.8, eventVotes: 87 }, 100), 0.687)

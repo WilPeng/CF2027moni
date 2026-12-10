@@ -107,8 +107,12 @@ function showEntries(show, context) {
   })
 }
 
-function rankBy(items, getScore) {
-  const sorted = [...items].sort((a, b) => getScore(b) - getScore(a))
+function byTeamName(a, b) {
+  return String(a.teamName ?? '').localeCompare(String(b.teamName ?? ''), 'zh-CN', { numeric: true })
+}
+
+function rankBy(items, getScore, compareTies) {
+  const sorted = [...items].sort((a, b) => getScore(b) - getScore(a) || (compareTies?.(a, b) ?? 0))
   let rank = 0
   return sorted.map((item, index) => {
     if (!index || getScore(item) !== getScore(sorted[index - 1])) rank = index + 1
@@ -338,12 +342,12 @@ function calculateFormat(shows, context, settledShows = []) {
       }
     }
   }
-  const standings = rankBy([...totals.values()], entry => entry.points).map(entry => ({
+  const standings = rankBy([...totals.values()], entry => entry.points, byTeamName).map(entry => ({
     ...entry, rank: scored ? entry.rank : null, points: entry.points / 100
   }))
   return { shows: results, standings, scored }
 }
 
 module.exports = {
-  SHOW_LABELS, formatError, normalizeShows, showEntries, calculateShow, calculateFormat, rankBy, rankShowTeamsByGroup, rankShowTeamsForSafety
+  SHOW_LABELS, formatError, normalizeShows, showEntries, calculateShow, calculateFormat, byTeamName, rankBy, rankShowTeamsByGroup, rankShowTeamsForSafety
 }

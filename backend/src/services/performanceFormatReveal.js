@@ -1,5 +1,5 @@
 const { showSafety } = require('./performanceSafety')
-const { SHOW_LABELS, rankBy } = require('./performanceFormat')
+const { SHOW_LABELS, byTeamName, rankBy } = require('./performanceFormat')
 
 const revealReelDuration = 2240
 
@@ -273,7 +273,7 @@ function liveFormatStandings(format, teams = [], now = Date.now()) {
       }
     }
   }
-  const standings = rankBy([...entries.values()], team => team.points).map(team => ({
+  const standings = rankBy([...entries.values()], team => team.points, byTeamName).map(team => ({
     ...team, points: team.points / 100, rank: scored && pointsRevealed ? team.rank : null
   }))
   return { standings, scored, rankedShows: [...rankedShows], nextRevealAt }
