@@ -166,6 +166,7 @@
 import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useTeamStore } from '../../stores/teamStore'
 import { useSongStore } from '../../stores/songStore'
 import RoundSongDetails from '../../components/common/RoundSongDetails.vue'
@@ -510,6 +511,9 @@ async function refreshData() {
 }
 
 watch(getRoundId, refreshData, { immediate: true })
+
+// websocket：管理员释放歌曲、队长抢选、队伍变更后实时刷新
+useSfRefresh(() => { void refreshData() }, /\/(?:songs|teams)\//)
 </script>
 
 <style scoped lang="scss">

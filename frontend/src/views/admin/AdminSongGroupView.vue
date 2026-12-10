@@ -71,6 +71,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useSfRefresh } from '../../composables/useSfRefresh'
 import SongPlanningTabs from '../../components/admin/SongPlanningTabs.vue'
 import StagePhotoDialog from '../../components/admin/StagePhotoDialog.vue'
 import { useTeamStore } from '../../stores/teamStore'
@@ -130,6 +131,9 @@ async function loadAll() {
 }
 
 watch(currentRound, loadAll, { immediate: true })
+
+// websocket：管理员释放歌曲、选手选歌/入组后实时刷新
+useSfRefresh(() => { void loadAll() }, /\/(?:songs|teams|concurrent)\//)
 </script>
 
 <style scoped lang="scss">

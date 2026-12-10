@@ -121,7 +121,7 @@
 
       <AdminRoundTeamRatingRules v-show="activeTab === 'rules'" :round-id="currentRoundIdComputed"
         :round-number="currentRoundNumber" :sizes="ruleSizes"
-        :locked="customFormat ? Boolean(formatState?.result || formatState?.stageResults?.length) : hasCalculated"
+        :locked="customFormat ? Boolean(formatState?.result) : hasCalculated"
         @status="updateRulesStatus" />
 
       <section v-if="activeTab === 'settlement'" class="round-stack" aria-label="队伍总览">

@@ -18,11 +18,14 @@ function canEditShowRules(format, season, roundIndex) {
 }
 
 function canEditShowTeamRatingRules(format, season, roundIndex) {
-  if (format?.result || format?.stageResults?.length) return false
+  if (format?.result) return false
   const currentStage = season?.currentRound === roundIndex ? season.currentStage : null
+  // Pre-shows may already be settled during the concurrent stage; team rating rules still apply
+  // to the later team show, so the concurrent stage stays editable.
+  if (currentStage === 'concurrent') return true
+  if (format?.stageResults?.length) return false
   // ballotSeed is set by the full restart, including restarts made before this edit path existed.
   return canEditShowRules(format, season, roundIndex)
-    || currentStage === 'concurrent'
     || Boolean(format?.ballotSeed && currentStage === 'performance')
 }
 

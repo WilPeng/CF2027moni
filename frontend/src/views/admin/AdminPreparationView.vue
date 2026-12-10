@@ -56,7 +56,7 @@
             <p v-else>本轮未开启团秀。</p>
           </div>
           <t-button v-if="teamShow?.enabled" variant="outline" @click="viewTeamScoring">
-            {{ format.rulesLocked ? '查看团秀计分配置' : '编辑团秀计分配置' }}
+            团秀计分配置
           </t-button>
         </div>
       </section>

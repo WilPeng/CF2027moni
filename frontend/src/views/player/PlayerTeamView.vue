@@ -287,7 +287,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useRoute } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -644,14 +644,20 @@ async function loadAll() {
 
 let releaseTimer: number | undefined
 
-// websocket：并发开放/关闭、组队、申请/邀请等实时刷新
+// 管理员切换为按歌分组时，立即载入歌曲选项
+watch(groupingMode, mode => {
+  if (mode === 'song') void loadSongOptions()
+})
+
+// websocket：并发开放/关闭、组队、管理员释放歌曲、其他选手选歌等实时刷新
 useSfRefresh(() => {
   loadReleaseStatus()
   loadGroupingMode()
   loadAll()
   loadApplications()
   loadInvites()
-}, '/teams|/concurrent')
+  if (groupingMode.value === 'song') void loadSongOptions()
+}, '/teams|/songs|/concurrent')
 
 onMounted(async () => {
   await Promise.all([

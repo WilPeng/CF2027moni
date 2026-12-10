@@ -167,6 +167,9 @@ watch(() => props.roundId, () => {
   locked.value = false
   void load()
 }, { immediate: true })
+watch(() => props.locked, value => {
+  if (!value && locked.value) void load()
+})
 watch([ready, dirty], ([isReady, isDirty]) => emit('status', isReady, isDirty), { immediate: true })
 </script>
 

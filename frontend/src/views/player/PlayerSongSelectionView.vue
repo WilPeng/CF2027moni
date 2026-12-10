@@ -431,21 +431,33 @@ async function loadGroupingMode() {
   }
 }
 
+// 曲目释放状态、队伍抢选结果与队伍信息需要一起刷新，
+// 否则管理员释放歌曲或别的队长抢选后，本页仍停留在旧数据。
+async function loadSongData() {
+  const roundId = `round-${round.value}`
+  await Promise.all([
+    songStore.fetchRoundSongs(roundId),
+    songStore.fetchTeamSongs(roundId),
+    teamStore.fetchTeams(roundId)
+  ])
+}
+
 let releaseTimer: number | undefined
 
-// websocket：并发开放/关闭、组队与选歌实时刷新
-useSfRefresh(() => {
-  loadReleaseStatus()
-  loadGroupingMode()
+// websocket：并发开放/关闭、管理员释放歌曲、队长抢选实时刷新
+useSfRefresh(async () => {
+  await Promise.all([
+    loadSongData(),
+    loadReleaseStatus(),
+    loadGroupingMode()
+  ])
 }, /\/(?:teams|songs|concurrent)\//)
 
 onMounted(async () => {
   const roundId = `round-${round.value}`
   console.log('[选歌] 加载 roundId:', roundId)
   await Promise.all([
-    songStore.fetchRoundSongs(roundId),
-    songStore.fetchTeamSongs(roundId),
-    teamStore.fetchTeams(roundId),
+    loadSongData(),
     loadReleaseStatus(),
     loadGroupingMode()
   ])

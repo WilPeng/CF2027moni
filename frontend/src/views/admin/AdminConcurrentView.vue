@@ -39,6 +39,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useAuthStore } from '../../stores/authStore'
 import { useSeasonStore } from '../../stores/seasonStore'
 import { getConcurrentStatus, setConcurrentRelease, setPerformanceGenerationMode, getPerformanceRoundStatus } from '../../services/api'
@@ -201,5 +202,8 @@ async function enterPerformance() {
 }
 
 onMounted(loadData)
+
+// websocket：其他管理员开放/关闭环节、选手组队或选歌后，进度实时刷新
+useSfRefresh(() => { void loadData() }, /\/(?:concurrent|teams|songs)\//)
 </script>
 
