@@ -6,7 +6,8 @@
         <p v-if="show.scoreSource">{{ scoreSourceLabels[show.scoreSource] }}</p>
       </div>
       <div class="round-toolbar">
-        <t-switch v-if="!showRatings(show)" v-model="scoreSort" :label="['得分排序', '名单顺序']" aria-label="按当前已揭晓得分实时排序" />
+        <t-switch v-if="!showRatings(show)" :model-value="sortsByValue(show)" :label="['得分排序', '名单顺序']"
+          aria-label="按当前已揭晓得分实时排序" @change="(value: boolean | string | number) => setSortByValue(show, value)" />
         <template v-if="!showRatings(show) && roundId && canOpenMatrix(show)">
           <t-button v-for="matrix in singleChoiceMatrices(show)" :key="matrix.stageId ?? matrix.group" size="small" variant="outline"
             @click="activeMatrix = { kind: show.kind, group: matrix.group, stageId: matrix.stageId }">
@@ -26,7 +27,7 @@
       :can-reveal="canRevealRatings" :busy="revealBusy" :reveals="ratingReveals"
       @reveal="(stageId, playerId) => $emit('revealRating', stageId, playerId)" />
     <template v-else>
-    <p v-if="scoreSort" class="round-inline-note">按当前已停稳的数位排序，未揭晓的各位按 0 计。</p>
+    <p v-if="sortsByValue(show)" class="round-inline-note">按当前已停稳的数位排序，未揭晓的各位按 0 计。</p>
     <div v-if="show.scoreSource === 'choice'" class="round-table-scroll">
       <table class="round-table">
         <thead><tr><th scope="col">组别</th><th scope="col">选手</th><th scope="col">舞台</th><th scope="col">个人票数</th></tr></thead>
@@ -215,7 +216,16 @@ function showRatings(show: ShowResult) {
   return show.kind === 'team_show' && teamSection.value === 'ratings'
 }
 const activeMatrix = ref<{ kind: ShowKind; group: string; stageId?: string } | null>(null)
-const scoreSort = ref(false)
+// 选手端的舞台赞成票默认按已揭晓票数排序；其他环节和环境保持名单顺序。
+const sortOverrides = ref<Record<string, boolean>>({})
+function sortsByValue(show: ShowResult) {
+  const override = sortOverrides.value[show.kind]
+  if (override !== undefined) return override
+  return !props.admin && show.scoreSource === 'approval'
+}
+function setSortByValue(show: ShowResult, value: boolean | string | number) {
+  sortOverrides.value[show.kind] = Boolean(value)
+}
 const lastDigitSettledAt = ref(0)
 function onDigitSettled() { lastDigitSettledAt.value = Date.now() }
 const matrixStages = computed(() => props.shows.find(show => show.kind === activeMatrix.value?.kind)?.stages ?? [])
@@ -238,6 +248,7 @@ watch(() => props.roundId, () => {
   activeMatrix.value = null
   teamSection.value = 'ratings'
   selectedPkStageId.value = undefined
+  sortOverrides.value = {}
 })
 watch(livePkStageId, stageId => {
   if (stageId) selectedPkStageId.value = stageId
@@ -314,7 +325,7 @@ function stagesOnBoard(show: ShowResult) {
 
 function visibleStages(show: ShowResult) {
   const stages = stagesOnBoard(show)
-  if (scoreSort.value) return [...stages].sort((a, b) =>
+  if (sortsByValue(show)) return [...stages].sort((a, b) =>
     a.group.localeCompare(b.group, 'zh-CN') ||
     rankScore(show, b.id, b.score, b.visibility) - rankScore(show, a.id, a.score, a.visibility) || a.name.localeCompare(b.name, 'zh-CN'))
   if (showDetails(show)) return stages
@@ -326,7 +337,7 @@ function visibleStages(show: ShowResult) {
 function visibleCandidates(show: ShowResult) {
   const rows = stagesOnBoard(show).flatMap(stage => stage.members.map(member => ({ stage, member })))
   rows.sort((a, b) => a.stage.group.localeCompare(b.stage.group, 'zh-CN') ||
-    (scoreSort.value ? rankScore(show, b.member.targetId, b.member.votes, b.member.visibility)
+    (sortsByValue(show) ? rankScore(show, b.member.targetId, b.member.votes, b.member.visibility)
       - rankScore(show, a.member.targetId, a.member.votes, a.member.visibility)
       : showRanks(show) ? (a.member.voteRank ?? Infinity) - (b.member.voteRank ?? Infinity) : 0) ||
     a.member.playerName.localeCompare(b.member.playerName, 'zh-CN'))

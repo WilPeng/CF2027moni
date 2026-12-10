@@ -70,6 +70,7 @@ import {
   getTeamInvites as mockGetTeamInvites,
   getSongs as mockGetSongs,
   getTrainingCards as mockGetCards,
+  batchCreateTrainingCards as mockBatchCreateTrainingCards,
   drawTrainingCard as mockDrawTrainingCard,
   getTrainingRecords as mockGetTrainingRecords,
   getPerformanceResults as mockGetPerfResults,
@@ -1731,13 +1732,13 @@ export async function getTrainingCardById(id: string): Promise<TrainingCard> {
     'getTrainingCardById'
   )
 }
-export async function batchCreateTrainingCards(cards: any[]): Promise<TrainingCard[]> {
+export async function batchCreateTrainingCards(cards: any[], replace = false): Promise<TrainingCard[]> {
   return safeCall(
     () => doRequest<TrainingCard[]>('/training/cards/batch', {
       method: 'POST',
-      body: JSON.stringify({ cards })
+      body: JSON.stringify({ cards, replace })
     }),
-    async () => { throw new Error('Mock not supported') },
+    () => mockBatchCreateTrainingCards(cards, replace),
     'batchCreateTrainingCards'
   )
 }

@@ -3,9 +3,9 @@ import { createPinia } from 'pinia'
 import router from './router'
 import App from './App.vue'
 import {
-  Alert, Avatar, Button, Card, Checkbox, Col, DatePicker, Dialog, Divider, Empty,
+  Alert, Avatar, Button, Card, Checkbox, CheckboxGroup, Col, DatePicker, Dialog, Divider, Empty,
   Form, FormItem, Icon, Input, InputNumber, List, ListItem, Loading, Option, Pagination,
-  Popconfirm, RadioButton, RadioGroup, Row, Select, Space, Switch, TabPanel, Table,
+  Popconfirm, Radio, RadioButton, RadioGroup, Row, Select, Space, Switch, TabPanel, Table,
   Tabs, Tag, Textarea, Timeline, TimelineItem, Tooltip,
 } from 'tdesign-vue-next'
 import 'tdesign-vue-next/es/style/index.css'
@@ -37,9 +37,9 @@ window.addEventListener(SESSION_EXPIRED_EVENT, () => {
 
 app.use(router)
 for (const component of [
-  Alert, Avatar, Button, Card, Checkbox, Col, DatePicker, Dialog, Divider, Empty,
+  Alert, Avatar, Button, Card, Checkbox, CheckboxGroup, Col, DatePicker, Dialog, Divider, Empty,
   Form, FormItem, Icon, Input, InputNumber, List, ListItem, Loading, Option, Pagination,
-  Popconfirm, RadioButton, RadioGroup, Row, Select, Space, Switch, TabPanel, Table,
+  Popconfirm, Radio, RadioButton, RadioGroup, Row, Select, Space, Switch, TabPanel, Table,
   Tabs, Tag, Textarea, Timeline, TimelineItem, Tooltip,
 ]) {
   app.use(component)

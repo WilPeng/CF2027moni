@@ -399,6 +399,12 @@ export interface AudienceRevealRow {
   votes?: number
 }
 
+export interface AudienceStageTheme {
+  background: string
+  safe: string
+  farewell: string
+}
+
 export interface AudienceRevealState {
   started: boolean
   released: boolean
@@ -406,13 +412,19 @@ export interface AudienceRevealState {
   rows: AudienceRevealRow[]
   groups: { ranks: number[]; names: string[] }[]
   stage?: AudienceStageState
+  stageTheme?: AudienceStageTheme
 }
 
 export interface AudienceStagePlayer {
-  playerId: string
-  playerName: string
-  portraitVersion: string | null
+  playerId?: string
+  playerName?: string
+  portraitVersion?: string | null
   outcome?: 'safe' | 'farewell'
+}
+
+export interface AudienceStageEntry {
+  playerId: string
+  outcome: 'safe' | 'farewell'
 }
 
 export interface AudienceStageState {

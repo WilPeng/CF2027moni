@@ -386,6 +386,7 @@
 |------|------|------|------|
 | GET | `/api/training/cards` | auth | 获取训练卡列表 |
 | POST | `/api/training/cards` | admin | 新增训练卡 |
+| POST | `/api/training/cards/batch` | admin | 批量导入训练卡（支持覆盖） |
 | PUT | `/api/training/cards/:id` | admin | 更新训练卡 |
 | DELETE | `/api/training/cards/:id` | admin | 删除训练卡 |
 
@@ -400,6 +401,24 @@
   "enabled": true
 }
 ```
+
+### POST /api/training/cards/batch 请求体
+```json
+{
+  "replace": false,
+  "cards": [
+    {
+      "name": "声乐特训",
+      "type": "vocal",
+      "description": "提升声乐属性",
+      "effect": { "vocal": 3 },
+      "weight": 10,
+      "enabled": true
+    }
+  ]
+}
+```
+> `replace: true` 时会先清空现有卡牌库再导入，请谨慎使用。返回 `{ success, data: 卡牌数组, count }`。
 
 ### GET /api/training/cards 返回格式
 ```json

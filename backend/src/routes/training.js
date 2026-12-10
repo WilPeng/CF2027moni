@@ -360,6 +360,60 @@ router.post('/cards', auth, requireAdmin, async (req, res) => {
   }
 })
 
+// ===== POST /api/training/cards/batch - 批量导入训练卡 =====
+router.post('/cards/batch', auth, requireAdmin, async (req, res) => {
+  try {
+    const { cards, replace } = req.body || {}
+    if (!Array.isArray(cards) || cards.length === 0) {
+      return res.status(400).json({ success: false, error: 'cards 数组必填且不能为空', code: 'INVALID_PARAMS' })
+    }
+    if (cards.length > 1000) {
+      return res.status(400).json({ success: false, error: '单次最多导入 1000 张卡牌', code: 'INVALID_PARAMS' })
+    }
+    const validTypes = ['vocal', 'dance', 'charm', 'mixed', 'event', 'self_select']
+    const now = new Date().toISOString()
+    const prepared = []
+    for (let i = 0; i < cards.length; i++) {
+      const item = cards[i]
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        return res.status(400).json({ success: false, error: `第 ${i + 1} 项不是有效的卡牌`, code: 'INVALID_PARAMS' })
+      }
+      const name = typeof item.name === 'string' ? item.name.trim() : ''
+      if (!name) {
+        return res.status(400).json({ success: false, error: `第 ${i + 1} 张卡牌缺少名称`, code: 'INVALID_PARAMS' })
+      }
+      const type = validTypes.includes(item.type) ? item.type : 'mixed'
+      const effect = item.effect && typeof item.effect === 'object' && !Array.isArray(item.effect) ? item.effect : {}
+      if (effect.attributeChoice !== undefined && !validAttributeChoice(effect.attributeChoice)) {
+        return res.status(400).json({ success: false, error: `第 ${i + 1} 张卡牌的选手抉择配置无效`, code: 'INVALID_CHOICE' })
+      }
+      const weight = Number(item.weight)
+      if (!Number.isInteger(weight) || weight < 1 || weight > 100) {
+        return res.status(400).json({ success: false, error: `第 ${i + 1} 张卡牌的抽卡权重须为 1–100 的整数`, code: 'INVALID_PARAMS' })
+      }
+      prepared.push({
+        name,
+        type,
+        description: typeof item.description === 'string' ? item.description : '',
+        effect,
+        weight,
+        enabled: item.enabled !== false,
+        createdAt: now,
+        updatedAt: now
+      })
+    }
+    if (replace === true) await TrainingCard.deleteMany({})
+    const created = await TrainingCard.insertMany(
+      prepared.map(item => new TrainingCard({ ...item, id: generateId() }))
+    )
+    logAction(req.user.userId, req.user.name || 'admin', 'admin', ACTION_TYPES.TRAINING_CONFIG, 'trainingCard', 'batch', `${replace === true ? '覆盖' : '批量'}导入 ${created.length} 张训练卡`)
+    res.json({ success: true, data: created, count: created.length })
+  } catch (e) {
+    console.error('批量导入训练卡失败:', e)
+    res.status(500).json({ success: false, error: '批量导入失败', code: 'SERVER_ERROR' })
+  }
+})
+
 // ===== PUT /api/training/cards/:id =====
 router.put('/cards/:id', auth, requireAdmin, async (req, res) => {
   try {

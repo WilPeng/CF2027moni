@@ -99,7 +99,8 @@
     </section>
 
     <section v-else-if="resultSection === 'audience-stage'" class="result-content" aria-label="舞台揭晓">
-      <AudienceStageBoard v-if="audienceReveal?.stage" :key="roundId" :round-id="roundId" :state="audienceReveal.stage" />
+      <AudienceStageBoard v-if="audienceReveal?.stage" :key="roundId" :round-id="roundId"
+        :state="audienceReveal.stage" :theme="audienceReveal.stageTheme" />
     </section>
 
     <section v-else-if="resultSection === 'seats'" class="result-content" aria-label="大众评审席">

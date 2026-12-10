@@ -32,11 +32,29 @@
           <t-button variant="outline" @click="clearPoolCounts">清空</t-button>
         </t-space>
         <div class="pool-card-list">
-          <div v-for="card in store.enabledCards" :key="card.id" class="pool-card-row">
-            <span class="pool-card-name">{{ card.name }}</span>
-            <span class="pool-card-weight">权重 {{ card.weight }}</span>
-            <t-input-number v-model="poolCounts[card.id]" :min="0" :max="99999" style="width: 120px;" />
-          </div>
+          <t-tooltip
+            v-for="card in store.enabledCards"
+            :key="card.id"
+            theme="light"
+            placement="top"
+            :delay="120"
+          >
+            <template #content>
+              <div class="pool-card-tip">
+                <strong>{{ card.name }}</strong>
+                <p v-if="card.description" class="pool-card-tip-desc">{{ card.description }}</p>
+                <ul v-if="describeTrainingEffect(card.effect).length">
+                  <li v-for="line in describeTrainingEffect(card.effect)" :key="line">{{ line }}</li>
+                </ul>
+                <p v-else class="pool-card-tip-empty">这张卡没有属性变化</p>
+              </div>
+            </template>
+            <div class="pool-card-row">
+              <span class="pool-card-name">{{ card.name }}</span>
+              <span class="pool-card-weight">权重 {{ card.weight }}</span>
+              <t-input-number v-model="poolCounts[card.id]" :min="0" :max="99999" style="width: 120px;" />
+            </div>
+          </t-tooltip>
           <t-empty v-if="store.enabledCards.length === 0" description="暂无启用的训练卡" />
         </div>
         <t-space align="center" :size="12" style="flex-wrap: wrap; margin-top: 10px;">
@@ -64,7 +82,7 @@
             </thead>
             <tbody>
               <tr v-for="(row, i) in poolBreakdown" :key="i">
-                <td>{{ row.name }}</td>
+                <td :title="describeTrainingEffect(row.effect).join('\n') || '无属性变化'">{{ row.name }}</td>
                 <td>{{ row.total }}</td>
                 <td>{{ row.drawn }}</td>
                 <td>{{ row.total - row.drawn }}</td>
@@ -677,11 +695,11 @@ const poolInfo = ref<(TrainingPool & { drawnCount: number }) | null>(null)
 const poolRemaining = computed(() => Math.max(0, (poolInfo.value?.totalCards || 0) - (poolInfo.value?.drawnCount || 0)))
 const poolBreakdown = computed(() => {
   const cards = poolInfo.value?.cards || []
-  const map = new Map<string, { name: string; total: number; drawn: number }>()
+  const map = new Map<string, { name: string; effect: TrainingCard['effect']; total: number; drawn: number }>()
   for (const c of cards) {
     const id = c.card?.id || 'unknown'
     const name = c.card?.name || '未知卡牌'
-    if (!map.has(id)) map.set(id, { name, total: 0, drawn: 0 })
+    if (!map.has(id)) map.set(id, { name, effect: c.card?.effect || {}, total: 0, drawn: 0 })
     const e = map.get(id)!
     e.total++
     if (c.drawn) e.drawn++
@@ -2219,9 +2237,16 @@ onMounted(async () => {
 .pool-hint.invalid { color: #d54941; font-weight: 600; }
 .pool-tip { margin: 10px 0 0; font-size: 12px; color: #888; }
 .pool-card-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; margin-top: 12px; }
-.pool-card-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bg-secondary, #f7f8fa); border: 1px solid var(--component-border, #eee); border-radius: 8px; }
+.pool-card-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bg-secondary, #f7f8fa); border: 1px solid var(--component-border, #eee); border-radius: 8px; transition: border-color .2s, box-shadow .2s; }
+.pool-card-row:hover, .pool-card-row:focus-visible { border-color: #0052d9; box-shadow: 0 0 0 1px rgba(0, 82, 217, .15); outline: none; }
 .pool-card-row .pool-card-name { flex: 1; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pool-card-row .pool-card-weight { font-size: 12px; color: #888; white-space: nowrap; }
+.pool-card-tip { max-width: 300px; color: #1f2329; font-size: 13px; line-height: 1.6; }
+.pool-card-tip strong { display: block; font-size: 14px; margin-bottom: 4px; }
+.pool-card-tip-desc { margin: 0 0 6px; color: #646a73; font-size: 12px; }
+.pool-card-tip ul { margin: 0; padding-left: 18px; }
+.pool-card-tip li { margin: 0; }
+.pool-card-tip-empty { margin: 0; color: #8f959e; font-size: 12px; }
 .pool-status { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--component-border, #eee); }
 .pool-status-head { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
 .pool-status-summary { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--ink-muted); margin-bottom: 10px; }

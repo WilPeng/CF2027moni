@@ -871,8 +871,17 @@ color: var(--text-primary);
 
 // ===== 属性选择 =====
 .attribute-choice p { margin: 0 0 12px; color: var(--text-secondary); }
-.attribute-choice :deep(.t-radio-group) { display: grid; gap: 8px; }
-.attribute-choice :deep(.t-radio) { padding: 10px 12px; border: 1px solid var(--td-component-stroke); border-radius: 8px; }
+.attribute-choice :deep(.t-radio-group) { display: grid; gap: 8px; width: 100%; }
+.attribute-choice :deep(.t-radio) {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color, #333);
+  border-radius: 8px;
+}
+.attribute-choice :deep(.t-radio:hover) { border-color: var(--accent); }
+.attribute-choice :deep(.t-radio.t-is-checked) { border-color: var(--accent); background: var(--accent-soft); }
 
 .pool-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .pool-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }

@@ -61,7 +61,9 @@ defineEmits<{ reveal: [stageId: string, playerId?: string] }>()
 
 const published = computed(() => new Map(props.reveals?.map(({ stageId, playerIds }) => [stageId, new Set(playerIds)])))
 const orderedStages = computed(() => [...props.stages]
-  .sort((left, right) => left.group.localeCompare(right.group) || left.id.localeCompare(right.id)))
+  .sort((left, right) => left.group.localeCompare(right.group, 'zh-CN')
+    || (left.name || left.teamName || '').localeCompare(right.name || right.teamName || '', 'zh-CN')
+    || left.id.localeCompare(right.id)))
 const ratingThemes = { S: 'success', A: 'primary', B: 'default', C: 'warning', D: 'danger' } as const
 const ratingAttributes: Record<string, string> = { vocal: '声乐', dance: '舞蹈', charm: '魅力' }
 

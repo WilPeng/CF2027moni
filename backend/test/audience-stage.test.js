@@ -92,30 +92,65 @@ test('audience stage reveals one non-safe-team member at a time without leaking 
   assert.ok(preview[0].portraitVersion)
   assert.equal(preview[1].portraitVersion, null)
 
-  const open = { action: 'open', playerIds: ['alice', 'bob'], farewellIds: ['alice'] }
+  const open = {
+    action: 'open',
+    players: [
+      { playerId: 'bob', outcome: 'safe' },
+      { playerId: 'alice', outcome: 'farewell' }
+    ]
+  }
   await operation(player, open, 403)
-  await operation(admin, { ...open, playerIds: ['alice', 'carol'] }, 409)
+  await operation(admin, {
+    action: 'open',
+    players: [
+      { playerId: 'alice', outcome: 'farewell' },
+      { playerId: 'bob', outcome: 'safe' },
+      { playerId: 'carol', outcome: 'safe' }
+    ]
+  }, 409)
   const published = await operation(admin, open)
   assert.deepEqual(published.stage.players.map(row => row.playerId), ['bob', 'alice'])
   const live = await request(publicView, player)
-  assert.deepEqual(live.stage, published.stage)
-  assert.ok(live.stage.players.every(row => !Object.hasOwn(row, 'outcome')))
+  assert.equal(live.stage.revealedCount, 0)
+  assert.equal(live.stage.players.length, 2)
+  assert.ok(live.stage.players.every(row => Object.keys(row).length === 0))
   assert.deepEqual(live.rows, [{ rank: 1 }, { rank: 2 }, { rank: 3 }])
   assert.equal((await request(portraitPath, player)).image, `data:image/png;base64,${png.toString('base64')}`)
   await release(409)
   await operation(admin, { action: 'next', index: 1 }, 409)
 
+  const configured = await operation(admin, {
+    action: 'configure',
+    players: [
+      { playerId: 'alice', outcome: 'farewell' },
+      { playerId: 'bob', outcome: 'safe' }
+    ]
+  })
+  assert.deepEqual(configured.stage.players.map(row => row.playerId), ['alice', 'bob'])
+
   const click = { action: 'next', index: 0 }
   const replays = await Promise.all([operation(admin, click), operation(admin, click)])
   assert.ok(replays.every(result => result.stage.revealedCount === 1))
   const afterFirst = await request(publicView, player)
-  assert.equal(afterFirst.stage.players[0].outcome, 'safe')
+  assert.equal(afterFirst.stage.players[0].playerId, 'alice')
+  assert.equal(afterFirst.stage.players[0].outcome, 'farewell')
+  assert.equal(Object.hasOwn(afterFirst.stage.players[1], 'playerId'), false)
   assert.equal(Object.hasOwn(afterFirst.stage.players[1], 'outcome'), false)
+
+  // 已揭晓的选手不能改顺序或改结果。
+  await operation(admin, {
+    action: 'configure',
+    players: [
+      { playerId: 'bob', outcome: 'safe' },
+      { playerId: 'alice', outcome: 'farewell' }
+    ]
+  }, 409)
 
   await operation(admin, { action: 'next', index: 1 })
   await release()
   const complete = await request(publicView, player)
   assert.equal(complete.released, true)
-  assert.equal(complete.stage.players[1].outcome, 'farewell')
+  assert.equal(complete.stage.players[1].playerId, 'bob')
+  assert.equal(complete.stage.players[1].outcome, 'safe')
   assert.equal(await getCollection('Elimination').countDocuments({}), 0)
 })

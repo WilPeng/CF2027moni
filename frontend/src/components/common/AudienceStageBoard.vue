@@ -1,6 +1,7 @@
 <template>
   <Teleport to="body" :disabled="!viewportFullscreen">
-    <section ref="screen" class="stage-screen" :class="{ 'stage-viewport-fullscreen': viewportFullscreen }" aria-label="喜爱度揭晓舞台">
+    <section ref="screen" class="stage-screen" :class="{ 'stage-viewport-fullscreen': viewportFullscreen }"
+      :style="themeStyle" aria-label="喜爱度揭晓舞台">
       <header class="stage-header">
         <div>
           <p>{{ preview ? '后台预览' : state.revealedCount === state.players.length ? '揭晓完成' : '现场揭晓' }}</p>
@@ -15,14 +16,28 @@
       </header>
       <div ref="viewport" class="stage-viewport" tabindex="0" aria-label="舞台阵容，可左右滚动">
         <ol class="stage-lineup" :style="{ '--cast': state.players.length }">
-          <li v-for="(player, index) in state.players" :key="player.playerId" class="stage-panel"
-            :data-outcome="player.outcome" :data-current="!preview && index === state.revealedCount - 1 ? '' : undefined">
-            <AudienceStagePortrait :round-id="roundId" :player-id="player.playerId" :version="player.portraitVersion" />
-            <span class="stage-name" :title="player.playerName">{{ player.playerName }}</span>
-            <strong v-if="player.outcome" :key="player.outcome" class="stage-verdict">
-              {{ player.outcome === 'safe' ? '安全' : '暂别舞台' }}
-            </strong>
-            <span v-else class="stage-waiting">待揭晓</span>
+          <li v-for="(player, index) in state.players" :key="index" class="stage-panel"
+            :data-outcome="isRevealed(index) ? player.outcome : undefined"
+            :data-color="isSettled(index) ? player.outcome : undefined"
+            :data-fresh="index === animatedIndex ? '' : undefined"
+            :data-current="!preview && index === state.revealedCount - 1 ? '' : undefined">
+            <div class="stage-flip" :class="{ flipped: isRevealed(index) }">
+              <div class="stage-face stage-face-back" aria-hidden="true">
+                <span class="stage-concealed-mark">?</span>
+              </div>
+              <div class="stage-face stage-face-front">
+                <span class="stage-outcome" aria-hidden="true"></span>
+                <template v-if="isRevealed(index)">
+                  <AudienceStagePortrait :round-id="roundId" :player-id="player.playerId || ''"
+                    :version="player.portraitVersion ?? null" />
+                  <span class="stage-name" :title="player.playerName">{{ player.playerName }}</span>
+                  <strong v-if="player.outcome" :key="player.outcome" class="stage-verdict">
+                    {{ player.outcome === 'safe' ? '安全' : '暂别舞台' }}
+                  </strong>
+                  <span v-else class="stage-waiting">待揭晓</span>
+                </template>
+              </div>
+            </div>
           </li>
         </ol>
       </div>
@@ -37,15 +52,64 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import AudienceStagePortrait from './AudienceStagePortrait.vue'
-import type { AudienceStageState } from '../../types/performance'
+import { DEFAULT_STAGE_THEME } from '../../services/audienceStageService'
+import type { AudienceStageState, AudienceStageTheme } from '../../types/performance'
 
-const props = defineProps<{ roundId: string; state: AudienceStageState; preview?: boolean }>()
+const props = defineProps<{
+  roundId: string
+  state: AudienceStageState
+  preview?: boolean
+  theme?: AudienceStageTheme
+}>()
 const screen = ref<HTMLElement | null>(null)
 const viewport = ref<HTMLElement | null>(null)
 const fullscreenButton = ref<HTMLButtonElement | null>(null)
 const nativeFullscreen = ref(false)
 const viewportFullscreen = ref(false)
-const latest = computed(() => props.state.players[props.state.revealedCount - 1])
+const animatedIndex = ref(-1)
+const baselineCount = ref(props.state.revealedCount)
+const settledIndices = ref(new Set<number>())
+const settleTimers = new Map<number, number>()
+const SETTLE_DELAY = 1420
+const themeStyle = computed(() => ({
+  '--stage-bg': props.theme?.background || DEFAULT_STAGE_THEME.background,
+  '--stage-safe': props.theme?.safe || DEFAULT_STAGE_THEME.safe,
+  '--stage-farewell': props.theme?.farewell || DEFAULT_STAGE_THEME.farewell
+}))
+const latest = computed(() => {
+  for (let index = props.state.revealedCount - 1; index >= 0; index -= 1) {
+    if (isSettled(index)) return props.state.players[index]
+  }
+  return undefined
+})
+
+function isRevealed(index: number) {
+  return index < props.state.revealedCount
+}
+
+function isSettled(index: number) {
+  return index < baselineCount.value || settledIndices.value.has(index)
+}
+
+watch(() => props.state.revealedCount, (count, previous) => {
+  if (previous === undefined) return
+  if (count < previous) {
+    for (const timer of settleTimers.values()) window.clearTimeout(timer)
+    settleTimers.clear()
+    settledIndices.value.clear()
+    baselineCount.value = Math.max(0, count)
+    animatedIndex.value = -1
+    return
+  }
+  for (let index = previous; index < count; index += 1) {
+    animatedIndex.value = index
+    if (settleTimers.has(index)) continue
+    settleTimers.set(index, window.setTimeout(() => {
+      settleTimers.delete(index)
+      settledIndices.value.add(index)
+    }, SETTLE_DELAY))
+  }
+})
 
 function syncFullscreen() {
   nativeFullscreen.value = document.fullscreenElement === screen.value
@@ -81,6 +145,8 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('fullscreenchange', syncFullscreen)
   document.removeEventListener('keydown', exitViewportFullscreen)
+  for (const timer of settleTimers.values()) window.clearTimeout(timer)
+  settleTimers.clear()
 })
 
 function followCurrentPlayer() {
@@ -101,7 +167,9 @@ watch(() => props.state.revealedCount, followCurrentPlayer, { flush: 'post' })
 .stage-screen {
   min-width: 0;
   color: #fff7ff;
-  background: radial-gradient(ellipse at 38% 0%, #3b1850, transparent 70%), #100a18;
+  background:
+    radial-gradient(ellipse at 38% 0%, #ffffff1f, transparent 70%),
+    var(--stage-bg, #100a18);
   border: 1px solid #6f4a79;
   border-radius: 12px;
   overflow: hidden;
@@ -156,29 +224,87 @@ watch(() => props.state.revealedCount, followCurrentPlayer, { flush: 'post' })
   isolation: isolate;
   overflow: hidden;
   height: clamp(230px, 33vw, 510px);
-  background: radial-gradient(ellipse at 84% 3%, #745681 0%, #352342 51%, #120b1d 100%);
+  background:
+    radial-gradient(ellipse at 84% 3%, #ffffff17, transparent 60%),
+    var(--stage-bg, #100a18);
   border-inline-end: 1px solid #e0b5ed54;
-  transition: background-color .35s ease;
+  perspective: 1400px;
 }
 .stage-screen:is(:fullscreen, .stage-viewport-fullscreen) .stage-panel {
   --panel-width: clamp(96px, calc(100vw / var(--cast)), 270px);
   height: min(76svh, calc(2.4 * var(--panel-width)));
 }
-.stage-panel[data-outcome='safe'] {
-  background: radial-gradient(ellipse at 86% 0%, #aa56c0, #612981 52%, #20184a 100%);
-}
-.stage-panel[data-outcome='farewell'] {
-  background: radial-gradient(ellipse at 85% 4%, #ffad63, #c44a39 53%, #4f172c 100%);
+.stage-panel::before {
+  position: absolute;
+  inset: 0;
+  content: '';
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(90deg, #18091d60, transparent 64%), linear-gradient(0deg, #100819 1%, transparent 36%);
 }
 .stage-panel::after {
   position: absolute;
   inset: 0;
   content: '';
   pointer-events: none;
-  background: linear-gradient(90deg, #18091d60, transparent 64%), linear-gradient(0deg, #100819 1%, transparent 36%);
+  z-index: 2;
 }
 .stage-panel[data-current]::after {
   box-shadow: inset 0 0 0 2px #f4d8ff;
+}
+.stage-flip {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
+  transition: transform .62s cubic-bezier(.22, .72, .2, 1);
+  will-change: transform;
+}
+.stage-flip.flipped { transform: rotateY(180deg); }
+.stage-face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.stage-face-front { transform: rotateY(180deg); }
+.stage-outcome {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .45s ease;
+  background:
+    radial-gradient(ellipse at 86% 0%, #ffffff33, transparent 58%),
+    linear-gradient(0deg, #00000045, transparent 55%),
+    var(--stage-safe, #612981);
+}
+.stage-panel[data-color='safe'] .stage-outcome { opacity: 1; }
+.stage-panel[data-color='farewell'] .stage-outcome {
+  opacity: 1;
+  background:
+    radial-gradient(ellipse at 86% 0%, #ffffff33, transparent 58%),
+    linear-gradient(0deg, #00000045, transparent 55%),
+    var(--stage-farewell, #c44a39);
+}
+.stage-face-back {
+  display: grid;
+  place-items: center;
+  background:
+    repeating-linear-gradient(135deg, #ffffff0a 0 2px, transparent 2px 16px),
+    radial-gradient(ellipse at 50% 0%, #ffffff12, transparent 70%),
+    var(--stage-bg, #100a18);
+}
+.stage-concealed-mark {
+  color: #bda6cc;
+  font-size: clamp(46px, 34cqw, 118px);
+  font-weight: 900;
+  line-height: 1;
+  opacity: .5;
+  text-shadow: 0 4px 24px #0a0610;
 }
 .stage-name, .stage-verdict, .stage-waiting {
   position: absolute;
@@ -203,7 +329,10 @@ watch(() => props.state.revealedCount, followCurrentPlayer, { flush: 'post' })
   font-weight: 950;
   line-height: 1;
   writing-mode: vertical-rl;
-  animation: stage-reveal 600ms cubic-bezier(.16, .7, .18, 1) both;
+}
+/* 翻牌 0.62s 后停留 0.4s，再盖章式显示结果（1.02s）。 */
+.stage-panel[data-fresh] .stage-verdict {
+  animation: stage-stamp 440ms cubic-bezier(.18, .82, .24, 1.08) 1.02s both;
 }
 .stage-panel[data-outcome='farewell'] .stage-verdict {
   color: #ffe0bb;
@@ -214,11 +343,14 @@ watch(() => props.state.revealedCount, followCurrentPlayer, { flush: 'post' })
   color: #f0d7fa;
   font-size: clamp(12px, 10cqw, 22px);
 }
-@keyframes stage-reveal {
-  from { opacity: 0; transform: translateY(28%) scale(1.11); }
-  to { opacity: 1; transform: none; }
+@keyframes stage-stamp {
+  0% { opacity: 0; transform: scale(2.6) rotate(-14deg); filter: blur(3px); }
+  46% { opacity: 1; transform: scale(.9) rotate(-2deg); filter: blur(0); }
+  66% { transform: scale(1.06) rotate(1deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .stage-verdict { animation: none; }
+  .stage-flip { transition: none; }
+  .stage-panel[data-fresh] .stage-verdict { animation: none; }
 }
 </style>

@@ -394,6 +394,27 @@ export function getTrainingCards(): Promise<TrainingCard[]> {
   })
 }
 
+export function batchCreateTrainingCards(cards: Partial<TrainingCard>[], replace = false): Promise<TrainingCard[]> {
+  return new Promise((resolve, reject) => {
+    if (!Array.isArray(cards) || cards.length === 0) {
+      reject(new Error('cards 数组必填且不能为空'))
+      return
+    }
+    const existing = replace ? [] : getFromStorage<TrainingCard[]>(STORAGE_KEYS.CARDS, mockTrainingCards)
+    const created: TrainingCard[] = cards.map((card, index) => ({
+      id: `mock-card-${Date.now()}-${index}`,
+      name: String(card.name || '').trim(),
+      type: card.type || 'mixed',
+      description: card.description || '',
+      effect: card.effect || {},
+      weight: typeof card.weight === 'number' ? card.weight : 10,
+      enabled: card.enabled !== false
+    }))
+    saveToStorage(STORAGE_KEYS.CARDS, [...existing, ...created])
+    resolve(created)
+  })
+}
+
 export function drawTrainingCard(userId: string): Promise<TrainingRecord> {
   return new Promise((resolve) => {
     const cards = getFromStorage<TrainingCard[]>(STORAGE_KEYS.CARDS, mockTrainingCards)
