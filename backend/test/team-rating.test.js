@@ -39,6 +39,26 @@ test('a nonempty size override is applied before the common rules', () => {
   assert.equal(inherited.teamRatingRule.scope, 'default')
 })
 
+test('any team size can have its own override and falls back to common rules', () => {
+  const bySize = {
+    default: [{ combine: 'all', teamRating: 'B', conditions: [] }],
+    6: [{ combine: 'all', teamRating: 'S', conditions: [] }],
+    8: [{ combine: 'all', teamRating: 'C', conditions: [] }]
+  }
+
+  const six = calcTeamRating({ memberRatings: ['S', 'S', 'A', 'B', 'B', 'C'] }, bySize)
+  assert.equal(six.teamRating, 'S')
+  assert.equal(six.teamRatingRule.scope, '6')
+
+  const eight = calcTeamRating({ memberRatings: ['S', 'S', 'A', 'B', 'B', 'C', 'C', 'D'] }, bySize)
+  assert.equal(eight.teamRating, 'C')
+  assert.equal(eight.teamRatingRule.scope, '8')
+
+  const seven = calcTeamRating({ memberRatings: ['S', 'S', 'A', 'B', 'B', 'C', 'C'] }, bySize)
+  assert.equal(seven.teamRating, 'B')
+  assert.equal(seven.teamRatingRule.scope, 'default')
+})
+
 test('mechanism rules are normalized consistently for storage and editing', () => {
   const normalized = normalizeTeamRatingRules({
     default: [

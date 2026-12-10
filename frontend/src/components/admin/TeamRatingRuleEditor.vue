@@ -3,19 +3,35 @@
     <header class="tr-editor-head">
       <div class="tr-editor-copy">
         <h3>规则结构</h3>
-        <p>规则从上到下依次判定，第一条满足的规则即为最终团队评级；没有规则命中时按 B（正常）处理。</p>
+        <p>规则从上到下依次判定，第一条满足的规则即为最终团队评级；人数专用规则优先，未配置时沿用通用规则；没有规则命中时按 B（正常）处理。</p>
       </div>
-      <div class="tr-scope-tabs" role="tablist" aria-label="规则适用范围">
-        <button type="button" role="tab" :aria-selected="activeScope === 'default'"
-          :class="{ active: activeScope === 'default' }" @click="activeScope = 'default'">
-          通用规则
-        </button>
-        <button v-for="scope in sizeScopes" :key="scope" type="button" role="tab"
-          :aria-selected="activeScope === scope" :class="{ active: activeScope === scope, custom: hasScope(scope) }"
-          @click="activeScope = scope">
-          {{ scope }} 人队
-          <span v-if="hasScope(scope)" class="tr-scope-dot" aria-label="已设置专用规则"></span>
-        </button>
+      <div class="tr-scope-block">
+        <div class="tr-scope-tabs" role="tablist" aria-label="规则适用范围">
+          <button type="button" role="tab" :aria-selected="activeScope === 'default'"
+            :class="{ active: activeScope === 'default' }" @click="activeScope = 'default'">
+            通用规则
+          </button>
+          <button v-for="scope in sizeScopes" :key="scope" type="button" role="tab"
+            :aria-selected="activeScope === scope" :class="{ active: activeScope === scope, custom: hasScope(scope) }"
+            @click="activeScope = scope">
+            {{ scope }} 人队
+            <span v-if="hasScope(scope)" class="tr-scope-dot" aria-label="已设置专用规则"></span>
+          </button>
+        </div>
+        <div class="tr-scope-manage">
+          <template v-if="addingSize">
+            <span class="tr-scope-manage-label">新增人数</span>
+            <input ref="sizeInput" v-model.number="newSize" type="number" min="1" :max="MAX_TEAM_SIZE" step="1"
+              class="tr-scope-size-input" aria-label="要添加的队伍人数" :disabled="disabled"
+              @keyup.enter="confirmAddSize" @keyup.esc="cancelAddSize" />
+            <button type="button" class="tr-text-btn" :disabled="disabled" @click="confirmAddSize">添加</button>
+            <button type="button" class="tr-text-btn" :disabled="disabled" @click="cancelAddSize">取消</button>
+          </template>
+          <button v-else type="button" class="tr-text-btn" :disabled="disabled" @click="startAddSize">
+            ＋ 自定义人数
+          </button>
+          <span v-if="sizeError" class="tr-scope-error" role="alert">{{ sizeError }}</span>
+        </div>
       </div>
     </header>
 
@@ -195,7 +211,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import type { TeamRatingCondition, TeamRatingRule, TeamRatingRules, TeamRatingValue } from '../../types/performance'
 import {
   TEAM_RATING_METRIC_OPTIONS,
@@ -219,8 +235,16 @@ const props = withDefaults(defineProps<{
   showPreview: true
 })
 
+const MAX_TEAM_SIZE = 20
+
 const activeScope = ref('default')
 const previewOpen = ref(true)
+const addingSize = ref(false)
+const newSize = ref<number | null>(null)
+const sizeError = ref('')
+const sizeInput = ref<HTMLInputElement | null>(null)
+// 本次编辑中手动添加的人数页；保存后人数会随规则一起持久化
+const extraScopes = ref<string[]>([])
 
 const sim = reactive<TeamRatingContext>({
   memberRatings: ['A', 'B', 'B'],
@@ -244,6 +268,7 @@ const sizeScopes = computed(() => {
   for (const size of props.sizes) {
     if (Number.isInteger(size) && size > 0) scopes.add(String(size))
   }
+  for (const scope of extraScopes.value) scopes.add(scope)
   for (const scope of Object.keys(props.rules || {})) {
     if (scope !== 'default' && /^[1-9]\d*$/.test(scope)) scopes.add(scope)
   }
@@ -306,7 +331,12 @@ watch(activeScope, scope => {
 })
 
 // 切换到另一套机制时回到通用规则页，避免停留在上一套机制的人数页
-watch(() => props.rules, () => { activeScope.value = 'default' })
+watch(() => props.rules, () => {
+  activeScope.value = 'default'
+  extraScopes.value = []
+  addingSize.value = false
+  sizeError.value = ''
+})
 
 function ensureDefault(): TeamRatingRule[] {
   if (!Array.isArray(props.rules.default)) props.rules.default = []
@@ -341,8 +371,40 @@ function enableScope() {
 
 function removeScope() {
   if (activeScope.value === 'default') return
-  delete props.rules[activeScope.value]
+  const scope = activeScope.value
+  delete props.rules[scope]
+  extraScopes.value = extraScopes.value.filter(item => item !== scope)
   activeScope.value = 'default'
+}
+
+function startAddSize() {
+  if (props.disabled) return
+  addingSize.value = true
+  sizeError.value = ''
+  newSize.value = null
+  nextTick(() => sizeInput.value?.focus())
+}
+
+function cancelAddSize() {
+  addingSize.value = false
+  sizeError.value = ''
+  newSize.value = null
+}
+
+function confirmAddSize() {
+  if (props.disabled) return
+  const size = Number(newSize.value)
+  if (!Number.isInteger(size) || size < 1 || size > MAX_TEAM_SIZE) {
+    sizeError.value = `请输入 1-${MAX_TEAM_SIZE} 之间的整数`
+    return
+  }
+  const scope = String(size)
+  if (!extraScopes.value.includes(scope)) extraScopes.value.push(scope)
+  activeScope.value = scope
+  if (!hasScope(scope)) props.rules[scope] = cloneRuleList(ensureDefault())
+  addingSize.value = false
+  sizeError.value = ''
+  newSize.value = null
 }
 
 function addRule() {
@@ -413,6 +475,12 @@ function toggleRating(condition: TeamRatingCondition, rating: TeamRatingValue) {
   line-height: 1.55;
 }
 
+.tr-scope-block {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+}
+
 .tr-scope-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -421,6 +489,38 @@ function toggleRating(condition: TeamRatingCondition, rating: TeamRatingValue) {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface-muted);
+}
+
+.tr-scope-manage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-height: 26px;
+}
+
+.tr-scope-manage-label {
+  color: var(--ink-faint);
+  font-size: .78rem;
+}
+
+.tr-scope-size-input {
+  width: 68px;
+  min-height: 28px;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: .82rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.tr-scope-error {
+  color: var(--danger);
+  font-size: .78rem;
 }
 
 .tr-scope-tabs button {
