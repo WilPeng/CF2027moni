@@ -21,6 +21,15 @@
           </label>
         </div>
       </fieldset>
+      <div v-if="source === 'team'" class="team-sample">
+        <label>选择已经分好的组
+          <select v-model="selectedTeamId" aria-label="选择要分析的组">
+            <option value="" disabled>{{ teamChoices.length ? '请选择本轮已分好的组' : '本轮暂无已分好的组' }}</option>
+            <option v-for="team in teamChoices" :key="team.id" :value="team.id">{{ team.name }}（{{ team.count }} 人）</option>
+          </select>
+        </label>
+        <p class="panel-note">只分析这个组内的成员，评级和建议不会混入其他组。</p>
+      </div>
       <div class="trial-selection">
         <label>要校准哪首歌？
           <input
@@ -72,7 +81,7 @@
 
     <template v-else>
       <dl class="difficulty-metrics">
-        <div><dt><UsergroupIcon aria-hidden="true" />参与分析</dt><dd>{{ roster.length }}<small>人</small></dd><span>{{ skippedCount ? skippedCount + ' 人的属性缺失或无效' : sourceOptions.find(option => option.value === source)?.label }}</span></div>
+        <div><dt><UsergroupIcon aria-hidden="true" />参与分析</dt><dd>{{ roster.length }}<small>人</small></dd><span>{{ skippedCount ? skippedCount + ' 人的属性缺失或无效' : rosterSummary }}</span></div>
         <div><dt><ActivityIcon aria-hidden="true" />这首歌 · 预计 B 及以上</dt><dd>{{ forecast ? percent(goodProbability(forecast)) : '—' }}</dd><span>{{ target.label }}参考 {{ range(target.good) }}</span></div>
         <div><dt><ChartBarIcon aria-hidden="true" />这首歌 · 预计 D</dt><dd>{{ forecast ? percent(forecast.D) : '—' }}</dd><span>{{ target.label }}参考 ≤ {{ percent(target.maxD, 0) }}</span></div>
         <div><dt><MusicIcon aria-hidden="true" />本轮 · 选歌困难</dt><dd>{{ poolChoices ? roster.length - poolChoices.covered : '—' }}<small> / {{ roster.length }} 人</small></dd>
@@ -290,12 +299,21 @@ interface PlannerSong extends SongLike {
   artist?: string
 }
 
-const props = defineProps<{ round: number; songs: PlannerSong[]; librarySongs: PlannerSong[]; memberIds: string[]; roundLoading: boolean; roundNotice: string }>()
+const props = defineProps<{
+  round: number
+  songs: PlannerSong[]
+  librarySongs: PlannerSong[]
+  memberIds: string[]
+  teams?: Array<{ id: string; name: string; memberIds: string[] }>
+  roundLoading: boolean
+  roundNotice: string
+}>()
 const emit = defineEmits<{ refresh: [] }>()
 const router = useRouter()
 const attributes = { vocal: 'Vocal', dance: 'Dance', charm: 'Charm' }
 const profiles = { vocal: 'Vocal 主项', dance: 'Dance 主项', charm: 'Charm 主项' }
-const source = ref<'eligible' | 'round' | 'custom'>('eligible')
+const source = ref<'eligible' | 'round' | 'team' | 'custom'>('eligible')
+const selectedTeamId = ref('')
 const tier = ref<DifficultyTier>('standard')
 const customText = ref('')
 const customSample = computed(() => parseDifficultySample(customText.value))
@@ -340,12 +358,25 @@ const groupedUsers = computed(() => {
   const memberSet = new Set(props.memberIds)
   return users.value.filter(user => memberSet.has(user.id))
 })
+const teamChoices = computed(() => (props.teams ?? [])
+  .map(team => ({ ...team, count: team.memberIds.length }))
+  .filter(team => team.count > 0))
+const selectedTeam = computed(() => teamChoices.value.find(team => team.id === selectedTeamId.value) ?? null)
+const teamUsers = computed(() => {
+  const memberSet = new Set(selectedTeam.value?.memberIds ?? [])
+  return users.value.filter(user => memberSet.has(user.id))
+})
 const sourceOptions = computed(() => [
   { value: 'eligible', label: '当前在赛选手', description: loading.value && !users.value.length ? '正在载入名单' : '未淘汰名单 · ' + eligibleUsers.value.length + ' 人' },
-  { value: 'round', label: '本轮已组队', description: props.roundLoading && !props.memberIds.length ? '正在读取队伍' : props.memberIds.length ? '用已入队选手的当前属性 · ' + groupedUsers.value.length + ' 人' : '本轮暂无已组队选手', disabled: !props.memberIds.length && source.value !== 'round' },
+  { value: 'round', label: '全部已组队', description: props.roundLoading && !props.memberIds.length ? '正在读取队伍' : props.memberIds.length ? '用已入队选手的当前属性 · ' + groupedUsers.value.length + ' 人' : '本轮暂无已组队选手', disabled: !props.memberIds.length && source.value !== 'round' },
+  { value: 'team', label: '指定已分好的组', description: teamChoices.value.length ? (selectedTeam.value ? selectedTeam.value.name + ' · ' + teamUsers.value.length + ' 人' : '选择一支已经组好的队伍') : '本轮暂无已分好的组', disabled: !teamChoices.value.length && source.value !== 'team' },
   { value: 'custom', label: '粘贴一组属性', description: '提前规划或测试不同阵容' },
 ])
-const sampleUsers = computed(() => source.value === 'round' ? groupedUsers.value : eligibleUsers.value)
+const sampleUsers = computed(() => source.value === 'round' ? groupedUsers.value
+  : source.value === 'team' ? teamUsers.value : eligibleUsers.value)
+const rosterSummary = computed(() => source.value === 'team'
+  ? selectedTeam.value?.name || '指定已分好的组'
+  : sourceOptions.value.find(option => option.value === source.value)?.label || '')
 const participants = computed(() => source.value === 'custom'
   ? customSample.value.roster.map((attributes, index) => ({ id: 'custom-' + index, name: '样本 ' + (index + 1), attributes }))
   : sampleUsers.value.filter(user => isValidAttrs(user.attributes)))
@@ -409,6 +440,13 @@ const suggestedChoices = computed(() => suggestions.value.length
 const savedForecast = computed(() => selectedSong.value ? forecastRating(roster.value, selectedSong.value) : null)
 watch(() => [props.songs, props.librarySongs], () => {
   if (selectedId.value && !selectedSong.value) selectedId.value = ''
+})
+watch(teamChoices, choices => {
+  if (selectedTeamId.value && !choices.some(team => team.id === selectedTeamId.value)) selectedTeamId.value = ''
+  if (source.value === 'team' && !selectedTeamId.value && choices.length) selectedTeamId.value = choices[0].id
+}, { immediate: true })
+watch(source, value => {
+  if (value === 'team' && !selectedTeamId.value && teamChoices.value.length) selectedTeamId.value = teamChoices.value[0].id
 })
 const pool = computed(() => {
   const current = settings.value
@@ -568,7 +606,7 @@ onMounted(loadRoster)
 .difficulty-filters { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 14px; padding: 14px 16px; }
 .roster-field { min-width: 0; border: 0; padding: 0; margin: 0; }
 .roster-field legend, .trial-selection > label { font-size: .9rem; color: var(--ink); font-weight: 700; }
-.roster-options { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; margin-top: 6px; }
+.roster-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)); gap: 6px; margin-top: 6px; }
 .roster-option { display: flex; align-items: flex-start; gap: 6px; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-muted); cursor: pointer; }
 .roster-option input { margin: 3px 0 0; accent-color: var(--accent); }
 .roster-option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
@@ -583,9 +621,11 @@ onMounted(loadRoster)
   width: 100%; min-width: 0; min-height: 36px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-muted);
   color: var(--ink); padding: 6px 9px; font: inherit; font-weight: 500;
 }
-.custom-sample { grid-column: 1 / -1; }
+.custom-sample, .team-sample { grid-column: 1 / -1; }
 .custom-sample textarea { resize: vertical; }
 .custom-sample .text-action { margin-top: 5px; }
+.team-sample label { display: grid; gap: 5px; font-size: .83rem; font-weight: 600; color: var(--ink-muted); }
+.team-sample .panel-note { margin: 4px 0 0; }
 .tier-toggle { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; border: 1px solid var(--line); background: var(--surface-muted); border-radius: 7px; padding: 3px; }
 .tier-toggle button { border: 0; border-radius: 5px; background: transparent; padding: 3px 6px; color: var(--ink-muted); }
 .tier-toggle button[aria-pressed='true'] { background: var(--surface); color: var(--accent); box-shadow: var(--depth); font-weight: 700; }

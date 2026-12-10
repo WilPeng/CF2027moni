@@ -2,7 +2,7 @@
   <div class="work-view song-difficulty-view" data-layout="results">
     <SongPlanningTabs :round="round" :by-song="bySong" />
     <SongDifficultyPlanner :key="round" :round="round" :songs="songs" :library-songs="librarySongs" :member-ids="memberIds"
-      :round-loading="loading" :round-notice="notice" @refresh="loadRound" />
+      :teams="roundTeams" :round-loading="loading" :round-notice="notice" @refresh="loadRound" />
   </div>
 </template>
 
@@ -20,6 +20,7 @@ const bySong = ref(false)
 const songs = ref<Array<SongLike & { id: string; name: string; libraryId: string }>>([])
 const librarySongs = ref<Array<SongLike & { id: string; name: string; libraryId: string; artist?: string }>>([])
 const memberIds = ref<string[]>([])
+const roundTeams = ref<Array<{ id: string; name: string; memberIds: string[] }>>([])
 const loading = ref(false)
 const notice = ref('')
 let request = 0
@@ -61,7 +62,12 @@ async function loadRound() {
     messages.push(songs.value.length ? '曲目更新失败，当前显示上次读取的本轮曲目。' : '未能读取本轮曲目，可以刷新重试。')
   }
   if (teams.status === 'fulfilled') {
-    memberIds.value = teams.value.flatMap(team => team.members?.length ? team.members.map(member => member.playerId) : team.memberIds || [])
+    roundTeams.value = teams.value.map(team => ({
+      id: team.id,
+      name: team.name,
+      memberIds: team.members?.length ? team.members.map(member => member.playerId) : team.memberIds || []
+    }))
+    memberIds.value = roundTeams.value.flatMap(team => team.memberIds)
   } else {
     messages.push('未能更新本轮已组队名单。')
   }
@@ -79,6 +85,7 @@ watch(round, () => {
   songs.value = []
   librarySongs.value = []
   memberIds.value = []
+  roundTeams.value = []
   notice.value = ''
   void loadRound()
 }, { immediate: true })
