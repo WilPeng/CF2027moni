@@ -23,14 +23,26 @@
       </fieldset>
       <div class="trial-selection">
         <label>要校准哪首歌？
+          <input
+            v-if="availableLibrarySongs.length"
+            v-model="libraryKeyword"
+            class="library-search"
+            type="search"
+            placeholder="搜索歌曲库：歌名或歌手"
+            aria-label="搜索歌曲库"
+          >
           <select v-model="selectedId" @change="loadSong">
             <option value="">试算一首新歌</option>
             <optgroup v-if="songs.length" label="本轮已经加入的歌曲">
-              <option v-for="song in songs" :key="song.id" :value="song.id">{{ song.name }}</option>
+              <option v-for="song in songs" :key="song.id" :value="song.id">{{ songOptionLabel(song) }}</option>
+            </optgroup>
+            <optgroup v-if="filteredLibrarySongs.length" :label="libraryKeyword ? `歌曲库 · 匹配 ${filteredLibrarySongs.length} 首` : `歌曲库 · ${filteredLibrarySongs.length} 首`">
+              <option v-for="song in filteredLibrarySongs" :key="'library-' + song.id" :value="song.id">{{ songOptionLabel(song) }}</option>
             </optgroup>
           </select>
         </label>
-        <p class="panel-note">{{ selectedSong ? '已载入曲库参数，改动后可查看对比。' : '先试一组基准，可预演加入本轮后的影响。' }}</p>
+        <p v-if="libraryKeyword && !filteredLibrarySongs.length" class="panel-note">歌曲库中没有匹配「{{ libraryKeyword }}」的歌曲。</p>
+        <p class="panel-note">{{ selectedFromLibrary ? '这首歌曲来自歌曲库，尚未加入本轮；调整参数后可带入歌曲库表单。' : selectedSong ? '已载入曲库参数，改动后可查看对比。' : '先试一组基准，可预演加入本轮后的影响。' }}</p>
         <div class="tier-control">
           <span id="difficulty-tier-label">目标难度</span>
           <div class="tier-toggle" role="group" aria-labelledby="difficulty-tier-label">
@@ -275,9 +287,10 @@ interface PlannerSong extends SongLike {
   id: string
   name: string
   libraryId: string
+  artist?: string
 }
 
-const props = defineProps<{ round: number; songs: PlannerSong[]; memberIds: string[]; roundLoading: boolean; roundNotice: string }>()
+const props = defineProps<{ round: number; songs: PlannerSong[]; librarySongs: PlannerSong[]; memberIds: string[]; roundLoading: boolean; roundNotice: string }>()
 const emit = defineEmits<{ refresh: [] }>()
 const router = useRouter()
 const attributes = { vocal: 'Vocal', dance: 'Dance', charm: 'Charm' }
@@ -290,7 +303,20 @@ const users = ref<User[]>([])
 const loading = ref(false)
 const rosterError = ref('')
 const selectedId = ref('')
-const selectedSong = computed(() => props.songs.find(song => song.id === selectedId.value))
+const libraryKeyword = ref('')
+const roundSongKeys = computed(() => new Set(props.songs.flatMap(song => [song.id, song.libraryId])))
+const availableLibrarySongs = computed(() => props.librarySongs.filter(song => !roundSongKeys.value.has(song.id) && !roundSongKeys.value.has(song.libraryId)))
+const filteredLibrarySongs = computed(() => {
+  const keyword = libraryKeyword.value.trim().toLowerCase()
+  if (!keyword) return availableLibrarySongs.value
+  return availableLibrarySongs.value.filter(song =>
+    song.id === selectedId.value || `${song.name} ${song.artist || ''}`.toLowerCase().includes(keyword)
+  )
+})
+const allSongs = computed(() => [...props.songs, ...availableLibrarySongs.value])
+const selectedSong = computed(() => allSongs.value.find(song => song.id === selectedId.value))
+const selectedFromLibrary = computed(() => Boolean(selectedSong.value && !props.songs.some(song => song.id === selectedId.value)))
+const songOptionLabel = (song: PlannerSong) => song.artist ? `${song.name} · ${song.artist}` : song.name
 const includeDraft = ref(false)
 const draftStarted = ref(false)
 const distributionOpen = ref(false)
@@ -381,7 +407,7 @@ const suggestedChoices = computed(() => suggestions.value.length
   ? forecastChoices(roster.value, suggestions.value.map(row => row.settings))
   : null)
 const savedForecast = computed(() => selectedSong.value ? forecastRating(roster.value, selectedSong.value) : null)
-watch(() => props.songs, () => {
+watch(() => [props.songs, props.librarySongs], () => {
   if (selectedId.value && !selectedSong.value) selectedId.value = ''
 })
 const pool = computed(() => {
@@ -553,7 +579,7 @@ onMounted(loadRoster)
 .trial-selection > label, .custom-sample label, .tier-control, .parameter-grid label { display: grid; gap: 5px; font-size: .83rem; font-weight: 600; }
 .tier-control, .parameter-grid label { color: var(--ink-muted); }
 .trial-selection p { margin: 4px 0 7px; }
-.difficulty-filters select, .difficulty-filters textarea, .parameter-grid input, .parameter-grid select {
+.difficulty-filters select, .difficulty-filters textarea, .trial-selection input, .parameter-grid input, .parameter-grid select {
   width: 100%; min-width: 0; min-height: 36px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-muted);
   color: var(--ink); padding: 6px 9px; font: inherit; font-weight: 500;
 }
