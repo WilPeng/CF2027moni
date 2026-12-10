@@ -449,7 +449,7 @@
 | name | string | - | 卡牌名称 |
 | type | string | `mixed` | 类型（vocal/dance/charm/mixed 等） |
 | description | string | '' | 描述 |
-| effect | object | `{ vocal: 1 }` | 属性效果（支持 vocal/dance/charm/randomOne/randomTwo/lowest/highest） |
+| effect | object | `{ vocal: 1 }` | 属性效果（支持 vocal/dance/charm/randomOne/randomTwo/lowest/highest/multiply/roundUp/swapDigits/swapDigitsAll 等） |
 | weight | number | 10 | 权重（加权随机抽卡用，越大越容易被抽到） |
 | enabled | boolean | true | 是否启用 |
 

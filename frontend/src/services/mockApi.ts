@@ -42,6 +42,12 @@ function saveToStorage<T>(key: string, value: T): void {
   localStorage.setItem(key, JSON.stringify(value))
 }
 
+// 十位与个位互换：37 → 73，134 → 143，100 保持不变
+function swapTensOnes(value: number): number {
+  const n = Math.max(0, Math.round(Number(value) || 0))
+  return n + 9 * ((n % 10) - (Math.floor(n / 10) % 10))
+}
+
 export function initStorage(): void {
   if (!localStorage.getItem(STORAGE_KEYS.USERS)) {
     saveToStorage(STORAGE_KEYS.USERS, mockUsers)
@@ -468,6 +474,31 @@ export function drawTrainingCard(userId: string): Promise<TrainingRecord> {
         if (vocal === minVal) vocalChange += card.effect.lowest
         if (dance === minVal) danceChange += card.effect.lowest
         if (charm === minVal) charmChange += card.effect.lowest
+      }
+    }
+
+    // swapDigits：随机一项属性的十位与个位互换
+    if (card.effect.swapDigits) {
+      const users = getFromStorage<User[]>(STORAGE_KEYS.USERS, mockUsers)
+      const user = users.find(u => u.id === userId)
+      if (user) {
+        const attrs = ['vocal', 'dance', 'charm'] as const
+        const key = attrs[randomInt(0, attrs.length - 1)]
+        const delta = swapTensOnes(user.attributes[key]) - user.attributes[key]
+        if (key === 'vocal') vocalChange += delta
+        else if (key === 'dance') danceChange += delta
+        else charmChange += delta
+      }
+    }
+
+    // swapDigitsAll：三项属性的十位与个位全部互换
+    if (card.effect.swapDigitsAll) {
+      const users = getFromStorage<User[]>(STORAGE_KEYS.USERS, mockUsers)
+      const user = users.find(u => u.id === userId)
+      if (user) {
+        vocalChange += swapTensOnes(user.attributes.vocal) - user.attributes.vocal
+        danceChange += swapTensOnes(user.attributes.dance) - user.attributes.dance
+        charmChange += swapTensOnes(user.attributes.charm) - user.attributes.charm
       }
     }
     

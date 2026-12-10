@@ -22,6 +22,8 @@ export interface TrainingEffect {
   multiplyAll?: number  // 三项属性全部乘以该倍数，自动转换为加减值
   roundUp?: number      // 随机一项属性向上取整至该数的倍数（如 97→120, 倍率30）
   roundDown?: number    // 随机一项属性向下取整至该数的倍数（如 97→90, 倍率30）
+  swapDigits?: number   // 随机一项属性的十位与个位互换（如 37→73）
+  swapDigitsAll?: number // 三项属性的十位与个位全部互换
   lucky?: number
   balance?: number
   teamAll?: number

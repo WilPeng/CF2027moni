@@ -268,7 +268,8 @@ const CARD_CSV_EFFECT_COLUMNS = [
   ['最低属性', 'lowest'], ['最高属性', 'highest'],
   ['三项等额', 'teamAll'], ['幸运', 'lucky'], ['均衡', 'balance'],
   ['单项倍率', 'multiply'], ['三项倍率', 'multiplyAll'],
-  ['向上取整', 'roundUp'], ['向下取整', 'roundDown']
+  ['向上取整', 'roundUp'], ['向下取整', 'roundDown'],
+  ['十位个位互换', 'swapDigits'], ['三项十位个位互换', 'swapDigitsAll']
 ] as const
 
 const CARD_CSV_TYPES: Record<string, TrainingCard['type']> = {

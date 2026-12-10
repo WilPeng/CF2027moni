@@ -3,6 +3,14 @@ const { generateId } = require('../utils/helpers')
 const TrainingRecord = require('../models/TrainingRecord')
 const { attributes, attributeChoice } = require('./trainingMutationService')
 
+// 十位与个位互换：37 → 73，134 → 143，100 保持不变
+function swapTensOnes(value) {
+  const n = Math.max(0, Math.round(Number(value) || 0))
+  const ones = n % 10
+  const tens = Math.floor(n / 10) % 10
+  return n + 9 * (ones - tens)
+}
+
 function computeAttrDelta(drawn, user) {
   const attrDelta = { vocal: 0, dance: 0, charm: 0 }
   const eff = drawn.effect || {}
@@ -92,6 +100,20 @@ function computeAttrDelta(drawn, user) {
   if (typeof eff.teamAll === 'number' && eff.teamAll !== 0) {
     for (const k of ['vocal', 'dance', 'charm']) {
       attrDelta[k] += eff.teamAll
+    }
+  }
+
+  // 数字互换：随机一项属性的十位与个位数字互换
+  if (typeof eff.swapDigits === 'number' && eff.swapDigits !== 0) {
+    const keys = ['vocal', 'dance', 'charm']
+    const k = keys[Math.floor(Math.random() * 3)]
+    attrDelta[k] += swapTensOnes(cur[k]) - (Number(cur[k]) || 0)
+  }
+
+  // 数字互换：三项属性的十位与个位数字全部互换
+  if (typeof eff.swapDigitsAll === 'number' && eff.swapDigitsAll !== 0) {
+    for (const k of ['vocal', 'dance', 'charm']) {
+      attrDelta[k] += swapTensOnes(cur[k]) - (Number(cur[k]) || 0)
     }
   }
 
@@ -188,6 +210,6 @@ async function performTrainingDraws(round, player, count, poolFilter, cards) {
 }
 
 module.exports = {
-  computeAttrDelta, weightedRandomCard, addTrainingAttributes, invertDelta, claimPoolCard, persistDraw, poolCardDetails,
+  computeAttrDelta, swapTensOnes, weightedRandomCard, addTrainingAttributes, invertDelta, claimPoolCard, persistDraw, poolCardDetails,
   performTrainingDraws
 }

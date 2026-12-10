@@ -108,5 +108,14 @@ export const mockTrainingCards: TrainingCard[] = [
     effect: { multiply: 0.5 },
     weight: 6,
     enabled: true
+  },
+  {
+    id: 'tc013',
+    name: '数字魔方',
+    type: 'event',
+    description: '随机一项属性的十位与个位互换，37 可能变 73，73 也可能变 37',
+    effect: { swapDigits: 1 },
+    weight: 4,
+    enabled: true
   }
 ]

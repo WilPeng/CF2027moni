@@ -991,7 +991,9 @@ function getAttrLabel(key: string): string {
     multiply: '随机倍率',
     multiplyAll: '全体倍率',
     roundUp: '向上取整',
-    roundDown: '向下取整'
+    roundDown: '向下取整',
+    swapDigits: '随机数字互换',
+    swapDigitsAll: '三项数字互换'
   }
   return labels[key] || key
 }
@@ -1033,6 +1035,8 @@ function getRecordTooltip(record: TrainingRecord): string {
   const effects = Object.entries(record.effect)
     .filter(([, value]) => value)
     .map(([key, value]) => {
+      if (key === 'swapDigits') return '随机一项十位与个位互换'
+      if (key === 'swapDigitsAll') return '三项十位与个位互换'
       if (key === 'multiply' || key === 'multiplyAll') {
         return `${getAttrLabel(key)} ×${value}`
       }

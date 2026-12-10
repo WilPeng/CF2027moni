@@ -31,7 +31,9 @@ export const effectOptions = [
   { value: 'multiply', label: '随机一项乘倍率', target: '随机一项', kind: 'factor', initial: 1.5 },
   { value: 'multiplyAll', label: '三项分别乘倍率', target: '三项各', kind: 'factor', initial: 1.5 },
   { value: 'roundUp', label: '随机一项向上取整', target: '随机一项向上取整', kind: 'round', initial: 10 },
-  { value: 'roundDown', label: '随机一项向下取整', target: '随机一项向下取整', kind: 'round', initial: 10 }
+  { value: 'roundDown', label: '随机一项向下取整', target: '随机一项向下取整', kind: 'round', initial: 10 },
+  { value: 'swapDigits', label: '随机一项十位个位互换', target: '随机一项', kind: 'swap', initial: 1 },
+  { value: 'swapDigitsAll', label: '三项十位个位互换', target: '三项', kind: 'swap', initial: 1 }
 ] as const
 
 export function signed(value: number) {
@@ -64,7 +66,8 @@ export function describeTrainingEffect(effect?: TrainingEffect | null): string[]
     else if (kind === 'balance') {
       const points = Math.max(-10, Math.min(10, value))
       lines.push(`最低项 ${signed(points)}，最高项 ${signed(-points)}`)
-    } else lines.push(`${target} ${signed(value)}`)
+    } else if (kind === 'swap') lines.push(`${target}十位与个位互换`)
+    else lines.push(`${target} ${signed(value)}`)
   }
   const choice = readAttributeChoice(effect)
   if (choice) lines.push(`从${choice.attributes.map(key => attributeLabels[key]).join('、')}中选一项 · ${describeAttributeChoice(choice)}`)

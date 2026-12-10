@@ -140,6 +140,7 @@ const preview = computed(() => describeTrainingEffect({ ...form.value.effect, at
 function minValue(kind: string) {
   if (kind === 'factor') return 0.01
   if (kind === 'round') return 1
+  if (kind === 'swap') return 1
   if (kind === 'balance') return -10
   return undefined
 }
