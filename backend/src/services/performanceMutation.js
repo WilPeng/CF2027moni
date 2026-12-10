@@ -19,10 +19,11 @@ function canEditShowRules(format, season, roundIndex) {
 
 function canEditShowTeamRatingRules(format, season, roundIndex) {
   if (format?.result || format?.stageResults?.length) return false
+  const currentStage = season?.currentRound === roundIndex ? season.currentStage : null
   // ballotSeed is set by the full restart, including restarts made before this edit path existed.
-  return canEditShowRules(format, season, roundIndex) || Boolean(
-    format?.ballotSeed && season?.currentRound === roundIndex && season.currentStage === 'performance'
-  )
+  return canEditShowRules(format, season, roundIndex)
+    || currentStage === 'concurrent'
+    || Boolean(format?.ballotSeed && currentStage === 'performance')
 }
 
 function showTeamRatingRules(round, season, format) {

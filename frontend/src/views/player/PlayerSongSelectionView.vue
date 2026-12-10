@@ -39,7 +39,7 @@
         <div class="info-icon">{{ hasClaimedSong ? '✅' : '⚡' }}</div>
         <div class="info-content">
           <h3>{{ hasClaimedSong ? '已抢选完成' : '抢选本轮公演歌曲' }}</h3>
-          <p>{{ hasClaimedSong ? '你的队伍已分配到歌曲' : '管理员已释放歌曲，选择一首抢选' }}</p>
+          <p>{{ hasClaimedSong ? '你的队伍已分配到歌曲' : isSongReleased ? '选择一首已释放的歌曲抢选' : '管理员添加曲目并开放抢选后，即可选择' }}</p>
         </div>
       </div>
 
@@ -74,75 +74,13 @@
         </div>
       </div>
 
-      <!-- 可抢选的已释放歌曲 -->
-      <div v-if="releasedSongs.length > 0 && !hasClaimedSong" class="released-section">
-        <h2 class="section-title">可抢选的歌曲 <span class="section-sub">（{{ releasedSongs.length }} 首）</span></h2>
-        <div class="round-list-control"><t-input v-model="songSearch" class="round-search" placeholder="搜索开放曲目" aria-label="搜索开放曲目" clearable /><t-checkbox v-model="showClaimedSongs">显示已被选走</t-checkbox></div>
-        <div class="songs-grid">
-          <div v-for="rs in visibleReleasedSongs" :key="rs.id" class="song-card">
-                <div class="song-header">
-                  <span class="song-emoji">{{ getSongTypeEmoji(rs.songType) }}</span>
-                  <div class="song-info">
-                    <div class="song-name">{{ rs.song?.name || '未知歌曲' }}</div>
-                    <div class="song-tags">
-                      <t-tag :theme="getSongTypeTheme(rs.songType)" variant="light" size="small">
-                        {{ getSongTypeLabel(rs.songType) }}
-                      </t-tag>
-                      <t-tag variant="light" size="small">{{ rs.song?.style }}</t-tag>
-                    </div>
-                  </div>
-                </div>
-
-                <div class="song-stats">
-                  <div class="stat-item">
-                    <span class="stat-label">难度</span>
-                    <span class="stat-value">{{ rs.song?.difficulty || 3 }}</span>
-                  </div>
-                  <div class="stat-item">
-                    <span class="stat-label">主属性</span>
-                    <span class="stat-value">{{ mainAttrLabel(rs.song?.mainAttribute) }}</span>
-                  </div>
-                </div>
-
-                <div class="song-weights">
-                  <span class="weight">🎤 {{ rs.song?.baseVocal ?? 30 }}</span>
-                  <span class="weight">💃 {{ rs.song?.baseDance ?? 30 }}</span>
-                  <span class="weight">⚠ {{ rs.song?.risk ?? 10 }}</span>
-                </div>
-
-                <div class="card-action">
-                  <!-- 已被其他队抢走 -->
-                  <template v-if="isSongClaimed(rs.id)">
-                    <div class="claimed-by-other">
-                      <span class="claimed-icon">🔒</span>
-                      <span>已被「{{ getClaimedTeamName(rs.id) }}」抢走</span>
-                    </div>
-                  </template>
-                  <!-- 可抢选 -->
-                  <t-button
-                    v-else
-                    theme="primary"
-                    size="large"
-                    block
-                    :loading="claimingId === rs.id"
-                    :disabled="!isSongReleased"
-                    @click="handleClaimSong(rs.id)"
-                    class="claim-btn"
-                  >
-                    🏃 抢选这首歌
-                  </t-button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 没有可抢选的歌曲 -->
-          <div v-if="releasedSongs.length === 0 && !hasClaimedSong" class="empty-release">
-            <div class="empty-release-icon">{{ isSongReleased ? '⏳' : '🔒' }}</div>
-            <h3>{{ isSongReleased ? '暂无可抢选的歌曲' : '选歌入口尚未开放' }}</h3>
-            <p>{{ isSongReleased ? '请等待管理员释放歌曲' : '请等待管理员在并发行动中心开放选歌' }}</p>
-          </div>
-        </div>
+      <!-- 本轮尚未添加歌曲 -->
+      <div v-if="!hasClaimedSong && songPool.length === 0" class="empty-release">
+        <div class="empty-release-icon">{{ isSongReleased ? '⏳' : '🔒' }}</div>
+        <h3>{{ isSongReleased ? '本轮尚未添加歌曲' : '选歌入口尚未开放' }}</h3>
+        <p>{{ isSongReleased ? '请等待管理员添加本轮可选歌曲' : '管理员添加曲目后，这里会显示本轮可选歌曲' }}</p>
+      </div>
+    </div>
 
     <!-- ===== 队员：等待或已选歌曲 ===== -->
     <div v-if="!isCaptain" class="member-view">
@@ -182,6 +120,71 @@
         <h3>{{ groupingMode === 'song' ? '尚未选择歌曲' : '等待队长选歌' }}</h3>
         <p>{{ groupingMode === 'song' ? '请前往「组队 → 选择歌曲」页面选择歌曲，同歌选手自动成组' : '队长正在为本轮公演选择歌曲，请稍候' }}</p>
       </div>
+    </div>
+
+    <!-- ===== 未选歌时展示本轮曲目 ===== -->
+    <div v-if="!hasClaimedSong && songPool.length > 0" class="released-section">
+      <h2 class="section-title">本轮可选歌曲 <span class="section-sub">（{{ songPool.length }} 首）</span></h2>
+      <div class="round-list-control">
+        <t-input v-model="songSearch" class="round-search" placeholder="搜索本轮曲目" aria-label="搜索本轮曲目" clearable />
+        <t-checkbox v-model="showClaimedSongs">显示已被选走</t-checkbox>
+      </div>
+      <div class="songs-grid">
+        <div v-for="rs in visiblePoolSongs" :key="rs.id" class="song-card">
+          <div class="song-header">
+            <span class="song-emoji">{{ getSongTypeEmoji(rs.songType) }}</span>
+            <div class="song-info">
+              <div class="song-name">{{ rs.song?.name || '未知歌曲' }}</div>
+              <div class="song-tags">
+                <t-tag :theme="getSongTypeTheme(rs.songType)" variant="light" size="small">
+                  {{ getSongTypeLabel(rs.songType) }}
+                </t-tag>
+                <t-tag variant="light" size="small">{{ rs.song?.style }}</t-tag>
+              </div>
+            </div>
+          </div>
+
+          <div class="song-stats">
+            <div class="stat-item">
+              <span class="stat-label">难度</span>
+              <span class="stat-value">{{ rs.song?.difficulty || 3 }}</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">主属性</span>
+              <span class="stat-value">{{ mainAttrLabel(rs.song?.mainAttribute) }}</span>
+            </div>
+          </div>
+
+          <div class="song-weights">
+            <span class="weight">🎤 {{ rs.song?.baseVocal ?? 30 }}</span>
+            <span class="weight">💃 {{ rs.song?.baseDance ?? 30 }}</span>
+            <span class="weight">⚠ {{ rs.song?.risk ?? 10 }}</span>
+          </div>
+
+          <div class="card-action">
+            <div v-if="isSongClaimed(rs.id)" class="claimed-by-other">
+              <span class="claimed-icon">🔒</span>
+              <span>已被「{{ getClaimedTeamName(rs.id) }}」抢走</span>
+            </div>
+            <template v-else-if="isCaptain">
+              <t-button
+                v-if="canClaimSong(rs)"
+                theme="primary"
+                size="large"
+                block
+                :loading="claimingId === rs.id"
+                @click="handleClaimSong(rs.id)"
+                class="claim-btn"
+              >
+                🏃 抢选这首歌
+              </t-button>
+              <div v-else class="song-pending">{{ isSongReleased ? '待管理员释放后可抢选' : '选歌入口开放后可抢选' }}</div>
+            </template>
+            <div v-else class="song-pending">{{ !isSongReleased ? '待开放' : rs.released ? '等待队长抢选' : '待管理员释放' }}</div>
+          </div>
+        </div>
+      </div>
+      <div v-if="visiblePoolSongs.length === 0" class="empty-tip">没有符合搜索条件的歌曲</div>
     </div>
 
     <StageStatusView :round="round" stage="song_select" :show-heading="false">
@@ -296,20 +299,19 @@ const claimingId = ref<string | null>(null)
 // 本轮所有轮次歌曲
 const roundSongs = computed(() => songStore.roundSongs)
 
-// 已释放的歌曲（可抢选）：需环节已开放 + 单曲已释放
-const releasedSongs = computed(() => {
-  if (!isSongReleased.value) return []
-  const filtered = roundSongs.value.filter(rs => rs.released)
-  console.log('[选歌] roundSongs:', JSON.stringify(roundSongs.value.map(r => ({ id: r.id, songId: r.songId, released: r.released, name: (r as any).song?.name }))))
-  console.log('[选歌] releasedSongs:', filtered.length, filtered.map(r => (r as any).song?.name || r.id))
-  return filtered
-})
+// 本轮管理员添加的全部歌曲：未选歌的选手也应能看到有哪些可选曲目
+const songPool = computed(() => roundSongs.value)
 
 // 当前队伍已抢选的歌曲
 const songSearch = ref('')
 const showClaimedSongs = ref(true)
-const visibleReleasedSongs = computed(() => releasedSongs.value.filter(song =>
+const visiblePoolSongs = computed(() => songPool.value.filter(song =>
   (showClaimedSongs.value || !isSongClaimed(song.id)) && (song.song?.name || '').toLocaleLowerCase().includes(songSearch.value.trim().toLocaleLowerCase())))
+
+// 队长可抢选：选歌入口已开放且该曲目已释放
+function canClaimSong(song: { id: string; released?: boolean }): boolean {
+  return isSongReleased.value && !!song.released && !isSongClaimed(song.id)
+}
 
 const myTeam = computed(() => {
   if (!authStore.currentUser) return null
@@ -774,6 +776,18 @@ color: var(--text-primary);
       .claimed-icon {
         font-size: 18px;
       }
+    }
+
+    .song-pending {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px dashed var(--border-color);
+      border-radius: 10px;
+      font-size: 14px;
+      color: var(--text-tertiary);
     }
   }
 }

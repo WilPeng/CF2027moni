@@ -1285,9 +1285,24 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   const getRules = async () => (await request('/performance/team-rating-rules?roundId=' + roundId, { token: admin })).json.data
   assert.equal((await getRules()).mechanism.name, '本轮团秀机制')
   assert.equal((await getRules()).locked, false)
+
+  // The rating mechanism can still be corrected during the concurrent stage.
+  const concurrentRules = { default: [
+    { combine: 'all', teamRating: 'D', conditions: [{ metric: 'countRating', ratings: ['S'], op: '>=', value: 1 }] },
+    { combine: 'all', teamRating: 'A', conditions: [] }
+  ] }
+  assert.equal((await phase('concurrent')).status, 200)
+  assert.equal((await getRules()).locked, false)
+  const concurrentMechanism = await authWrite('/performance/rating-mechanisms', {
+    name: '并发调整机制', rules: concurrentRules
+  })
+  assert.equal((await applyMechanism(concurrentMechanism.json.data.id)).status, 200)
+  assert.equal((await getRules()).mechanism.name, '并发调整机制')
+  assert.deepEqual((await getRules()).rules, concurrentRules)
+
   assert.equal((await phase('performance')).status, 200)
   assert.equal((await getRules()).locked, true)
-  assert.deepEqual((await getRules()).rules, mechanismRules)
+  assert.deepEqual((await getRules()).rules, concurrentRules)
   assert.equal((await applyMechanism(null)).json.data.skipped[0].reason, 'RULES_LOCKED')
   assert.equal((await authWrite('/performance/team-rating-rules', { roundId, rules: mechanismRules }, 'PUT')).json.code, 'RULES_LOCKED')
   assert.equal((await write('', {

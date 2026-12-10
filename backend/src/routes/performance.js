@@ -2174,14 +2174,22 @@ function effectiveTeamRatingRules(round, season, format) {
   return showTeamRatingRules(round, season, format) ?? DEFAULT_TEAM_RATING_RULES
 }
 
-function saveRoundTeamRatingRules(round, format, season, update) {
+async function saveRoundTeamRatingRules(round, format, season, update) {
   // Keep the new per-round selection and its resolved scoring rules in the same write.
-  const teamRatingRulesAfterRestart = format?.ballotSeed
-    ? update.teamRatingRules ?? season?.teamRatingRules ?? DEFAULT_TEAM_RATING_RULES
-    : null
-  return getCollection('Round').updateOne({ id: round.id }, {
+  const resolvedRules = update.teamRatingRules ?? season?.teamRatingRules ?? DEFAULT_TEAM_RATING_RULES
+  const teamRatingRulesAfterRestart = format?.ballotSeed ? resolvedRules : null
+  const result = await getCollection('Round').updateOne({ id: round.id }, {
     $set: { ...update, teamRatingRulesAfterRestart }
   })
+  // The stage transition freezes a rule snapshot. A concurrent-stage change must refresh that
+  // snapshot as well, otherwise settlement would keep using the rules from the end of preparation.
+  if (format?.ruleInputs && update.teamRatingRules !== undefined) {
+    await getCollection('RoundShowFormat').updateOne(
+      { _id: round.id },
+      { $set: { ruleInputs: { ...format.ruleInputs, teamRatingRules: resolvedRules } } }
+    )
+  }
+  return result
 }
 
 async function ensureRoundForMechanism(season, token) {
@@ -2559,7 +2567,7 @@ router.put('/team-rating-rules', auth, requireAdmin, async (req, res) => {
         }
         const [format, season] = await Promise.all([findShowFormat(round), Season.findOne({ id: round.seasonId })])
         if (formatRatingRulesLocked(format, round, season)) {
-          return res.status(409).json({ success: false, error: '本轮团秀记分策略已锁定。可在预先准备阶段，或重新开始本轮公演后、再次结算前修改', code: 'RULES_LOCKED' })
+          return res.status(409).json({ success: false, error: '本轮团秀记分策略已锁定。可在预先准备或并发行动阶段，或重新开始本轮公演后、再次结算前修改', code: 'RULES_LOCKED' })
         }
         await saveRoundTeamRatingRules(round, format, season, {
           teamRatingRules: normalizedRules,

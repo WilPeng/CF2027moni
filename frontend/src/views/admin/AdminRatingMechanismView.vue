@@ -3,13 +3,17 @@
     <header class="view-intro">
       <div>
         <h1>评分机制</h1>
-        <p>把团队评级规则保存为可复用的机制，并为各轮公演选定机制。</p>
+        <p>把团队评级规则保存为可复用的机制，并为各轮公演选定机制。支持 JSON 导入导出。</p>
       </div>
       <div class="mechanism-intro-actions">
         <t-button variant="outline" :loading="loading" @click="manualRefresh">刷新</t-button>
+        <t-button variant="outline" :disabled="loading || importing" @click="triggerImport">导入 JSON</t-button>
+        <t-button variant="outline" :disabled="loading || !mechanisms.length" @click="exportLibrary">导出 JSON</t-button>
         <t-button theme="primary" :disabled="loading" @click="requestCreate">＋ 新建机制</t-button>
       </div>
     </header>
+
+    <input ref="importInput" type="file" accept=".json,application/json" hidden @change="handleImportFile" />
 
     <div v-if="loading && !initialized" class="mechanism-loading">
       <span class="mechanism-loading-dot"></span>正在读取评分机制…
@@ -55,6 +59,7 @@
               <p>保存后可在公演工作台直接选用，也可以在下方「公演应用」中批量指定。</p>
             </div>
             <div class="mechanism-editor-actions">
+              <t-button variant="outline" :disabled="saving" @click="exportCurrent">导出当前 JSON</t-button>
               <t-button v-if="!isCreating" variant="outline" :disabled="saving" @click="duplicateCurrent">复制为副本</t-button>
               <t-button v-if="!isCreating" variant="outline" theme="danger" :loading="deleting" :disabled="saving"
                 @click="confirmDelete">删除</t-button>
@@ -93,7 +98,7 @@
         <header class="round-assign-head">
           <div>
             <h2>公演应用</h2>
-            <p>在公演结算前为每一轮选择评分机制，也可以勾选多轮后批量应用。已结算的轮次会自动锁定。</p>
+            <p>在公演结算前（包括并发行动阶段）为每一轮选择评分机制，也可以勾选多轮后批量应用。已结算的轮次会自动锁定。</p>
           </div>
           <div class="round-assign-summary">
             <span class="round-assign-current">当前进度：第 {{ overview.currentRound }} 公演</span>
@@ -196,7 +201,9 @@ const initialized = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
 const applying = ref(false)
+const importing = ref(false)
 const syncRounds = ref(false)
+const importInput = ref<HTMLInputElement | null>(null)
 
 const mechanisms = ref<RatingMechanism[]>([])
 const rounds = ref<RatingMechanismRound[]>([])
@@ -259,6 +266,188 @@ const canSave = computed(() => Boolean(
 
 function serializeDraft(value: MechanismDraft): string {
   return JSON.stringify({ name: value.name, description: value.description, rules: value.rules })
+}
+
+type MechanismPayload = { name: string; description: string; rules: TeamRatingRules }
+
+function fileNameSafe(value: string): string {
+  return value.replace(/[\\/:*?"<>|]/g, '_').trim() || '评分机制'
+}
+
+function downloadMechanismJson(items: MechanismPayload[], fileName: string) {
+  const payload = {
+    type: 'shengfeng-rating-mechanisms',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    mechanisms: items.map(item => ({
+      name: item.name,
+      description: item.description || '',
+      rules: cloneRules(item.rules)
+    }))
+  }
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  const date = new Date().toLocaleDateString('zh-CN').replace(/\//g, '-')
+  link.href = url
+  link.download = `${fileNameSafe(fileName)}_${date}.json`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function exportLibrary() {
+  if (!mechanisms.value.length) {
+    MessagePlugin.warning('机制库为空，暂无可导出的评分机制')
+    return
+  }
+  downloadMechanismJson(
+    mechanisms.value.map(item => ({ name: item.name, description: item.description || '', rules: item.rules })),
+    '评分机制库'
+  )
+  MessagePlugin.success(`已导出 ${mechanisms.value.length} 套评分机制`)
+}
+
+function exportCurrent() {
+  downloadMechanismJson([{
+    name: draft.value.name.trim() || '未命名评分机制',
+    description: draft.value.description,
+    rules: draft.value.rules
+  }], draft.value.name.trim() || '评分机制')
+}
+
+function parseImportedMechanism(raw: unknown, index: number): MechanismPayload | string {
+  const label = `第 ${index + 1} 套机制`
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return `${label}不是有效的对象`
+  const source = raw as Record<string, unknown>
+  const name = typeof source.name === 'string' ? source.name.trim() : ''
+  if (!name) return `${label}缺少名称`
+  if (name.length > 40) return `${label}名称不能超过 40 个字符`
+  const description = typeof source.description === 'string' ? source.description.trim().slice(0, 200) : ''
+  if (!source.rules || typeof source.rules !== 'object' || Array.isArray(source.rules)) {
+    return `${label}缺少有效的规则`
+  }
+  const rawRules = source.rules as Record<string, unknown>
+  if (!Array.isArray(rawRules.default) || !rawRules.default.length) {
+    return `${label}至少需要一条通用规则`
+  }
+  for (const [scope, list] of Object.entries(rawRules)) {
+    if (scope !== 'default' && (!/^\d+$/.test(scope) || Number(scope) < 1)) {
+      return `${label}的人数范围「${scope}」无效`
+    }
+    if (!Array.isArray(list)) return `${label}的「${scope}」规则必须为数组`
+  }
+  return { name, description, rules: rawRules as TeamRatingRules }
+}
+
+function uniqueMechanismName(name: string, used: Set<string>): string {
+  const base = name.trim().slice(0, 40) || '导入的评分机制'
+  let candidate = base
+  let suffix = 1
+  while (used.has(candidate.toLowerCase())) {
+    suffix++
+    const label = suffix === 2 ? '（导入）' : `（导入 ${suffix}）`
+    candidate = `${base.slice(0, 40 - label.length)}${label}`
+  }
+  used.add(candidate.toLowerCase())
+  return candidate
+}
+
+function triggerImport() {
+  importInput.value?.click()
+}
+
+async function importMechanisms(items: MechanismPayload[], skipped: number) {
+  importing.value = true
+  const used = new Set(mechanisms.value.map(item => item.name.trim().toLowerCase()))
+  const created: RatingMechanism[] = []
+  const failures: string[] = []
+  try {
+    for (const item of items) {
+      try {
+        const mechanism = await createRatingMechanism({
+          name: uniqueMechanismName(item.name, used),
+          description: item.description,
+          rules: item.rules
+        })
+        created.push(mechanism)
+      } catch (error) {
+        failures.push(`${item.name}：${error instanceof Error ? error.message : '导入失败'}`)
+      }
+    }
+  } finally {
+    importing.value = false
+  }
+  if (created.length) {
+    MessagePlugin.success(`已导入 ${created.length} 套评分机制${skipped ? `，跳过 ${skipped} 项` : ''}`)
+    await fetchAndApply(created[created.length - 1].id)
+  }
+  if (failures.length) {
+    MessagePlugin.warning(`部分机制导入失败：${failures.slice(0, 3).join('；')}${failures.length > 3 ? '…' : ''}`)
+  }
+}
+
+async function handleImportFile(event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  target.value = ''
+  if (!file) return
+  try {
+    const text = (await file.text()).replace(/^\uFEFF/, '')
+    if (!text.trim()) {
+      MessagePlugin.warning('文件内容为空')
+      return
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      MessagePlugin.error('文件不是有效的 JSON 格式')
+      return
+    }
+    const root = parsed as Record<string, unknown> | unknown[]
+    const list = Array.isArray(root) ? root
+      : Array.isArray((root as Record<string, unknown>)?.mechanisms) ? (root as { mechanisms: unknown[] }).mechanisms
+        : root && typeof root === 'object' && ('rules' in root || 'name' in root) ? [root]
+          : null
+    if (!list) {
+      MessagePlugin.error('未找到评分机制数据，请使用本页导出的文件或包含 mechanisms 数组的 JSON')
+      return
+    }
+    if (!list.length) {
+      MessagePlugin.warning('文件中没有评分机制')
+      return
+    }
+    if (list.length > 100) {
+      MessagePlugin.warning('单次最多导入 100 套评分机制')
+      return
+    }
+    const valid: MechanismPayload[] = []
+    const errors: string[] = []
+    list.forEach((raw, index) => {
+      const result = parseImportedMechanism(raw, index)
+      if (typeof result === 'string') errors.push(result)
+      else valid.push(result)
+    })
+    if (!valid.length) {
+      MessagePlugin.error(errors[0] || '没有有效的评分机制可导入')
+      return
+    }
+    const dialog = DialogPlugin.confirm({
+      header: '导入评分机制',
+      body: `将导入 ${valid.length} 套评分机制到机制库${errors.length ? `，跳过 ${errors.length} 项无效数据` : ''}。同名机制会自动加上「导入」后缀。`,
+      confirmBtn: '确认导入',
+      onConfirm: async () => {
+        dialog.destroy()
+        try {
+          await importMechanisms(valid, errors.length)
+        } catch (error) {
+          MessagePlugin.error(`导入评分机制失败：${error instanceof Error ? error.message : '未知错误'}`)
+        }
+      }
+    })
+  } catch (error) {
+    MessagePlugin.error(`读取文件失败：${error instanceof Error ? error.message : '未知错误'}`)
+  }
 }
 
 function currentMechanismOption(round: RatingMechanismRound): string {
