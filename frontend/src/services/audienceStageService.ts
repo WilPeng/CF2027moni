@@ -9,6 +9,7 @@ const portraitPath = (playerId: string) => `/audience-vote/reveal-portrait/${enc
 export const DEFAULT_STAGE_THEME: AudienceStageTheme = {
   background: '#100a18',
   safe: '#612981',
+  danger: '#b7791f',
   farewell: '#c44a39'
 }
 

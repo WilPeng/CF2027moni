@@ -399,9 +399,12 @@ export interface AudienceRevealRow {
   votes?: number
 }
 
+export type AudienceStageOutcome = 'safe' | 'danger' | 'farewell'
+
 export interface AudienceStageTheme {
   background: string
   safe: string
+  danger: string
   farewell: string
 }
 
@@ -419,12 +422,12 @@ export interface AudienceStagePlayer {
   playerId?: string
   playerName?: string
   portraitVersion?: string | null
-  outcome?: 'safe' | 'farewell'
+  outcome?: AudienceStageOutcome
 }
 
 export interface AudienceStageEntry {
   playerId: string
-  outcome: 'safe' | 'farewell'
+  outcome: AudienceStageOutcome
 }
 
 export interface AudienceStageState {

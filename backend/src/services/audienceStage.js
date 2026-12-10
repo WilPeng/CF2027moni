@@ -1,8 +1,8 @@
 const { getCollection } = require('../config/db')
 const { roundSafety } = require('./eliminationService')
 
-const STAGE_OUTCOMES = ['safe', 'farewell']
-const STAGE_THEME_DEFAULT = { background: '#100a18', safe: '#612981', farewell: '#c44a39' }
+const STAGE_OUTCOMES = ['safe', 'danger', 'farewell']
+const STAGE_THEME_DEFAULT = { background: '#100a18', safe: '#612981', danger: '#b7791f', farewell: '#c44a39' }
 const STAGE_THEME_KEYS = Object.keys(STAGE_THEME_DEFAULT)
 const HEX_COLOR = /^#[0-9a-f]{6}$/i
 

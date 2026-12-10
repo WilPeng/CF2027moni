@@ -52,6 +52,7 @@
               </span>
               <t-radio-group v-model="entry.outcome" size="small" :disabled="busy || index < revealedCount">
                 <t-radio-button value="safe">安全</t-radio-button>
+                <t-radio-button value="danger">危险</t-radio-button>
                 <t-radio-button value="farewell">暂别</t-radio-button>
               </t-radio-group>
               <span v-if="index >= revealedCount" class="stage-order-move">
@@ -87,12 +88,12 @@
     <t-dialog v-model:visible="confirmOpen" header="开启舞台揭晓"
       :confirm-btn="{ content: '开启舞台', loading: busy, disabled }" @confirm="open">
       <p>开启后，舞台会先显示 {{ draft.length }} 张背面卡片，再按下面的顺序逐位揭晓。</p>
-      <p>每位选手揭晓后显示「安全」或「暂别舞台」。这里设置的是大屏文案，正式淘汰仍在淘汰工作台处理。</p>
+      <p>每位选手揭晓后显示「安全」「危险」或「暂别舞台」。这里设置的是大屏文案，正式淘汰仍在淘汰工作台处理。</p>
     </t-dialog>
     <t-dialog v-model:visible="resetOpen" header="重新揭晓"
       :confirm-btn="{ content: '重新揭晓', theme: 'warning', loading: busy }" @confirm="resetReveal">
       <p>所有卡片会翻回背面，揭晓进度从头开始。</p>
-      <p>已设置的揭晓顺序、安全/暂别结果和舞台配色都会保留。</p>
+      <p>已设置的揭晓顺序、安全/危险/暂别结果和舞台配色都会保留。</p>
     </t-dialog>
   </div>
 </template>
@@ -106,10 +107,10 @@ import {
 } from '../../services/audienceStageService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import type {
-  AudienceRevealState, AudienceStageState, AudienceStageTheme, AudienceVoteRankingItem
+  AudienceRevealState, AudienceStageOutcome, AudienceStageState, AudienceStageTheme, AudienceVoteRankingItem
 } from '../../types/performance'
 
-type StageOutcome = 'safe' | 'farewell'
+type StageOutcome = AudienceStageOutcome
 interface DraftEntry {
   playerId: string
   playerName: string
@@ -152,15 +153,17 @@ const dirty = computed(() => {
 const themeFields: { key: keyof AudienceStageTheme; label: string }[] = [
   { key: 'background', label: '整体背景' },
   { key: 'safe', label: '安全' },
+  { key: 'danger', label: '危险' },
   { key: 'farewell', label: '暂别舞台' }
 ]
 const themeDraft = ref<AudienceStageTheme>({ ...DEFAULT_STAGE_THEME })
 const themeSource = computed(() => ({ ...DEFAULT_STAGE_THEME, ...props.theme }))
 const themeSignature = computed(() => JSON.stringify([
-  themeSource.value.background, themeSource.value.safe, themeSource.value.farewell
+  themeSource.value.background, themeSource.value.safe, themeSource.value.danger, themeSource.value.farewell
 ]))
 const themeDirty = computed(() => themeDraft.value.background !== themeSource.value.background ||
   themeDraft.value.safe !== themeSource.value.safe ||
+  themeDraft.value.danger !== themeSource.value.danger ||
   themeDraft.value.farewell !== themeSource.value.farewell)
 let request = 0
 

@@ -32,7 +32,7 @@
                     :version="player.portraitVersion ?? null" />
                   <span class="stage-name" :title="player.playerName">{{ player.playerName }}</span>
                   <strong v-if="player.outcome" :key="player.outcome" class="stage-verdict">
-                    {{ player.outcome === 'safe' ? '安全' : '暂别舞台' }}
+                    {{ outcomeLabel(player.outcome) }}
                   </strong>
                   <span v-else class="stage-waiting">待揭晓</span>
                 </template>
@@ -42,7 +42,7 @@
         </ol>
       </div>
       <footer v-if="!preview" class="stage-footer" aria-live="polite">
-        <span>{{ latest ? latest.playerName + ' · ' + (latest.outcome === 'safe' ? '安全' : '暂别舞台') : '等待公布' }}</span>
+        <span>{{ latest ? latest.playerName + ' · ' + outcomeLabel(latest.outcome) : '等待公布' }}</span>
         <span>已揭晓 {{ state.revealedCount }} / {{ state.players.length }}</span>
       </footer>
     </section>
@@ -53,7 +53,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import AudienceStagePortrait from './AudienceStagePortrait.vue'
 import { DEFAULT_STAGE_THEME } from '../../services/audienceStageService'
-import type { AudienceStageState, AudienceStageTheme } from '../../types/performance'
+import type { AudienceStageOutcome, AudienceStageState, AudienceStageTheme } from '../../types/performance'
 
 const props = defineProps<{
   roundId: string
@@ -74,6 +74,7 @@ const SETTLE_DELAY = 1420
 const themeStyle = computed(() => ({
   '--stage-bg': props.theme?.background || DEFAULT_STAGE_THEME.background,
   '--stage-safe': props.theme?.safe || DEFAULT_STAGE_THEME.safe,
+  '--stage-danger': props.theme?.danger || DEFAULT_STAGE_THEME.danger,
   '--stage-farewell': props.theme?.farewell || DEFAULT_STAGE_THEME.farewell
 }))
 const latest = computed(() => {
@@ -89,6 +90,12 @@ function isRevealed(index: number) {
 
 function isSettled(index: number) {
   return index < baselineCount.value || settledIndices.value.has(index)
+}
+
+function outcomeLabel(outcome?: AudienceStageOutcome) {
+  if (outcome === 'danger') return '危险'
+  if (outcome === 'farewell') return '暂别舞台'
+  return '安全'
 }
 
 watch(() => props.state.revealedCount, (count, previous) => {
@@ -280,15 +287,19 @@ watch(() => props.state.revealedCount, followCurrentPlayer, { flush: 'post' })
   background:
     radial-gradient(ellipse at 86% 0%, #ffffff33, transparent 58%),
     linear-gradient(0deg, #00000045, transparent 55%),
-    var(--stage-safe, #612981);
+    var(--stage-outcome-color, var(--stage-safe, #612981));
 }
-.stage-panel[data-color='safe'] .stage-outcome { opacity: 1; }
-.stage-panel[data-color='farewell'] .stage-outcome {
+.stage-panel[data-color='safe'] .stage-outcome {
+  --stage-outcome-color: var(--stage-safe);
   opacity: 1;
-  background:
-    radial-gradient(ellipse at 86% 0%, #ffffff33, transparent 58%),
-    linear-gradient(0deg, #00000045, transparent 55%),
-    var(--stage-farewell, #c44a39);
+}
+.stage-panel[data-color='danger'] .stage-outcome {
+  --stage-outcome-color: var(--stage-danger);
+  opacity: 1;
+}
+.stage-panel[data-color='farewell'] .stage-outcome {
+  --stage-outcome-color: var(--stage-farewell);
+  opacity: 1;
 }
 .stage-face-back {
   display: grid;
@@ -337,6 +348,9 @@ watch(() => props.state.revealedCount, followCurrentPlayer, { flush: 'post' })
 .stage-panel[data-outcome='farewell'] .stage-verdict {
   color: #ffe0bb;
   font-size: clamp(20px, 18cqw, 49px);
+}
+.stage-panel[data-outcome='danger'] .stage-verdict {
+  color: #ffe9a3;
 }
 .stage-waiting {
   inset: auto auto 6% 7%;
