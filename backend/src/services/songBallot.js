@@ -30,12 +30,58 @@ function canOpenBallot(round, context) {
 }
 
 function makeStage(id, song, name) {
-  const { id: songId, name: songName, style, difficulty, mainAttribute, risk } = song
-  return { id, songId, songName, name: name || songName, style, difficulty, mainAttribute, risk }
+  const { id: songId, name: songName, artist, style, difficulty, mainAttribute, baseVocal, baseDance, risk, description } = song
+  return { id, songId, songName, name: name || songName, artist, style, difficulty, mainAttribute, baseVocal, baseDance, risk, description }
 }
 
 function makePool(kind, number, quota, stages) {
   return { id: `${kind}-${number}`, kind, number, quota, limit: Math.max(quota, 3), stages }
+}
+
+function makeTeamSongPool(rows, context) {
+  const candidates = new Map()
+  for (const row of rows) {
+    const song = context.songsById.get(row.songId)
+    if (song && song.enabled !== false && !candidates.has(song.id)) candidates.set(song.id, makeStage(row.id, song))
+  }
+  return makePool('team_show', 0, 1, [...candidates.values()])
+}
+
+function makeExtraSongPools(show, context) {
+  const pools = new Map()
+  const quota = show.lineupStrategy && !planError(show, context.teamCount) ? stageQuota(show, context.teamCount) : 0
+  for (const [index, entry] of show.entries.entries()) {
+    const song = context.songsById.get(entry.songId)
+    if (!song || song.enabled === false) continue
+    const number = poolNumber(show, index)
+    if (!pools.has(number)) pools.set(number, [])
+    pools.get(number).push(makeStage(entry.id, song, entry.name))
+  }
+  return [...pools].sort(([a], [b]) => a - b)
+    .map(([number, stages]) => makePool(show.kind, number, number ? 1 : quota, stages))
+}
+
+async function previewSongPools(round, context, format) {
+  const pools = []
+  if (!format || format.shows.some(show => show.kind === 'team_show' && show.enabled)) {
+    const rows = await RoundSong.find({ roundId: { $in: roundIds(round) } })
+    const pool = makeTeamSongPool(rows.filter(row => (round.songReleased || row.released) &&
+      resolveSongType(row, context.songsById.get(row.songId)) === 'team_show'), context)
+    if (pool.stages.length) pools.push(pool)
+  }
+  if (round.songReleased) {
+    for (const show of format?.shows ?? []) {
+      if (show.enabled && ['x_show', 'pk_show'].includes(show.kind)) pools.push(...makeExtraSongPools(show, context))
+    }
+  }
+  return pools
+}
+
+function songPoolsWithDetails(pools, context) {
+  return pools.map(pool => ({ ...pool, stages: pool.stages.map(stage => {
+    const song = context.songsById.get(stage.songId)
+    return song ? { ...makeStage(stage.id, song, stage.name), ...stage } : stage
+  }) }))
 }
 
 async function ballotOptions(round, context, format) {
@@ -49,15 +95,11 @@ async function ballotOptions(round, context, format) {
     if (!teams.length || teams.length !== context.teamCount) return unavailable('请先组齐本轮队伍')
     if (kind === 'team_show') {
       if (round.groupingMode === 'song') return unavailable('按歌组队时，团秀曲目随组队确定')
-      const candidates = new Map()
       const teamSongs = rows.filter(row => resolveSongType(row, context.songsById.get(row.songId)) === 'team_show')
       if (teams.some(team => team.songId) || teamSongs.some(row => row.assignedTeamId)) return unavailable('已有团秀分配')
-      for (const row of teamSongs) {
-        const song = context.songsById.get(row.songId)
-        if (song && song.enabled !== false && !candidates.has(song.id)) candidates.set(song.id, makeStage(row.id, song))
-      }
-      if (candidates.size < teams.length) return unavailable('团秀曲目少于本轮队伍数')
-      return { kind, pools: [makePool(kind, 0, 1, [...candidates.values()])], reason: '' }
+      const pool = makeTeamSongPool(teamSongs, context)
+      if (pool.stages.length < teams.length) return unavailable('团秀曲目少于本轮队伍数')
+      return { kind, pools: [pool], reason: '' }
     }
     if (!show?.lineupStrategy) return unavailable('请先配置该秀的选歌与派人策略')
     const problem = planError(show, teams.length)
@@ -69,17 +111,11 @@ async function ballotOptions(round, context, format) {
     if (show.entries.some(entry => entry.playerIds.length || lineupTeamIds(show, entry, context).length)) {
       return unavailable('已有舞台分配或参演名单')
     }
-    const pools = new Map()
-    for (const [index, entry] of show.entries.entries()) {
-      const number = poolNumber(show, index)
-      if (!pools.has(number)) pools.set(number, [])
-      pools.get(number).push(makeStage(entry.id, context.songsById.get(entry.songId), entry.name))
-    }
-    if (kind === 'x_show' && [...pools].some(([number, stages]) => number && stages.length < teams.length)) {
+    const pools = makeExtraSongPools(show, context)
+    if (kind === 'x_show' && pools.some(pool => pool.number && pool.stages.length < teams.length)) {
       return unavailable('X 秀每个选歌分区都须至少有一首曲目供每队选择')
     }
-    return { kind, pools: [...pools].map(([number, stages]) =>
-      makePool(kind, number, number ? 1 : stageQuota(show, teams.length), stages)), reason: '' }
+    return { kind, pools, reason: '' }
   })
 }
 
@@ -300,5 +336,6 @@ function scheduleSongBallots(server, loadContext) {
 
 module.exports = {
   assertSongBallotAllows, ballotKinds, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot,
-  openSongBallot, readSongBallot, rollTeamDice, saveSongBallot, saveTeamPlan, scheduleSongBallots, settleSongBallot
+  openSongBallot, previewSongPools, readSongBallot, rollTeamDice, saveSongBallot, saveTeamPlan, scheduleSongBallots,
+  settleSongBallot, songPoolsWithDetails
 }

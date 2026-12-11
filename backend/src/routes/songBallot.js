@@ -4,8 +4,8 @@ const { findShowFormat, withRoundMutation } = require('../services/performanceMu
 const { formatError } = require('../services/performanceFormat')
 const { normalizeBallot } = require('../services/songBallotAllocation')
 const {
-  assertSongBallotAllows, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot, openSongBallot, readSongBallot,
-  rollTeamDice, saveSongBallot, saveTeamPlan, settleSongBallot
+  assertSongBallotAllows, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot, openSongBallot, previewSongPools,
+  readSongBallot, rollTeamDice, saveSongBallot, saveTeamPlan, settleSongBallot, songPoolsWithDetails
 } = require('../services/songBallot')
 
 function guardTeamSongWrite(resolveRound, handler, options) {
@@ -51,7 +51,7 @@ function ballotView(ballot, context, actor) {
     return { ...vote, teamName: team?.name ?? vote.teamId, playerName: team?.players.find(player => player.id === vote.playerId)?.name ?? vote.playerId }
   }) : undefined
   return {
-    deadline, closedEarlyAt, status, mode, pools, kinds, settledAt, ownBallot, progress,
+    deadline, closedEarlyAt, status, mode, pools: songPoolsWithDetails(pools, context), kinds, settledAt, ownBallot, progress,
     sessionId: ballot.sessionId, diceCount: ballot.diceCount, dice, budget: dice?.total ?? ballot.budget, ownPlan: ownPlan && describePlan(ownPlan),
     canVote: !admin && ballot.teamIds.includes(ownTeam?.id) && status === 'open' && !closedEarlyAt && deadline.getTime() > Date.now(),
     ...(admin && { error, votes, teamPlans: teamPlans.map(describePlan), diceRolls: ballot.diceRolls?.map(describeDice) }),
@@ -82,10 +82,12 @@ function createSongBallotRouter(resolveRound, loadContext) {
     if (ballot && ballot.status !== 'settled' && !ballot.error && (ballot.closedEarlyAt || ballot.deadline.getTime() <= Date.now())) {
       ballot = await withRoundMutation(round, async () => settleSongBallot(round, await readSongBallot(round), loadContext))
     }
-    if (!ballot && req.user.role !== 'admin') return { ballot: null }
+    if (!ballot && req.user.role !== 'admin' && req.query.preview !== '1') return { ballot: null }
     const context = await loadContext(round)
     if (ballot) return { ballot: ballotView(ballot, context, req.user) }
-    return { ballot: null, canOpen: canOpenBallot(round, context), options: await ballotOptions(round, context, await findShowFormat(round)) }
+    const format = await findShowFormat(round)
+    if (req.user.role !== 'admin') return { ballot: null, previewPools: await previewSongPools(round, context, format) }
+    return { ballot: null, canOpen: canOpenBallot(round, context), options: await ballotOptions(round, context, format) }
   }))
 
   router.post('/open', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {

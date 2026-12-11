@@ -7,10 +7,14 @@ export interface BallotStage {
   id: string
   name: string
   songName: string
+  artist?: string
   style?: string
   difficulty?: number
   mainAttribute?: 'vocal' | 'dance' | 'charm'
+  baseVocal?: number
+  baseDance?: number
   risk?: number
+  description?: string
 }
 
 export interface BallotPool {
@@ -75,14 +79,15 @@ export interface SongBallot {
 
 interface BallotPage {
   ballot: SongBallot | null
+  previewPools?: BallotPool[]
   canOpen?: boolean
   options?: { kind: BallotKind; pools: BallotPool[]; reason: string }[]
 }
 
 const path = '/performance/show-format/song-ballot'
 
-export function getSongBallot(roundId: string) {
-  return doRequest<BallotPage>(path + '?roundId=' + encodeURIComponent(roundId))
+export function getSongBallot(roundId: string, preview = false) {
+  return doRequest<BallotPage>(path + '?roundId=' + encodeURIComponent(roundId) + (preview ? '&preview=1' : ''))
 }
 
 export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: string, mode: BallotMode, diceCount: number) {

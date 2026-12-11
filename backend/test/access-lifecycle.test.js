@@ -1928,7 +1928,8 @@ test('team dice set a private shared budget and tied bids keep their first submi
   data.RoundTeam.push({ id: 'a', name: 'A 团', captainId: 'player', roundId }, { id: 'b', name: 'B 团', captainId: 'opponent', roundId })
   data.RoundTeamMember.push({ roundId, teamId: 'a', playerId: 'player' }, { roundId, teamId: 'a', playerId: 'member' },
     { roundId, teamId: 'b', playerId: 'opponent' })
-  for (const id of ['a-song', 'b-song', 'x1', 'x2']) data.Song.push({ id, name: id })
+  for (const id of ['a-song', 'b-song', 'x1', 'x2']) data.Song.push({ id, name: id, artist: '演唱者', style: '摇滚',
+    difficulty: 5, mainAttribute: 'dance', baseVocal: 38, baseDance: 52, risk: 9, description: '编舞要求' })
   for (const songId of ['a-song', 'b-song']) data.RoundSong.push({ id: songId, roundId, songId, assignedTeamId: null })
   const preset = { enabled: true, scoreSource: 'simulated', includeScore: true, tieAward: 'all', abstainRate: 0 }
   data.RoundShowFormat.push({ _id: roundId, roundId, revision: 1, stageResults: [], shows: [
@@ -1944,6 +1945,15 @@ test('team dice set a private shared budget and tied bids keep their first submi
   const post = (action, token, body) => request(calendar + '/' + action, { token, method: 'POST', body: { roundId, ...body } })
   const read = token => request(calendar + '?roundId=' + roundId, { token })
   const lineup = '/performance/show-format/lineup'
+  const preview = async () => (await request(calendar + '?roundId=' + roundId + '&preview=1', { token: member })).json.data.previewPools
+  assert.deepEqual(await preview(), [])
+  data.RoundSong[0].released = true
+  assert.deepEqual((await preview()).flatMap(pool => pool.stages.map(stage => stage.songId)), ['a-song'])
+  data.Round[0].songReleased = true
+  const extraPool = (await preview()).find(pool => pool.kind === 'x_show')
+  assert.deepEqual(extraPool.stages.map(stage => [stage.songId, stage.difficulty, stage.baseVocal, stage.baseDance, stage.risk]),
+    [['x1', 5, 38, 52, 9], ['x2', 5, 38, 52, 9]])
+  data.Round[0].songReleased = false
   const changeLineup = (token, revision, mode, stage, playerIds, workspace) => request(lineup, { token, method: 'PUT',
     body: { roundId, revision, workspace, kind: 'x_show', mode, entry: { id: stage, playerIds } } })
   assert.equal((await changeLineup(captain, 1, 'selection', 'x1', [])).status, 409)
@@ -1955,6 +1965,14 @@ test('team dice set a private shared budget and tied bids keep their first submi
   const { sessionId } = opened.json.data.ballot
   assert.equal(opened.json.data.ballot.diceCount, 14)
   assert.ok(opened.json.data.ballot.diceRolls.every(roll => !roll.faces))
+  const storedStage = data.RoundSongBallot[0].pools.find(pool => pool.kind === 'x_show').stages[0]
+  delete storedStage.baseVocal
+  delete storedStage.description
+  const beforeRolling = (await read(member)).json.data.ballot
+  assert.equal(beforeRolling.dice.faces, undefined)
+  const candidate = beforeRolling.pools.find(pool => pool.kind === 'x_show').stages[0]
+  assert.equal(candidate.baseVocal, 38)
+  assert.equal(candidate.description, '编舞要求')
   const bid = (poolId, stageId, points) => ({ poolId, stageId, points })
   const plainBids = bids => bids.map(({ poolId, stageId, points }) => ({ poolId, stageId, points }))
   const plan = (token, revision, bids) => post('team-plan', token, { sessionId, revision, bids })
