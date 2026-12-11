@@ -64,10 +64,13 @@ function allocateBallot(pools, teams, ballots, seed, trySeat, teamPlans = null) 
       order.remaining--
     }
     if (teamPlans) {
-      const bids = orders.flatMap(order => (teamPlans.find(plan => plan.teamId === order.teamId)?.bids ?? [])
-        .filter(bid => bid.poolId === pool.id)
-        .map(bid => ({ ...bid, order, draw: lottery(seed, pool.id, bid.stageId, order.teamId) })))
-        .sort((a, b) => b.points - a.points || a.draw.localeCompare(b.draw))
+      const bids = orders.flatMap(order => {
+        const plan = teamPlans.find(plan => plan.teamId === order.teamId)
+        return (plan?.bids ?? []).filter(bid => bid.poolId === pool.id)
+          .map(bid => ({ ...bid, submittedAt: bid.submittedAt ?? plan.updatedAt ?? '', order,
+            draw: lottery(seed, pool.id, bid.stageId, order.teamId) }))
+      }).sort((a, b) => b.points - a.points || (a.submittedOrder ?? 0) - (b.submittedOrder ?? 0) ||
+        a.submittedAt.localeCompare(b.submittedAt) || a.draw.localeCompare(b.draw))
       for (const bid of bids) {
         if (!bid.order.remaining) continue
         const before = results.length

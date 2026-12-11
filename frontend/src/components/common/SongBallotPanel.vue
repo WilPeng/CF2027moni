@@ -25,16 +25,25 @@
               </span>
             </p>
           </template>
-          <template v-else-if="teamPlan(team.teamId)">
+          <template v-else>
+            <p v-if="teamDice(team.teamId)?.faces">{{ teamDice(team.teamId)?.faces?.join(' + ') }} ＝ {{ teamDice(team.teamId)?.total }} 筹码</p>
+            <p v-else-if="ballot.diceCount">等待本队掷骰</p>
+          </template>
+          <template v-if="ballot.mode === 'bidding' && teamPlan(team.teamId)">
             <p>{{ teamPlan(team.teamId)?.editorName }}于 {{ formatTime(teamPlan(team.teamId)?.updatedAt) }} 保存</p>
             <ul class="ballot-results">
               <li v-for="bid in teamPlan(team.teamId)?.bids" :key="bid.poolId + ':' + bid.stageId">
                 {{ poolName(getPool(bid.poolId)) }} · {{ stageName(getPool(bid.poolId), bid.stageId) }} · {{ bid.points }} 筹码
+                <time v-if="bid.submittedAt" :datetime="bid.submittedAt" class="round-inline-note"> · {{ formatTime(bid.submittedAt) }}</time>
               </li>
             </ul>
           </template>
         </details>
       </section>
+      <div v-if="!admin && ballot.dice?.faces" class="ballot-budget" aria-label="本队掷骰结果">
+        <div class="dice-faces"><span v-for="(face, index) in ballot.dice.faces" :key="index" class="dice-face">{{ face }}</span></div>
+        <strong>共 {{ ballot.dice.total }} 筹码</strong>
+      </div>
       <template v-if="ballot.status === 'settled'">
         <section v-for="pool in ballot.pools" :key="pool.id" class="ballot-pool">
           <h3>{{ poolName(pool) }}</h3>
@@ -48,8 +57,12 @@
           </ul>
         </section>
       </template>
+      <div v-else-if="!admin && !readonly && ballot.mode === 'bidding' && ballot.canVote && !deadlineReached && ballot.diceCount && !ballot.dice?.faces">
+        <p>本队掷 {{ ballot.diceCount }} 个六面骰，点数总和是全队的筹码预算。任一队员都可以代表本队掷骰。</p>
+        <t-button theme="primary" :loading="saving" @click="roll">为本队掷骰</t-button>
+      </div>
       <form v-else-if="!admin && !readonly && ballot.mode === 'bidding' && ballot.canVote && !deadlineReached" @submit.prevent="saveBids">
-        <p>全队共用一份方案。可以把筹码集中给最想要的歌，也可以分给几首备选。截止后筹码高的优先，同分抽签，剩余配额自动补齐。</p>
+        <p>全队共用一份方案。筹码多的优先。筹码相同时，先提交这一笔的队伍优先。改动筹码数会重新计时，剩余配额自动补齐。</p>
         <div class="ballot-budget">
           <strong>剩余 {{ remaining }} / {{ ballot.budget }} 筹码</strong>
           <span v-if="ballot.ownPlan">{{ ballot.ownPlan.editorName }}最后保存于 {{ formatTime(ballot.ownPlan.updatedAt) }}</span>
@@ -101,6 +114,9 @@
         <legend>选歌方式</legend>
         <label class="ballot-check"><input v-model="mode" type="radio" value="bidding" />团队筹码 <small>每队共享预算，可在多个秀之间取舍。</small></label>
         <label class="ballot-check"><input v-model="mode" type="radio" value="ranked" />个人志愿 <small>每人提交一次，系统汇总队内偏好。</small></label>
+        <label v-if="mode === 'bidding'" class="ballot-field"><span>每队掷几个六面骰</span>
+          <input v-model.number="diceCount" type="number" min="1" max="30" step="1" required :disabled="saving || !page.canOpen" />
+        </label>
       </fieldset>
       <p>选择参与决策的秀。赛前秀使用管理员直接指定的曲目。</p>
       <label v-for="option in page.options" :key="option.kind" class="ballot-check">
@@ -111,7 +127,7 @@
       <label class="ballot-field"><span>截止时间（本地时间）</span>
         <input v-model="deadline" type="datetime-local" required :disabled="!page.canOpen || saving" />
       </label>
-      <t-button type="submit" theme="primary" :disabled="!page.canOpen || !selectedKinds.length || !deadline" :loading="saving">开放选歌决策</t-button>
+      <t-button type="submit" theme="primary" :disabled="!page.canOpen || !selectedKinds.length || !deadline || (mode === 'bidding' && !validDiceCount)" :loading="saving">开放选歌决策</t-button>
     </form>
     <p v-else-if="inChat && !loading && !failure">等待管理员开放本轮选歌决策。</p>
   </section>
@@ -121,7 +137,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { showLabels } from '../../types/showFormat'
-import { cancelSongBallot, closeSongBallot, getSongBallot, openSongBallot, saveTeamPlan, submitSongBallot } from '../../services/songBallotService'
+import { cancelSongBallot, closeSongBallot, getSongBallot, openSongBallot, rollTeamDice, saveTeamPlan, submitSongBallot } from '../../services/songBallotService'
 import type { BallotKind, BallotMode, BallotPool, BallotStage, StageBid } from '../../services/songBallotService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 
@@ -135,6 +151,8 @@ const failure = ref('')
 const kinds = ref<BallotKind[]>([])
 const deadline = ref('')
 const mode = ref<BallotMode>('bidding')
+const diceCount = ref(3)
+const validDiceCount = computed(() => Number.isInteger(diceCount.value) && diceCount.value >= 1 && diceCount.value <= 30)
 const draft = ref<Record<string, string[]>>({})
 const bids = ref<StageBid[]>([])
 const bidsDirty = ref(false)
@@ -159,6 +177,7 @@ function poolName(pool?: BallotPool) {
 }
 function getPool(id: string) { return ballot.value?.pools.find(pool => pool.id === id) }
 function teamPlan(id: string) { return ballot.value?.teamPlans?.find(plan => plan.teamId === id) }
+function teamDice(id: string) { return ballot.value?.diceRolls?.find(roll => roll.teamId === id) }
 function formatTime(value?: string) { return value ? new Date(value).toLocaleString('zh-CN') : '' }
 function stageName(pool: BallotPool | undefined, id: string) {
   const stage = pool?.stages.find(stage => stage.id === id)
@@ -242,7 +261,7 @@ async function write(action: () => ReturnType<typeof getSongBallot>) {
   }
 }
 function open() {
-  void write(() => openSongBallot(props.roundId, selectedKinds.value, new Date(deadline.value).toISOString(), mode.value))
+  void write(() => openSongBallot(props.roundId, selectedKinds.value, new Date(deadline.value).toISOString(), mode.value, diceCount.value))
 }
 function send() {
   void write(() => submitSongBallot(props.roundId, choices.value))
@@ -250,6 +269,10 @@ function send() {
 function saveBids() {
   const sessionId = ballot.value?.sessionId
   if (sessionId) void write(() => saveTeamPlan(props.roundId, sessionId, bidRevision.value, bids.value))
+}
+function roll() {
+  const sessionId = ballot.value?.sessionId
+  if (sessionId) void write(() => rollTeamDice(props.roundId, sessionId))
 }
 function close() {
   const roundId = props.roundId
@@ -269,6 +292,7 @@ watch(() => props.roundId, () => {
   currentRequest++
   update({ ballot: null })
   deadline.value = ''
+  diceCount.value = 3
   kinds.value = []
   void load()
 }, { immediate: true })
@@ -296,4 +320,6 @@ onScopeDispose(() => window.clearInterval(timer))
 .bid-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.4rem; border-bottom: 1px solid var(--td-component-stroke); }
 .bid-row:last-child { border-bottom: 0; }
 .bid-row input { width: 4.5rem; padding: 0.3rem; background: var(--td-bg-color-container); color: inherit; border: 1px solid var(--td-component-stroke); border-radius: 4px; }
+.dice-faces { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.dice-face { display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px solid var(--td-component-stroke); border-radius: 6px; font-variant-numeric: tabular-nums; }
 </style>

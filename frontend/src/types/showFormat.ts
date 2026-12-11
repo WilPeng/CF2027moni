@@ -336,6 +336,9 @@ export interface AdminShowFormatState {
   published: boolean
   locked: boolean
   rulesLocked: boolean
+  lineupPlansEditable: boolean
+  lineupPlanLocks: Partial<Record<ShowKind, string>>
+  xShowCastSizeLock: string
   matchupsEditable: boolean
   safetyRules: SafetyRule[]
   safeTeams: SafeShowTeam[]

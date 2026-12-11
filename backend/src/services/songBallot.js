@@ -1,4 +1,4 @@
-const { randomUUID } = require('node:crypto')
+const { randomInt, randomUUID } = require('node:crypto')
 const { getCollection } = require('../config/db')
 const Round = require('../models/Round')
 const RoundSong = require('../models/RoundSong')
@@ -83,7 +83,7 @@ async function ballotOptions(round, context, format) {
   })
 }
 
-async function openSongBallot(round, context, format, { kinds, deadline, mode = 'ranked' }, adminId) {
+async function openSongBallot(round, context, format, { kinds, deadline, mode = 'ranked', diceCount = 3 }, adminId) {
   if (await readSongBallot(round)) throw formatError('本轮已开启过全员志愿', 409)
   if (!canOpenBallot(round, context)) throw formatError('请在本轮组队或选歌阶段开放志愿', 409)
   if (!Array.isArray(kinds) || !kinds.length || kinds.length > ballotKinds.length ||
@@ -91,15 +91,20 @@ async function openSongBallot(round, context, format, { kinds, deadline, mode = 
   const end = typeof deadline === 'string' ? Date.parse(deadline) : NaN
   if (!Number.isFinite(end) || end <= Date.now()) throw formatError('截止时间须晚于当前时间')
   if (!['ranked', 'bidding'].includes(mode)) throw formatError('请选择个人志愿或团队筹码')
+  if (mode === 'bidding' && (!Number.isInteger(diceCount) || diceCount < 1 || diceCount > 30)) {
+    throw formatError('骰子数量须为 1 至 30 的整数')
+  }
   const options = (await ballotOptions(round, context, format)).filter(option => kinds.includes(option.kind))
   const unavailable = options.find(option => option.reason)
   if (unavailable) throw formatError(unavailable.reason, 409)
   const pools = options.flatMap(option => option.pools)
+  const teamIds = ballotRoster(context).map(team => team.id)
   const ballot = {
     _id: round.id, roundId: round.id, gameId: round.gameId ?? context.season.gameId, kinds,
     mode, sessionId: randomUUID(), pools,
-    ...(mode === 'bidding' && { budget: pools.reduce((total, pool) => total + pool.quota * 6, 0), teamPlans: [], plansRevision: 0 }),
-    teamIds: ballotRoster(context).map(team => team.id), deadline: new Date(end), seed: randomUUID(),
+    ...(mode === 'bidding' && { diceCount, teamPlans: [], plansRevision: 0, diceRevision: 0,
+      diceRolls: teamIds.map(teamId => ({ teamId, faces: Array.from({ length: diceCount }, () => randomInt(1, 7)) })) }),
+    teamIds, deadline: new Date(end), seed: randomUUID(),
     createdBy: adminId, status: 'open', ballots: []
   }
   await collection().insertOne(ballot)
@@ -133,19 +138,43 @@ async function saveTeamPlan(ballot, team, playerId, payload) {
     throw formatError('本轮团队筹码尚未开放或已截止', 409)
   }
   if (!team || !ballot.teamIds.includes(team.id)) throw formatError('只有本轮队员可以修改本队方案', 403)
+  const roll = ballot.diceRolls?.find(roll => roll.teamId === team.id)
+  if (ballot.diceRolls && !roll?.rolledAt) throw formatError('请先掷骰确定本队筹码', 409)
+  const budget = roll ? roll.faces.reduce((total, face) => total + face, 0) : ballot.budget
   const previous = ballot.teamPlans.find(plan => plan.teamId === team.id)
   const revision = previous?.revision ?? 0
   if (payload.sessionId !== ballot.sessionId || payload.revision !== revision) {
     throw formatError('本队方案已变更，请载入最新版再修改', 409)
   }
-  const bids = normalizeBids(ballot.pools, payload.bids, ballot.budget, formatError)
-  const plan = { teamId: team.id, bids, revision: revision + 1, updatedBy: playerId, updatedAt: new Date().toISOString() }
+  const updatedAt = new Date().toISOString()
+  const submittedOrder = (ballot.plansRevision ?? 0) + 1
+  const bids = normalizeBids(ballot.pools, payload.bids, budget, formatError).map(bid => {
+    const saved = previous?.bids.find(item => item.poolId === bid.poolId && item.stageId === bid.stageId && item.points === bid.points)
+    return { ...bid, submittedAt: saved?.submittedAt ?? (saved ? previous.updatedAt : updatedAt),
+      submittedOrder: saved?.submittedOrder ?? (saved ? 0 : submittedOrder) }
+  })
+  const plan = { teamId: team.id, bids, revision: revision + 1, updatedBy: playerId, updatedAt }
   const teamPlans = [...ballot.teamPlans.filter(item => item.teamId !== team.id), plan]
   const update = await collection().updateOne({ _id: ballot._id, status: 'open', deadline: { $gt: new Date() },
     closedEarlyAt: { $exists: false }, plansRevision: ballot.plansRevision ?? { $exists: false } },
   { $set: { teamPlans }, $inc: { plansRevision: 1 } })
   if (!update.modifiedCount) throw formatError('本轮筹码已截止或方案有更新，请重新载入', 409)
   return { ...ballot, teamPlans }
+}
+
+async function rollTeamDice(ballot, team, sessionId, playerId) {
+  const roll = ballot?.diceRolls?.find(roll => roll.teamId === team?.id)
+  if (!team || (ballot && !ballot.teamIds.includes(team.id))) throw formatError('只有本轮队员可以掷骰', 403)
+  if (!roll || sessionId !== ballot.sessionId) throw formatError('当前没有可掷骰的选歌决策', 409)
+  if (roll.rolledAt) return ballot
+  if (ballot.status !== 'open' || ballot.closedEarlyAt || ballot.deadline.getTime() <= Date.now()) {
+    throw formatError('本轮选歌已截止', 409)
+  }
+  const diceRolls = ballot.diceRolls.map(item => item === roll ? { ...roll, rolledBy: playerId, rolledAt: new Date().toISOString() } : item)
+  const update = await collection().updateOne({ _id: ballot._id, status: 'open', diceRevision: ballot.diceRevision,
+    deadline: { $gt: new Date() }, closedEarlyAt: { $exists: false } }, { $set: { diceRolls }, $inc: { diceRevision: 1 } })
+  if (!update.modifiedCount) throw formatError('掷骰状态已更新，请重新载入', 409)
+  return { ...ballot, diceRolls }
 }
 
 async function closeSongBallot(round, ballot, actorId, loadContext) {
@@ -271,5 +300,5 @@ function scheduleSongBallots(server, loadContext) {
 
 module.exports = {
   assertSongBallotAllows, ballotKinds, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot,
-  openSongBallot, readSongBallot, saveSongBallot, saveTeamPlan, scheduleSongBallots, settleSongBallot
+  openSongBallot, readSongBallot, rollTeamDice, saveSongBallot, saveTeamPlan, scheduleSongBallots, settleSongBallot
 }

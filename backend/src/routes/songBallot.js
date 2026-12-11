@@ -5,7 +5,7 @@ const { formatError } = require('../services/performanceFormat')
 const { normalizeBallot } = require('../services/songBallotAllocation')
 const {
   assertSongBallotAllows, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot, openSongBallot, readSongBallot,
-  saveSongBallot, saveTeamPlan, settleSongBallot
+  rollTeamDice, saveSongBallot, saveTeamPlan, settleSongBallot
 } = require('../services/songBallot')
 
 function guardTeamSongWrite(resolveRound, handler, options) {
@@ -39,15 +39,22 @@ function ballotView(ballot, context, actor) {
   const describePlan = plan => ({ ...plan, teamName: context.teamsById.get(plan.teamId)?.name ?? plan.teamId,
     editorName: teams.flatMap(team => team.players).find(player => player.id === plan.updatedBy)?.name ?? plan.updatedBy })
   const ownPlan = teamPlans.find(plan => plan.teamId === ownTeam?.id)
+  const describeDice = roll => {
+    const revealed = Boolean(roll.rolledAt || status === 'settled')
+    return { teamId: roll.teamId, teamName: context.teamsById.get(roll.teamId)?.name ?? roll.teamId,
+      rolledAt: roll.rolledAt, ...(revealed && { faces: roll.faces, total: roll.faces.reduce((sum, face) => sum + face, 0) }) }
+  }
+  const ownRoll = ballot.diceRolls?.find(roll => roll.teamId === ownTeam?.id)
+  const dice = ownRoll && describeDice(ownRoll)
   const votes = admin ? ballots.map(vote => {
     const team = context.teamsById.get(vote.teamId)
     return { ...vote, teamName: team?.name ?? vote.teamId, playerName: team?.players.find(player => player.id === vote.playerId)?.name ?? vote.playerId }
   }) : undefined
   return {
     deadline, closedEarlyAt, status, mode, pools, kinds, settledAt, ownBallot, progress,
-    sessionId: ballot.sessionId, budget: ballot.budget, ownPlan: ownPlan && describePlan(ownPlan),
+    sessionId: ballot.sessionId, diceCount: ballot.diceCount, dice, budget: dice?.total ?? ballot.budget, ownPlan: ownPlan && describePlan(ownPlan),
     canVote: !admin && ballot.teamIds.includes(ownTeam?.id) && status === 'open' && !closedEarlyAt && deadline.getTime() > Date.now(),
-    ...(admin && { error, votes, teamPlans: teamPlans.map(describePlan) }),
+    ...(admin && { error, votes, teamPlans: teamPlans.map(describePlan), diceRolls: ballot.diceRolls?.map(describeDice) }),
     ...(status === 'settled' && { results: results.map(({ teamId, rank, points, ...result }) => ({ ...result, teamId,
       teamName: context.teamsById.get(teamId)?.name ?? teamId, ...(admin || teamId === ownTeam?.id ? { rank, points } : {}) })) })
   }
@@ -103,6 +110,14 @@ function createSongBallotRouter(resolveRound, loadContext) {
     const [context, ballot] = await Promise.all([loadContext(round), readSongBallot(round)])
     const team = ballotRoster(context).find(team => team.players.some(player => player.id === req.user.userId))
     const saved = await saveTeamPlan(ballot, team, req.user.userId, req.body ?? {})
+    return { ballot: ballotView(saved, context, req.user) }
+  })))
+
+  router.post('/roll', auth, endpoint((round, req) => withRoundMutation(round, async () => {
+    if (req.user.role === 'admin') throw formatError('请使用本轮选手身份掷骰', 403)
+    const [context, ballot] = await Promise.all([loadContext(round), readSongBallot(round)])
+    const team = ballotRoster(context).find(team => team.players.some(player => player.id === req.user.userId))
+    const saved = await rollTeamDice(ballot, team, req.body?.sessionId, req.user.userId)
     return { ballot: ballotView(saved, context, req.user) }
   })))
 

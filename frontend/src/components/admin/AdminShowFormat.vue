@@ -7,9 +7,9 @@
           <p>{{ planMode ? '确定秀型、舞台数量、计分和安全资格。离开预先准备后锁定秀型、计分和排名安全规则。' : '按秀查看舞台、录入成绩和揭晓。' }}</p>
         </div>
         <div class="round-toolbar">
-          <t-tag v-if="state.rulesLocked" variant="light">赛制已锁定</t-tag>
+          <t-tag v-if="state.rulesLocked" variant="light">计分规则已锁定</t-tag>
           <t-button v-if="planMode && state.shows && !state.rulesLocked && !state.locked" variant="text" :disabled="busy" @click="restoreLegacy">使用原有团秀流程</t-button>
-          <t-button v-if="canSaveChanges && (planMode || dirty)" theme="primary" :loading="pending === 'save'"
+          <t-button v-if="(canSaveChanges || canSaveLineupPlans) && (planMode || dirty)" theme="primary" :loading="pending === 'save'"
             :disabled="busy"
             @click="save">{{ saveLabel }}</t-button>
           <t-button v-if="!planMode && !isPkSection && state.shows && !state.result" variant="outline"
@@ -19,7 +19,7 @@
       <p v-if="!state.shows && state.locked" class="round-inline-note">本轮已按原有团秀流程结算。</p>
       <p v-else-if="!state.shows" class="round-inline-note">本轮当前使用原有团秀流程。</p>
       <div v-if="planMode && state.shows && state.rulesLocked" class="round-toolbar">
-        <p class="round-inline-note">本轮已离开预先准备，秀型、计分和排名安全规则已锁定。</p>
+        <p class="round-inline-note">秀型、计分和排名安全规则已锁定。{{ state.lineupPlansEditable ? '未分配的舞台仍可调整选歌与派人策略。' : '' }}</p>
         <router-link v-if="state.matchupsEditable" class="round-inline-link"
           :to="{ name: 'AdminRoundTeam', params: { round: roundNumber }, query: { tab: 'team-pk' } }">前往队伍管理设置 PK 对阵</router-link>
       </div>
@@ -29,7 +29,7 @@
         <router-link class="round-inline-link"
           :to="{ name: 'AdminRoundShowLineup', params: { round: roundNumber } }">额外秀选歌</router-link>
       </div>
-      <p v-if="state.shows && canSaveChanges && dirty" class="round-inline-note">有未保存的修改。</p>
+      <p v-if="state.shows && (canSaveChanges || canSaveLineupPlans) && dirty" class="round-inline-note">有未保存的修改。</p>
       <div v-if="planMode && !state.shows && !state.rulesLocked && !state.locked" class="round-toolbar">
         <span>从模板开始</span>
         <t-button v-for="template in templates" :key="template.label" size="small" variant="outline"
@@ -89,12 +89,12 @@
             </template>
           </div>
         </div>
-        <fieldset v-if="show.enabled && (planMode || !settledKinds.has(show.kind))" :disabled="busy || (planMode && !canSaveChanges)" class="format-fields">
+        <fieldset v-if="show.enabled && (planMode || !settledKinds.has(show.kind))" :disabled="busy" class="format-fields">
           <template v-if="planMode">
           <div class="format-fields-row">
             <label v-if="defaultLineupStrategy(show.kind)">
               选歌与派人策略
-              <select :value="show.lineupStrategy?.type ?? 'free'" @change="setLineupStrategy(show, $event)">
+              <select :value="show.lineupStrategy?.type ?? 'free'" :disabled="!canEditLineup(show.kind)" @change="setLineupStrategy(show, $event)">
                 <option value="free">自由安排</option>
                 <option :value="defaultLineupStrategy(show.kind)?.type">{{ plannedLineupLabel(show.kind) }}</option>
               </select>
@@ -103,27 +103,37 @@
               {{ show.lineupStrategy?.type === 'team' ? '可选舞台数量' : '舞台数量' }}
               <input :value="Number.isNaN(show.stageCount) ? '' : stageCountFor(show)"
                 type="number" min="1" max="200" step="1"
-                :aria-label="showLabels[show.kind] + '舞台数量'" @input="setStageCount(show, $event)" />
+                :aria-label="showLabels[show.kind] + '舞台数量'" :disabled="!canEditStageCount(show)" @input="setStageCount(show, $event)" />
               <small v-if="!validStageCount(show.stageCount)" class="format-error">请输入 1 至 200 的整数。</small>
             </label>
             <template v-if="show.lineupStrategy?.type === 'team'">
               <label>每队选几个舞台
-                <input v-model.number="show.lineupStrategy.stagesPerTeam" type="number" min="1" max="200" step="1" />
+                <input v-model.number="show.lineupStrategy.stagesPerTeam" type="number" min="1" max="200" step="1" :disabled="!canEditLineup(show.kind)" />
               </label>
               <label>每场派几人
-                <input v-model.number="show.lineupStrategy.playersPerStage" type="number" min="1" max="200" step="1" />
+                <input v-model.number="show.lineupStrategy.playersPerStage" type="number" min="1" max="200" step="1" :disabled="!canEditXCastSize" />
               </label>
               <label>选歌方式
-                <select v-model="show.lineupStrategy.selection">
-                  <option value="open">在所有曲目中抢选</option>
+                <select v-model="show.lineupStrategy.selection" :disabled="!canEditLineup(show.kind)">
+                  <option value="open">在同一曲库中选歌</option>
                   <option value="grouped">按舞台配额分区，每区选一首</option>
                 </select>
               </label>
             </template>
             <label v-else-if="show.lineupStrategy?.type === 'balanced'">
               每场参演人数
-              <input v-model.number="show.lineupStrategy.playersPerStage" type="number" min="2" :max="configuredTeams || 200" step="1" />
+              <input v-model.number="show.lineupStrategy.playersPerStage" type="number" min="2" :max="configuredTeams || 200" step="1" :disabled="!canEditLineup(show.kind)" />
             </label>
+          </div>
+          <p v-if="state.lineupPlanLocks[show.kind]" class="round-inline-note">{{ state.lineupPlanLocks[show.kind] }}。</p>
+          <p v-if="show.kind === 'x_show' && show.lineupStrategy?.type === 'team' && state.xShowCastSizeLock &&
+              state.xShowCastSizeLock !== state.lineupPlanLocks[show.kind]" class="round-inline-note">{{ state.xShowCastSizeLock }}。</p>
+          <p v-if="show.lineupStrategy" class="round-inline-note">
+            {{ lineupSummary(show) }} <router-link :to="{ name: 'AdminRoundShowLineup', params: { round: roundNumber } }">前往选歌管理</router-link>
+          </p>
+          <p v-if="lineupError(show)" class="format-error">{{ lineupError(show) }}</p>
+          <fieldset :disabled="!canSaveChanges" class="format-fields">
+          <div class="format-fields-row">
             <label>
               投票与计分方式
               <select v-model="show.scoreSource" @change="clearUnusedGame(show)">
@@ -197,11 +207,8 @@
             <t-button v-if="show.rankBonuses.length" size="small" variant="text" :disabled="busy"
               @click="show.rankBonuses.pop()">移除最后一个名次</t-button>
           </div>
-          <p v-if="show.lineupStrategy" class="round-inline-note">
-            {{ lineupSummary(show) }} <router-link :to="{ name: 'AdminRoundShowLineup', params: { round: roundNumber } }">前往选歌管理配置曲目</router-link>
-          </p>
-          <p v-if="lineupError(show)" class="format-error">{{ lineupError(show) }}</p>
           <p class="round-inline-note">{{ ruleSummary(show) }}</p>
+          </fieldset>
           </template>
           <template v-else>
           <p class="round-inline-note">{{ scoreSourceLabels[show.scoreSource] }} · {{ ruleSummary(show) }}</p>
@@ -302,7 +309,8 @@ const matchups = ref<MatchupSafetyRule[]>([])
 const allSafetyRules = computed(() => [...safetyRules.value, ...matchups.value])
 const savedMatchups = computed(() => props.state.safetyRules.filter(rule => rule.source === 'matchup'))
 const pkDirty = computed(() => JSON.stringify(matchups.value) !== JSON.stringify(savedMatchups.value))
-const saveLabel = computed(() => props.planMode ? '保存赛制' : pkDirty.value ? '保存公演设置' : '保存舞台分')
+const saveLabel = computed(() => props.planMode ? (props.state.rulesLocked ? '保存选歌与派人策略' : '保存赛制') :
+  pkDirty.value ? '保存公演设置' : '保存舞台分')
 const original = ref('')
 const error = ref('')
 const pending = ref('')
@@ -310,14 +318,18 @@ const previewResult = ref<ShowFormatResult | null>(null)
 const privateView = ref(false)
 const busy = computed(() => Boolean(pending.value))
 const dirty = computed(() => !props.state.shows ||
-  (props.planMode && props.state.shows.some(show => show.enabled && show.kind !== 'team_show' && show.stageCount === undefined)) ||
+  (props.planMode && props.state.shows.some(show => show.enabled && show.kind !== 'team_show' && show.stageCount === undefined && canEditStageCount(show))) ||
   JSON.stringify([draft.value, safetyRules.value]) !== original.value || pkDirty.value)
 const invalidStageCount = computed(() => props.planMode && draft.value.some(show =>
-  show.kind !== 'team_show' && show.enabled && !validStageCount(stageCountFor(show))))
-const invalidLineup = computed(() => props.planMode ? draft.value.filter(show => show.enabled).map(lineupError).find(Boolean) : '')
-const invalidAbstainRange = computed(() => props.planMode && draft.value.some(show =>
+  show.kind !== 'team_show' && show.enabled && canEditStageCount(show) && !validStageCount(stageCountFor(show))))
+const invalidLineup = computed(() => props.planMode ? draft.value.filter(show => show.enabled &&
+  (canEditLineup(show.kind) || (show.lineupStrategy?.type === 'team' && canEditXCastSize.value))).map(lineupError).find(Boolean) : '')
+const invalidAbstainRange = computed(() => props.planMode && !props.state.rulesLocked && draft.value.some(show =>
   show.enabled && singleChoice(show) && !validAbstainRange(show.abstainRange)))
 const canSaveChanges = computed(() => !props.state.locked && (props.planMode ? !props.state.rulesLocked : Boolean(props.state.shows)))
+const canEditXCastSize = computed(() => !props.state.locked && props.state.lineupPlansEditable && !props.state.xShowCastSizeLock)
+const canSaveLineupPlans = computed(() => props.planMode && draft.value.some(show => show.enabled && show.kind !== 'team_show' &&
+  ((defaultLineupStrategy(show.kind) && canEditLineup(show.kind)) || (show.lineupStrategy?.type === 'team' && canEditXCastSize.value))))
 const canEditPk = computed(() => canSaveChanges.value && props.state.matchupsEditable)
 const activeSources = computed(() => safetySources(draft.value))
 const lockedMatchupSources = computed<SafetySource[]>(() => props.state.result
@@ -364,6 +376,14 @@ function blankEntry(teamId: string, id: string): ShowEntry {
 
 function validStageCount(value?: number) {
   return value === undefined || (Number.isInteger(value) && value >= 1 && value <= 200)
+}
+
+function canEditLineup(kind: ShowKind) {
+  return !props.state.locked && props.state.lineupPlansEditable && !props.state.lineupPlanLocks[kind]
+}
+
+function canEditStageCount(show: ShowConfig) {
+  return canEditLineup(show.kind) && (!props.state.rulesLocked || Boolean(show.lineupStrategy))
 }
 
 function setStageCount(show: DraftShow, event: Event) {
@@ -538,7 +558,7 @@ function save() {
       const saved = props.state.shows?.find(item => item.kind === show.kind)
       let stageCount = show.stageCount
       if (props.planMode && show.kind !== 'team_show') {
-        stageCount = show.enabled ? stageCountFor(show) : saved?.stageCount
+        stageCount = show.enabled && canEditStageCount(show) ? stageCountFor(show) : saved?.stageCount
       }
       return {
         ...show, stageCount, abstainRange: validAbstainRange(show.abstainRange) ? show.abstainRange : savedAbstainRange(saved),
@@ -550,7 +570,8 @@ function save() {
       }
     })
     const rules = props.planMode || pkDirty.value ? allSafetyRules.value : undefined
-    const successMessage = props.planMode ? '本轮赛制已保存' : pkDirty.value ? '公演设置已保存' : '舞台安排已保存'
+    const successMessage = props.planMode ? (props.state.rulesLocked ? '选歌与派人策略已保存' : '本轮赛制已保存') :
+      pkDirty.value ? '公演设置已保存' : '舞台安排已保存'
     emit('update', await saveShowFormat(props.roundId, props.state.revision, shows, rules))
     MessagePlugin.success(successMessage)
   })

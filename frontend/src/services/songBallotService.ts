@@ -31,6 +31,15 @@ export interface StageBid {
   poolId: string
   stageId: string
   points: number
+  submittedAt?: string
+}
+
+export interface TeamDice {
+  teamId: string
+  teamName: string
+  rolledAt?: string
+  faces?: number[]
+  total?: number
 }
 
 export interface TeamPlan {
@@ -49,6 +58,9 @@ export interface SongBallot {
   sessionId?: string
   closedEarlyAt?: string
   budget?: number
+  diceCount?: number
+  dice?: TeamDice
+  diceRolls?: TeamDice[]
   ownPlan?: TeamPlan
   teamPlans?: TeamPlan[]
   votes?: { playerId: string; playerName: string; teamId: string; teamName: string; choices: BallotChoice[] }[]
@@ -73,8 +85,8 @@ export function getSongBallot(roundId: string) {
   return doRequest<BallotPage>(path + '?roundId=' + encodeURIComponent(roundId))
 }
 
-export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: string, mode: BallotMode) {
-  return writeBallot('open', { roundId, kinds, deadline, mode })
+export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: string, mode: BallotMode, diceCount: number) {
+  return writeBallot('open', { roundId, kinds, deadline, mode, ...(mode === 'bidding' && { diceCount }) })
 }
 
 export function submitSongBallot(roundId: string, choices: BallotChoice[]) {
@@ -93,6 +105,10 @@ export function saveTeamPlan(roundId: string, sessionId: string, revision: numbe
   return writeBallot('team-plan', { roundId, sessionId, revision, bids })
 }
 
-function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan', body: object) {
+export function rollTeamDice(roundId: string, sessionId: string) {
+  return writeBallot('roll', { roundId, sessionId })
+}
+
+function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan' | 'roll', body: object) {
   return doRequest<BallotPage>(path + '/' + action, { method: 'POST', body: JSON.stringify(body) })
 }

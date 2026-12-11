@@ -1,6 +1,10 @@
 <template>
   <div class="work-view" data-layout="flow">
-    <header class="view-intro"><div><h1>选歌管理</h1><p>第 {{ round }} 公演</p></div></header>
+    <header class="view-intro">
+      <div><h1>选歌管理</h1><p>第 {{ round }} 公演</p></div>
+      <router-link class="round-inline-link"
+        :to="{ name: 'AdminRoundPreparation', params: { round }, query: { tab: 'format' } }">修改选歌与派人策略</router-link>
+    </header>
     <SongPlanningTabs :round="round" :by-song="route.query.grouping === 'song'" />
     <SongBallotPanel :round-id="'round-' + round" admin />
     <ShowLineupPanel :round-id="'round-' + round" mode="songs" admin>
