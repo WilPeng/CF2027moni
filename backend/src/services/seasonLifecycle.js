@@ -59,7 +59,7 @@ async function changeSeason(seasonId, { preserveHistory }) {
       const roundScope = { roundId: { $in: [...new Set(rounds.flatMap(roundAliases))] } }
       const collections = preserveHistory
         ? roundCollections.filter(name => !historyCollections.has(name))
-        : [...roundCollections, 'ChatMessage', 'ActionLog', 'RoundArchive']
+        : [...roundCollections, 'ChatMessage', 'TeamChatMessage', 'ActionLog', 'RoundArchive']
 
       if (preserveHistory) await archiveRounds(rounds, options)
       for (const name of collections) {

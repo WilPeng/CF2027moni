@@ -13,6 +13,7 @@ class PerformanceRoundState extends BaseModel {
     this.generationMode = 'random'  // 'random' | 'pointer'，发挥值生成方式
     this.yesRateDenominator = 150   // 队伍得票率除数（管理员可配置，默认150）
     this.revealedTeamIds = []       // 已揭晓的队伍 ID 列表
+    this.matrixVisibility = []      // 队伍评审矩阵的选手可见性设置
     this.revealOrder = []           // 管理员为本轮保存的揭晓顺序
     this.updatedAt = null
     if (data) Object.assign(this, data)

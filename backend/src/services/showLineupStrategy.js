@@ -1,0 +1,188 @@
+function normalizeLineupStrategy(kind, strategy, fail) {
+  if (strategy == null) return undefined
+  const integer = (value, min) => Number.isInteger(value) && value >= min && value <= 200
+  if (kind === 'pre_show' && strategy.type === 'shared') return { type: 'shared' }
+  if (kind === 'x_show' && strategy.type === 'team' && integer(strategy.stagesPerTeam, 1) &&
+      integer(strategy.playersPerStage, 1) && ['open', 'grouped'].includes(strategy.selection)) {
+    const { type, stagesPerTeam, playersPerStage, selection } = strategy
+    return { type, stagesPerTeam, playersPerStage, selection }
+  }
+  if (kind === 'pk_show' && strategy.type === 'balanced' && integer(strategy.playersPerStage, 2)) {
+    return { type: 'balanced', playersPerStage: strategy.playersPerStage }
+  }
+  throw fail('额外秀的选歌与派人策略无效')
+}
+
+function planError(show, teamCount) {
+  const policy = show.lineupStrategy
+  if (!policy) return ''
+  if (policy.type === 'shared') return show.stageCount === 1 ? '' : '赛前秀须配置 1 个共演舞台'
+  if (!Number.isInteger(show.stageCount) || show.stageCount < 1) return '请配置舞台数量'
+  if (!teamCount) return '请先配置本轮队伍数量'
+  if (policy.type === 'team') {
+    return show.stageCount < teamCount * policy.stagesPerTeam
+      ? 'X 秀的曲目席位须覆盖每个队伍的舞台配额' : ''
+  }
+  if (policy.playersPerStage > teamCount || show.stageCount * policy.playersPerStage % teamCount !== 0) {
+    return 'PK 秀每场人数不可超过队伍数，舞台总席位须能由各队均分'
+  }
+  return ''
+}
+
+function poolNumber(show, index) {
+  const policy = show.lineupStrategy
+  return policy?.type === 'team' && policy.selection === 'grouped' ? index % policy.stagesPerTeam + 1 : 0
+}
+
+function lineupTeamIds(show, entry, context) {
+  switch (show.lineupStrategy.type) {
+    case 'shared': return context.teams.filter(team => team.players.length).map(team => team.id)
+    case 'team': return entry.teamId ? [entry.teamId] : []
+    case 'balanced': return entry.selectedTeamIds ?? []
+  }
+}
+
+function stageQuota(show, teamCount) {
+  const policy = show.lineupStrategy
+  if (policy.type === 'shared') return 1
+  if (policy.type === 'team') return policy.stagesPerTeam
+  return teamCount ? show.stageCount * policy.playersPerStage / teamCount : 0
+}
+
+function chosenStages(show, teamId, context) {
+  return show.entries.filter(entry => lineupTeamIds(show, entry, context).includes(teamId))
+}
+
+function teamSongsReady(show, teamId, context) {
+  const chosen = chosenStages(show, teamId, context)
+  return !planError(show, context.teamCount) && chosen.length === stageQuota(show, context.teamCount) &&
+    chosen.every(entry => entry.songId && context.songsById.has(entry.songId))
+}
+
+// Keep existing picks fixed. Find a complete matching for the remaining seats, moving
+// tentative picks along alternating paths when the next team has no direct opening.
+function canFillPkSeats(show, teamIds, context) {
+  const quota = stageQuota(show, context.teamCount)
+  const stageSize = show.lineupStrategy.playersPerStage
+  const fixed = show.entries.map(entry => new Set(lineupTeamIds(show, entry, context)))
+  const candidates = teamIds.map(id => fixed.flatMap((owners, stage) => owners.has(id) ? [] : [stage]))
+  const remaining = fixed.map(owners => stageSize - owners.size)
+  const tentative = fixed.map(() => new Set())
+
+  function addSeat(team) {
+    const viaStage = new Map()
+    const fromTeam = new Map([[team, -1]])
+    const queue = [team]
+    for (const candidate of queue) {
+      for (const stage of candidates[candidate]) {
+        if (viaStage.has(stage) || tentative[stage].has(candidate)) continue
+        viaStage.set(stage, candidate)
+        if (tentative[stage].size < remaining[stage]) {
+          let empty = stage
+          while (empty !== -1) {
+            const moved = viaStage.get(empty)
+            tentative[empty].add(moved)
+            empty = fromTeam.get(moved)
+            if (empty !== -1) tentative[empty].delete(moved)
+          }
+          return true
+        }
+        for (const moved of tentative[stage]) {
+          if (fromTeam.has(moved)) continue
+          fromTeam.set(moved, stage)
+          queue.push(moved)
+        }
+      }
+    }
+    return false
+  }
+
+  return candidates.every((stages, team) => {
+    const missing = quota - (show.entries.length - stages.length)
+    for (let seat = 0; seat < missing; seat++) if (!addSeat(team)) return false
+    return missing >= 0
+  })
+}
+
+function selectStage(show, entry, team, context, remove, fail) {
+  const { teamCount } = context
+  const { lineupStrategy: policy } = show
+  const problem = planError(show, teamCount)
+  if (problem) throw fail(problem, 409)
+  const owners = lineupTeamIds(show, entry, context)
+  const chosen = chosenStages(show, team.id, context)
+  if (remove) {
+    if (!owners.includes(team.id)) throw fail('本队尚未选择这个舞台', 409)
+    const ownPlayers = new Set(team.players.map(player => player.id))
+    if (chosen.some(stage => stage.playerIds.some(id => ownPlayers.has(id)))) {
+      throw fail('请先清空本队在本秀的参演名单，再撤回选歌', 409)
+    }
+    return policy.type === 'team' ? { ...entry, teamId: '' } :
+      { ...entry, selectedTeamIds: owners.filter(id => id !== team.id) }
+  }
+  if (!entry.songId || !context.songsById.has(entry.songId)) throw fail('请等待管理员配置舞台曲目', 409)
+  if (owners.includes(team.id)) return entry
+  if (chosen.length >= stageQuota(show, teamCount)) throw fail('本队的选歌配额已用完', 409)
+
+  if (policy.type === 'team') {
+    if (owners.length) throw fail('这个 X 秀舞台已被其他队伍选走', 409)
+    const pool = poolNumber(show, show.entries.indexOf(entry))
+    if (pool && chosen.some(stage => poolNumber(show, show.entries.indexOf(stage)) === pool)) {
+      throw fail('本队在此选歌分区已有曲目', 409)
+    }
+    return { ...entry, teamId: team.id }
+  }
+
+  if (owners.length >= policy.playersPerStage) throw fail('这个 PK 秀舞台的队伍名额已满', 409)
+  const updated = { ...entry, selectedTeamIds: [...owners, team.id] }
+  const next = { ...show, entries: show.entries.map(stage => stage === entry ? updated : stage) }
+  const teamIds = [...new Set(next.entries.flatMap(stage => lineupTeamIds(next, stage, context)))]
+  if (teamIds.length > teamCount) throw fail('参演队伍已超过本轮配置数量', 409)
+  while (teamIds.length < teamCount) teamIds.push(null)
+  if (!canFillPkSeats(next, teamIds, context)) {
+    throw fail('选择这场舞台后，剩余席位将无法由各队均分，请选择其他舞台', 409)
+  }
+  return updated
+}
+
+function castStage(show, entry, team, context, playerIds, fail) {
+  if (!lineupTeamIds(show, entry, context).includes(team.id)) throw fail('请先为本队确认该舞台', 403)
+  const ownPlayers = new Set(team.players.map(player => player.id))
+  const count = show.lineupStrategy.type === 'team' ? show.lineupStrategy.playersPerStage : 1
+  if (!Array.isArray(playerIds) || new Set(playerIds).size !== playerIds.length ||
+      (playerIds.length !== 0 && playerIds.length !== count)) {
+    throw fail(`本队在该舞台须派出 ${count} 人，或清空本队名单`)
+  }
+  if (playerIds.some(id => !ownPlayers.has(id))) throw fail('请安排本队的本轮选手', 403)
+  if (playerIds.length && !teamSongsReady(show, team.id, context)) {
+    throw fail('请先确认本队在本秀的全部曲目，再安排参演选手', 409)
+  }
+  if (show.kind === 'x_show' && show.scoreSource === 'choice' && show.entries.some(stage =>
+    stage !== entry && stage.group === entry.group && playerIds.some(id => stage.playerIds.includes(id)))) {
+    throw fail('个人单选票的同一对阵组内，选手只能参加一个 X 秀舞台', 409)
+  }
+  return { ...entry, playerIds: [...entry.playerIds.filter(id => !ownPlayers.has(id)), ...playerIds] }
+}
+
+function validateLineup(show, entries, context, fail) {
+  const teams = context.teams.filter(team => team.players.length)
+  const problem = planError(show, context.teamCount)
+  if (problem) throw fail(problem, 409)
+  if (teams.length !== context.teamCount) throw fail('当前参演队伍数量与本轮组队配置不一致，请核对分组名单', 409)
+  if (teams.some(team => !teamSongsReady(show, team.id, context))) throw fail('请先完成各队在本秀的曲目安排', 409)
+
+  const { type, playersPerStage } = show.lineupStrategy
+  for (const entry of entries) {
+    const owners = lineupTeamIds(show, entry, context)
+    const expectedTeams = type === 'shared' ? teams.length : type === 'balanced' ? playersPerStage : 1
+    const perTeam = type === 'team' ? playersPerStage : 1
+    if (owners.length !== expectedTeams || entry.playerIds.length !== expectedTeams * perTeam ||
+        owners.some(id => context.teamsById.get(id)?.players.filter(player => entry.playerIds.includes(player.id)).length !== perTeam)) {
+      throw fail(`「${context.songsById.get(entry.songId)?.name ?? entry.name ?? '舞台'}」尚未按各队配额派齐选手`, 409)
+    }
+  }
+}
+
+module.exports = {
+  normalizeLineupStrategy, planError, poolNumber, lineupTeamIds, stageQuota, teamSongsReady, selectStage, castStage, validateLineup
+}

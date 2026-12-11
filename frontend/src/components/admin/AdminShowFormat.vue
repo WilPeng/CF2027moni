@@ -229,7 +229,8 @@
       :live-standings="state.liveStandings?.standings" :standings-columns="state.standingsColumns"
       :opened="state.openedShows" :settled="settledShowKeys" :revealed="state.revealed" :score-reveals="state.scoreReveals" :safe-teams="visibleSafety"
       :rating-reveals="state.ratingReveals" :reveal-busy="busy || dirty" :reveal-kinds="activeRevealKinds"
-      @reveal="revealScore" @reveal-rating="revealRating">
+      :matrix-visibility="state.matrixVisibility" :matrix-busy="busy"
+      @reveal="revealScore" @reveal-rating="revealRating" @matrix-visibility="changeMatrixVisibility">
       <template #show-actions="{ kind }">
         <t-tag v-if="state.revealed.includes(kind)" theme="success">已公布</t-tag>
         <template v-else-if="state.result || settledKinds.has(kind)">
@@ -252,8 +253,8 @@ import ShowSafetySummary from '../common/ShowSafetySummary.vue'
 import RoundSections from '../common/RoundSections.vue'
 import SafetyPkEditor from './SafetyPkEditor.vue'
 import { defaultShows, matchupError, safetySources, scoreSourceLabels, showGameOptions, showLabels } from '../../types/showFormat'
-import type { AdminShowFormatState, MatchupSafetyRule, RankSafetyRule, RevealPosition, SafetySource, ShowConfig, ShowEntry, ShowFormatResult, ShowKind } from '../../types/showFormat'
-import { deleteShowFormat, getAdminShowFormat, previewShowFormat, revealShowScore, revealTeamShowRating, runShowFormatAction, saveShowFormat } from '../../services/showFormatService'
+import type { AdminShowFormatState, MatchupSafetyRule, RankSafetyRule, RevealPosition, SafetySource, ShowConfig, ShowEntry, ShowFormatResult, ShowKind, ShowMatrixVisibility } from '../../types/showFormat'
+import { deleteShowFormat, getAdminShowFormat, previewShowFormat, revealShowScore, revealTeamShowRating, runShowFormatAction, saveShowFormat, setShowMatrixVisibility } from '../../services/showFormatService'
 
 const props = defineProps<{ state: AdminShowFormatState; roundId: string; roundNumber: number; canSettle: boolean; canRunPreShow?: boolean; planMode?: boolean; teamCount?: number }>()
 const emit = defineEmits<{ update: [state: AdminShowFormatState] }>()
@@ -515,6 +516,13 @@ function revealRating(stageId: string, playerId?: string) {
   if (!canRunShow('team_show')) return
   return perform('rating-' + stageId, async () => {
     emit('update', await revealTeamShowRating(props.roundId, props.state.revision, stageId, playerId))
+  })
+}
+
+function changeMatrixVisibility(matrix: ShowMatrixVisibility) {
+  return perform('matrix-visibility', async () => {
+    emit('update', await setShowMatrixVisibility(props.roundId, props.state.revision, matrix))
+    MessagePlugin.success(matrix.visible ? '评审矩阵已向选手开放' : '已对选手隐藏评审矩阵')
   })
 }
 

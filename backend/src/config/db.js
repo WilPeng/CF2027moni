@@ -37,6 +37,7 @@ const COLLECTIONS = [
   'DangerConfirm',   // 危险名单（淘汰环节前确认）
   'EliminationPk',   // PK 淘汰记录（3人PK）
   'ChatMessage',     // 聊天消息
+  'TeamChatMessage', // 轮次队伍内的聊天消息
   'ChatConfig',      // 聊天室配置
   'OperationLog',    // 操作日志
   'ActionLog',       // 操作日志实际集合

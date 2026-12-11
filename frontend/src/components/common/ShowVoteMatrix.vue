@@ -1,13 +1,14 @@
 <template>
   <t-dialog :visible="true" :header="title" width="min(1180px, 94vw)" :footer="false"
     :close-on-overlay-click="false" @close="$emit('close')">
+    <div v-if="$slots.actions" class="matrix-toolbar"><slot name="actions" /></div>
     <div v-if="failure" class="matrix-error" role="alert">
       <p>{{ failure }}</p>
       <t-button variant="outline" @click="load">重新读取</t-button>
     </div>
     <t-loading v-else-if="!matrix" text="正在读取评审席…" />
     <template v-else>
-      <div class="matrix-toolbar">
+      <div v-if="showSummary" class="matrix-toolbar">
         <t-tag theme="primary" variant="light">总席位 {{ matrix.total }}</t-tag>
         <span v-if="matrix.abstainRate != null" class="round-inline-note">
           {{ matrix.stageId ? '本场' : '本组' }}弃权概率 {{ percent.format(matrix.abstainRate) }}
@@ -18,7 +19,7 @@
         <li v-if="approval">
           <span class="swatch swatch-yes" aria-hidden="true" />
           <span>投票（YES）</span>
-          <small>{{ approvalVotes }} 人</small>
+          <small v-if="showSummary">{{ approvalVotes }} 人</small>
         </li>
         <template v-else>
           <li v-for="target in matrix.columns" :key="target.id">
@@ -30,8 +31,8 @@
         <li>
           <span class="swatch swatch-empty" aria-hidden="true" />
           <span>{{ emptyVote }}</span>
-          <small v-if="approval">{{ matrix.total - approvalVotes }} 人</small>
-          <small v-else-if="matrix.abstentions != null">{{ matrix.abstentions }} 人</small>
+          <small v-if="showSummary && approval">{{ matrix.total - approvalVotes }} 人</small>
+          <small v-else-if="showSummary && matrix.abstentions != null">{{ matrix.abstentions }} 人</small>
         </li>
       </ul>
       <div class="seats-grid" role="group" aria-label="大众评审座位矩阵" @scroll.passive="hideTooltip">
@@ -66,7 +67,7 @@ import { pkStageName } from '../../utils/pkShow'
 import type { ScheduledStage, ShowKind, ShowVoteMatrix } from '../../types/showFormat'
 import { getShowVoteMatrix } from '../../services/showFormatService'
 
-const props = defineProps<{ roundId: string; kind: ShowKind; group: string; stageId?: string; stages: ScheduledStage[] }>()
+const props = defineProps<{ roundId: string; kind: ShowKind; group: string; stageId?: string; stages: ScheduledStage[]; showSummary?: boolean }>()
 defineEmits<{ close: [] }>()
 const matrix = ref<ShowVoteMatrix>()
 type Seat = ShowVoteMatrix['rows'][number]

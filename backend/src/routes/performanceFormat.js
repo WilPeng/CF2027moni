@@ -19,7 +19,7 @@ const { roundIds, findShowFormat, canEditShowRules, showTeamRatingRules, withRou
 const { ensureRoundAudience, generateAudienceVoteForRound } = require('../services/audienceVoteService')
 const { SHOW_LABELS, formatError, normalizeShows, showEntries, calculateShow, calculateFormat, rankBy, rankShowTeamsByGroup } = require('../services/performanceFormat')
 const {
-  settledShows, adminShowView, adminFormatResult, selectMatrixBallot, matrixPage, visibleFormatResults,
+  settledShows, adminShowView, adminFormatResult, matrixGroups, playerMatrixGroups, selectMatrixBallot, matrixPage, visibleFormatResults,
   addScoreReveal, teamRatingReveals, liveFormatStandings, formatStandingColumns
 } = require('../services/performanceFormatReveal')
 const { createShowGameRouter } = require('./showStageGame')
@@ -38,7 +38,7 @@ async function clearShowSettlement(round, format, updates = {}, extraCollections
   const { result, settledAt, settledBy, ...saved } = format
   const next = {
     ...saved, revision: format.revision + 1, stageResults: [], openedShows: [], revealed: [],
-    scoreReveals: [], ratingReveals: [], published: false, ...updates
+    scoreReveals: [], ratingReveals: [], matrixVisibility: [], published: false, ...updates
   }
   if (!result && !extraCollections.length) {
     await collection().replaceOne({ _id: round.id }, next)
@@ -182,7 +182,7 @@ function adminState(format, context) {
   return {
     revision: format?.revision ?? 0, shows: format?.shows ?? null,
     result: format?.result ? { ...format.result, shows: settled } : null,
-    revealed: format?.revealed ?? [], published: format?.published ?? false,
+    revealed: format?.revealed ?? [], published: format?.published ?? false, matrixVisibility: format?.matrixVisibility ?? [],
     stageResults: format?.result ? [] : settled, scoreReveals: format?.scoreReveals ?? [],
     openedShows: format?.openedShows ?? [], ratingReveals: format ? teamRatingReveals(format, settled) : [],
     liveStandings: format ? liveFormatStandings(format, context.teams) : null,
@@ -360,9 +360,15 @@ function createPerformanceFormatRouter(resolveRound) {
     }
     const format = await findShowFormat(round)
     const admin = req.user.role === 'admin'
-    if (!admin && !format?.revealed?.includes(kind)) throw formatError('评审矩阵将在本环节公布后开放', 403)
     const show = settledShows(format).find(show => show.kind === kind)
     const ballot = selectMatrixBallot(show, group, stageId)
+    if (!admin) {
+      const available = show ? playerMatrixGroups(format, show).filter(matrix => matrix.group === group) : []
+      const stageIds = ballot?.mode === 'approval' ? ballot.columns.map(column => column.stageId) : [ballot?.stageId]
+      if (!(ballot ? stageIds.every(id => available.some(matrix => matrix.stageId === id)) : format?.revealed?.includes(kind))) {
+        throw formatError('该评审矩阵暂未向选手开放', 403)
+      }
+    }
     if (!ballot) throw formatError('暂无这个舞台或组别的评审记录', 404)
     const seats = Array.from({ length: pageSize }, (_, index) => (page - 1) * pageSize + index + 1)
     const filter = { roundId: { $in: roundIds(round) }, seatNumber: { $in: seats } }
@@ -377,6 +383,22 @@ function createPerformanceFormatRouter(resolveRound) {
     }
     return { roundId: round.id, ...matrixPage(ballot, page, admin, audience, pageSize) }
   }))
+
+  router.post('/matrix-visibility', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {
+    const [format, context] = await Promise.all([findShowFormat(round), loadContext(round)])
+    if (!format) throw formatError('请先保存本轮赛制', 409)
+    requireRevision(format, req.body.revision)
+    const { kind, group, stageId, visible } = req.body
+    const show = settledShows(format).find(show => show.kind === kind)
+    if (typeof visible !== 'boolean' || !show || !matrixGroups(show).some(row => row.group === group && row.stageId === stageId)) {
+      throw formatError('请选择本轮已结算的评审矩阵和有效的可见状态')
+    }
+    const settings = (format.matrixVisibility ?? []).filter(row => !(row.kind === kind && row.group === group && row.stageId === stageId))
+    const matrix = { kind, group, ...(stageId !== undefined && { stageId }), visible }
+    const next = { ...format, matrixVisibility: [...settings, matrix] }
+    await collection().replaceOne({ _id: round.id }, next)
+    return { ...adminState(next, context), locked: Boolean(next.result) }
+  })))
 
   router.get('/lineup', auth, endpoint(async (round, req) => {
     const [format, context] = await Promise.all([findShowFormat(round), loadContext(round)])

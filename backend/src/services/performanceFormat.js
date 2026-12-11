@@ -3,6 +3,7 @@ const { calcPlayerScore, rollPlayerRating } = require('./playerPerformanceScorin
 const { calcTeamRating } = require('./teamRating')
 const { AUDIENCE_MODES, readGame, contestantInputs, voteForStages, showAbstainRange } = require('./showAudienceScoring')
 const { SHOW_GAME_MODES } = require('./showStageGameConfig')
+const { normalizeLineupStrategy, validateLineup } = require('./showLineupStrategy')
 
 const SHOW_LABELS = {
   team_show: '团秀',
@@ -61,23 +62,33 @@ function normalizeShows(input) {
     const winnerBonus = readPoints(show.winnerBonus ?? 0, `${label}胜方加分`)
     const rankBonuses = (show.rankBonuses ?? (winnerBonus > 0 ? [winnerBonus] : []))
       .map((points, index) => readPoints(points, `${label}第 ${index + 1} 名加分`))
-    const stageCount = show.kind === 'team_show' ? undefined : show.stageCount
+    const lineupStrategy = normalizeLineupStrategy(show.kind, show.lineupStrategy, formatError)
+    const stageCount = lineupStrategy?.type === 'shared' ? 1 : show.kind === 'team_show' ? undefined : show.stageCount
     if (stageCount !== undefined && (!Number.isInteger(stageCount) || stageCount < 1 || stageCount > 200)) {
       throw formatError(`${label}的舞台数量须为 1 至 200 的整数`)
     }
     const entries = show.entries.map(entry => {
       const id = text(entry?.id, 100)
       const teamId = text(entry?.teamId, 100)
-      if (!id || !Array.isArray(entry.playerIds) || (!teamId && (stageCount === undefined || entry.playerIds.length)) ||
+      if (!id || !Array.isArray(entry.playerIds) ||
+          (!teamId && (stageCount === undefined || (entry.playerIds.length && !lineupStrategy))) ||
           entry.playerIds.length > 200 ||
           entry.playerIds.some(id => !text(id, 100) || id !== text(id, 100))) {
         throw formatError(`${label}有无效的舞台或参演名单`)
       }
       if (new Set(entry.playerIds).size !== entry.playerIds.length) throw formatError(`${label}的同一舞台重复选择了选手`)
+      const selectedTeamIds = lineupStrategy?.type === 'balanced' ? entry.selectedTeamIds ?? [] : undefined
+      if (selectedTeamIds !== undefined && (!Array.isArray(selectedTeamIds) ||
+          selectedTeamIds.length > lineupStrategy.playersPerStage ||
+          new Set(selectedTeamIds).size !== selectedTeamIds.length ||
+          selectedTeamIds.some(id => !text(id, 100) || id !== text(id, 100)))) {
+        throw formatError(`${label}的舞台队伍名额无效`)
+      }
       return {
         id, teamId, playerIds: show.kind === 'team_show' ? [] : entry.playerIds,
         name: text(entry.name), group: text(entry.group) || '全场', songId: text(entry.songId, 100) || null,
-        allowGuests: entry.allowGuests === true,
+        allowGuests: !lineupStrategy && entry.allowGuests === true,
+        ...(selectedTeamIds?.length && { selectedTeamIds }),
         score: entry.score == null ? null : readPoints(entry.score, `${label}舞台分`)
       }
     })
@@ -88,6 +99,7 @@ function normalizeShows(input) {
       includeScore: show.includeScore, winnerBonus: rankBonuses[0] ?? 0,
       tieAward: show.tieAward, entries, abstainRange: { min, max },
       ...(stageCount !== undefined && { stageCount }),
+      ...(lineupStrategy && { lineupStrategy }),
       gameMode: AUDIENCE_MODES.includes(show.scoreSource) ? gameMode : null,
       filmEnabled, teamRankBy, rankBonuses
     }
@@ -95,6 +107,7 @@ function normalizeShows(input) {
 }
 
 function showEntries(show, context) {
+  if (show.lineupStrategy?.type === 'team') return show.entries.filter(entry => entry.teamId)
   if (show.kind !== 'team_show') return show.entries
   const saved = new Map(show.entries.map(entry => [entry.teamId, entry]))
   return context.teams.filter(team => team.players.length).map(team => {
@@ -132,16 +145,17 @@ function average(items, getValue) {
 function scoreStage(show, entry, context) {
   const label = SHOW_LABELS[show.kind]
   const team = context.teamsById.get(entry.teamId)
-  const name = entry.name || team?.name || '第 ' + (show.entries.indexOf(entry) + 1) + ' 个舞台'
+  const song = context.songsById.get(entry.songId)
+  const shared = show.lineupStrategy && show.lineupStrategy.type !== 'team'
+  const name = entry.name || (show.lineupStrategy ? song?.name : team?.name) || '第 ' + (show.entries.indexOf(entry) + 1) + ' 个舞台'
   const description = `${label}「${name}」`
-  if (!team) throw formatError(`${description}尚未安排有效的参演队伍，请在组队页面安排`, 409)
+  if (!team && !shared) throw formatError(`${description}尚未安排有效的参演队伍，请在组队页面安排`, 409)
   const castTeams = show.kind === 'team_show' ? [team] : context.teams
   const playerMap = new Map(castTeams.flatMap(owner => owner.players.map(player =>
     [player.id, { ...player, teamId: owner.id, teamName: owner.name }])))
   if (!entry.playerIds.length || entry.playerIds.some(id => !playerMap.has(id))) {
     throw formatError(`${description}缺少有效的参演名单，请核对本轮分组`, 409)
   }
-  const song = context.songsById.get(entry.songId)
   if ((entry.songId && !song) || (show.scoreSource === 'simulated' && !song)) {
     throw formatError(`请为${description}选择有效歌曲`, 409)
   }
@@ -176,7 +190,7 @@ function scoreStage(show, entry, context) {
   }, context.teamRatingRules)
 
   return {
-    id: entry.id, name, group: entry.group, teamId: team.id, teamName: team.name,
+    id: entry.id, name, group: entry.group, teamId: shared ? '' : team.id, teamName: shared ? null : team.name,
     songId: song?.id ?? null, songName: song?.name ?? null, members,
     score: show.scoreSource === 'manual' ? entry.score : teamScore,
     teamRating: rating?.teamRating ?? null
@@ -276,6 +290,7 @@ function scoreCompetitionGroup(show, context, group, stages) {
 function calculateShow(show, context) {
   const label = SHOW_LABELS[show.kind]
   const entries = showEntries(show, context)
+  if (show.lineupStrategy) validateLineup(show, entries, context, formatError)
   if (!entries.length) throw formatError(`请为${label}安排舞台`, 409)
 
   const groups = stagesByGroup(entries.map(entry => scoreStage(show, entry, context)))

@@ -66,7 +66,7 @@ config.getCollection = name => ({
     if (row) {
       Object.assign(row, update.$set)
       for (const key of Object.keys(update.$unset || {})) delete row[key]
-    } else if (options.upsert) data[name].push({ ...update.$setOnInsert })
+    } else if (options.upsert) data[name].push({ ...query, ...update.$setOnInsert, ...update.$set })
     return { matchedCount: Number(Boolean(row)) }
   },
   async findOneAndUpdate(query, update) {
@@ -638,6 +638,44 @@ test('player history respects team reveals and never returns other players’ sc
   assert.deepEqual(archived.playerPerformances, released.playerPerformances)
 })
 
+test('legacy team matrices can be shared and hidden independently of vote digits', async t => {
+  resetFixtures()
+  const roundId = 'live-round'
+  const teamId = 'team-a'
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'performance' })
+  data.Round.push({ id: roundId, seasonId: 'season', index: 1 })
+  data.TeamPerformance.push({ roundId, teamId, teamName: 'A 团', finalVotes: 123 })
+  data.AudienceTeamVote.push({ roundId, teamId, audienceId: 'judge', seatNumber: 1, votedYes: true })
+  data.AudienceMember.push({ id: 'judge', roundId, seatNumber: 1, name: '评审甲' })
+  const request = launch(t)
+  const player = await login(request, 'fixture-player')
+  const admin = await login(request, 'fixture-admin')
+  const getMatrix = () => request(`/audience-vote/player-team-matrix?roundId=${roundId}&teamId=${teamId}`, { token: player })
+  const getMatrices = async () => (await request(`/performance/revealed-teams?roundId=${roundId}`, { token: player })).json.data.matrixTeams
+  const setVisibility = (visible, token = admin) => request('/performance/team-matrix-visibility', {
+    token, method: 'POST', body: { roundId, teamId, visible }
+  })
+
+  assert.equal((await getMatrix()).status, 403)
+  assert.deepEqual(await getMatrices(), [])
+  assert.equal((await setVisibility(true, player)).status, 403)
+  assert.equal((await setVisibility(true)).status, 200)
+  assert.deepEqual(await getMatrices(), [{ teamId, teamName: 'A 团' }])
+  const matrix = await getMatrix()
+  assert.equal(matrix.status, 200)
+  assert.equal(matrix.json.seats[0].votedYes, true)
+  assert.equal(Object.hasOwn(matrix.json, 'yesCount'), false)
+  assert.equal(data.TeamPerformance[0].revealHundreds, undefined)
+
+  assert.equal((await setVisibility(false)).status, 200)
+  Object.assign(data.TeamPerformance[0], { revealHundreds: true, revealTens: true, revealUnits: true })
+  data.AudienceVoteFinalRanking.push({ roundId })
+  assert.deepEqual(await getMatrices(), [])
+  assert.equal((await getMatrix()).status, 403)
+  const seat = await request(`/audience-vote/player-seat/1?roundId=${roundId}`, { token: player })
+  assert.deepEqual(seat.json.detail.teamVotes, [])
+})
+
 test('optional shows support multiple team representatives, separate reveals, and configurable total points', async t => {
   resetFixtures()
   data.Season.push({ id: 'season', currentRound: 1, currentStage: 'preparation' })
@@ -943,6 +981,26 @@ test('multi-show judge ballots stay private until reveal and reconcile with stag
   assert.equal((await stageMatrix('team_show', 'a', '全场')).status, 403)
   assert.equal((await read()).json.data.standings, null)
 
+  const sharePreShow = (visible, token = admin) => write('/matrix-visibility', {
+    revision: 1, kind: 'pre_show', group, stageId: 'z-stage-a', visible
+  }, token)
+  assert.equal((await sharePreShow(true, player)).status, 403)
+  assert.equal((await sharePreShow(true)).status, 200)
+  const matrixOnly = (await read()).json.data.shows[0]
+  assert.equal(matrixOnly.matrixOnly, true)
+  assert.deepEqual(matrixOnly.matrixGroups, [{ group, mode: 'approval', stageId: 'z-stage-a' }])
+  assert.ok(matrixOnly.stages.every(stage => stage.score === null && !stage.members.length))
+  assert.equal((await stageMatrix('pre_show', 'a-stage-b')).status, 403)
+  assert.equal((await matrix('pre_show', 1)).status, 403)
+  const earlyMatrix = await stageMatrix('pre_show', 'z-stage-a')
+  assert.equal(earlyMatrix.status, 200)
+  assert.equal(earlyMatrix.json.data.rows.length, 1000)
+  assert.ok(earlyMatrix.json.data.columns.every(column => !Object.hasOwn(column, 'votes')))
+  assert.equal(Object.hasOwn(earlyMatrix.json.data, 'abstentions'), false)
+  assert.equal((await sharePreShow(false)).status, 200)
+  assert.equal((await stageMatrix('pre_show', 'z-stage-a')).status, 403)
+  assert.deepEqual((await read()).json.data.shows, [])
+
   const pk = settled.json.data.result.shows.find(show => show.kind === 'pk_show')
   const candidate = pk.stages.find(stage => stage.teamId === 'a').members.find(member => member.playerId === 'partner')
   assert.ok(candidate.targetId)
@@ -964,6 +1022,14 @@ test('multi-show judge ballots stay private until reveal and reconcile with stag
   assert.equal(partiallyRevealed.voteRank, null)
   assert.equal(partiallyRevealed.voteProbability, undefined)
   assert.ok((await read()).json.data.liveStandings.standings.every(team => !team.breakdown.length))
+  const sharePkMatrix = visible => write('/matrix-visibility', { revision: 1, kind: 'pk_show', group, stageId: 'z-stage-a', visible })
+  assert.equal((await sharePkMatrix(true)).status, 200)
+  const whileRevealing = (await read()).json.data.shows[0]
+  assert.deepEqual(whileRevealing.matrixGroups, [{ group, mode: 'choice', stageId: 'z-stage-a' }])
+  assert.deepEqual(whileRevealing.stages, visible.stages)
+  assert.equal((await stageMatrix('pk_show', 'z-stage-a')).status, 200)
+  assert.equal((await stageMatrix('pk_show', 'a-stage-b')).status, 403)
+  assert.equal((await sharePkMatrix(false)).status, 200)
   for (const digit of [1, 2]) {
     assert.equal((await write('/reveal-score', { revision: 1, kind: 'pk_show', targetId: candidate.targetId, digit })).status, 200)
   }
@@ -1039,8 +1105,11 @@ test('multi-show judge ballots stay private until reveal and reconcile with stag
   assert.ok(pk.teamAwards.every(team => team.bonusPoints === [20, 6][team.rank - 1]))
 
   assert.equal((await write('/publish', { revision: 1, kind: 'pk_show' })).status, 200)
+  assert.equal((await stageMatrix('pk_show', 'z-stage-a')).status, 403)
+  assert.equal((await sharePkMatrix(true)).status, 200)
   const publicMatrix = (await stageMatrix('pk_show', 'z-stage-a', group, player, 20)).json.data
-  assert.equal(publicMatrix.abstainRate, adminMatrices.get('z-stage-a').abstainRate)
+  assert.equal(Object.hasOwn(publicMatrix, 'abstainRate'), false)
+  assert.equal(Object.hasOwn(publicMatrix, 'abstentions'), false)
   assert.equal(publicMatrix.rows[49].seatNumber, 1000)
   assert.ok(publicMatrix.rows.every(row => row.audienceId && row.name && row.occupation))
   assert.equal(publicMatrix.rows[49].audienceId, data.AudienceMember.find(member => member.seatNumber === 1000).id)
@@ -1053,6 +1122,9 @@ test('multi-show judge ballots stay private until reveal and reconcile with stag
   assert.deepEqual((await stageMatrix('pk_show', 'a-stage-b')).json.data.columns.map(column => column.playerId), ['opponent'])
   assert.equal((await read()).json.data.standings, null)
   assert.equal((await write('/publish', { revision: 1, kind: 'all' })).status, 200)
+  assert.equal((await stageMatrix('pre_show', 'z-stage-a')).status, 403)
+  assert.equal((await matrix('pre_show', 1)).status, 403)
+  assert.equal((await sharePreShow(true)).status, 200)
   const approval = (await matrix('pre_show', 1)).json.data
   assert.equal(approval.mode, 'approval')
   assert.equal(approval.columns.length, 2)
@@ -1064,7 +1136,7 @@ test('multi-show judge ballots stay private until reveal and reconcile with stag
     assert.equal(stage.stageId, stageId)
     assert.equal(stage.rows.length, 1000)
     assert.ok(stage.rows.every(row => !row.choices.length || row.choices[0] === stageId))
-    assert.equal(stage.rows.filter(row => row.choices.length).length, stage.columns[0].votes)
+    assert.equal(Object.hasOwn(stage.columns[0], 'votes'), false)
   }
   assert.equal((await stageMatrix('team_show', 'missing', '全场')).status, 404)
   assert.equal((await stageMatrix('pk_show', 'missing')).status, 404)
@@ -1101,7 +1173,7 @@ test('multi-show judge ballots stay private until reveal and reconcile with stag
   assert.deepEqual(cleared.shows, before.shows)
   assert.equal(cleared.rulesLocked, true)
   assert.equal(cleared.result, null)
-  for (const field of ['stageResults', 'openedShows', 'revealed', 'scoreReveals', 'ratingReveals', 'safeTeams']) {
+  for (const field of ['stageResults', 'openedShows', 'revealed', 'scoreReveals', 'ratingReveals', 'matrixVisibility', 'safeTeams']) {
     assert.deepEqual(cleared[field], [])
   }
   assert.deepEqual((await read()).json.data.shows, [])

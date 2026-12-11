@@ -125,7 +125,7 @@
     <div v-else-if="canViewLegacy && showFormatReady" class="result-content">
       <PlayerTeamVotes :results="performanceStore.teamPerformanceResults" :teams="teamStore.teams" :my-team-id="myTeamId" />
 
-      <PlayerTeamAudienceResults v-if="phase >= 3" :round-id="roundId" :teams="revealedTeams" />
+      <PlayerTeamAudienceResults v-if="phase >= 3 || matrixTeams.length" :round-id="roundId" :teams="matrixTeams" />
     </div>
 
     <section v-else class="result-state" :aria-busy="!showFormatReady || phase < 0">
@@ -355,23 +355,17 @@ const myAudienceRanking = computed(() => {
 
 // ===== 团队排名展开 =====
 let revealedTimer: number | undefined
-// 已揭晓团队（管理员逐个点击揭晓后，选手端逐步展示）
-const revealedTeamIds = ref<string[]>([])
-
-// 已揭晓的团队对象（从全部团队结果中筛出已揭晓的）
-const revealedTeams = computed(() => {
-  const all = performanceStore.sortedTeamPerformanceResults
-  const idSet = new Set(revealedTeamIds.value)
-  return all.filter(team => (idSet.has(team.teamId) || roundStatus.value?.released)
-    && team.revealHundreds && team.revealTens && team.revealUnits)
-})
+const matrixTeams = ref<Array<{ teamId: string; teamName: string }>>([])
+let matrixTeamsRequest = 0
 
 // 评审矩阵在展开对应队伍时加载。
 async function loadRevealedTeamsData() {
+  const id = roundId.value
+  const request = ++matrixTeamsRequest
   try {
     const { getRevealedTeams } = await import('../../services/api')
-    const result = await getRevealedTeams(roundId.value)
-    revealedTeamIds.value = result?.revealedTeamIds ?? []
+    const result = await getRevealedTeams(id)
+    if (id === roundId.value && request === matrixTeamsRequest) matrixTeams.value = result.matrixTeams
   } catch { /* 保留已读取的队伍 */ }
 }
 
@@ -519,7 +513,7 @@ onMounted(async () => {
     await fetchSeats()
   }
 
-  // 加载已揭晓队伍评审矩阵（管理员逐个揭晓后逐步展示）
+  // 读取向选手开放的队伍评审矩阵。
   await loadRevealedTeamsData()
   // 3.3 加载本人公演骰子信息（歌曲/难度/各点数评级，补全展示）
   await loadMyRating()

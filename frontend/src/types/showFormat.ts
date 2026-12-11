@@ -61,6 +61,8 @@ export function matchupError(rules: MatchupSafetyRule[], teams: ShowTeam[], sour
 }
 export type ShowScoreSource = 'simulated' | 'manual' | 'approval' | 'choice' | 'stage_choice'
 export type ShowVoteMode = Extract<ShowScoreSource, 'approval' | 'choice' | 'stage_choice'>
+export interface ShowMatrixKey { kind: ShowKind; group: string; stageId?: string }
+export interface ShowMatrixVisibility extends ShowMatrixKey { visible: boolean }
 export type RevealDigit = 0 | 1 | 2 | 3 | 4
 export type RevealPosition = RevealDigit | 'all'
 
@@ -226,6 +228,7 @@ export interface ShowResult {
   stages: ScoredStage[]
   scoreSource?: ShowScoreSource
   fullyRevealed?: boolean
+  matrixOnly?: boolean
   awardScope?: 'stage'
   matrixGroups?: Array<{ group: string; mode: ShowVoteMode; stageId?: string }>
   teamAwards?: Array<{ group: string; teamId: string; teamName: string; rank: number; score: number; bonusPoints: number; stageId: string }>
@@ -295,6 +298,7 @@ export interface AdminShowFormatState {
   result: ShowFormatResult | null
   stageResults: ShowResult[]
   revealed: ShowKind[]
+  matrixVisibility: ShowMatrixVisibility[]
   openedShows?: ShowKind[]
   scoreReveals?: ScoreReveal[]
   ratingReveals?: StageRatingReveal[]

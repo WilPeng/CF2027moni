@@ -6,9 +6,15 @@
         <p v-if="show.scoreSource">{{ scoreSourceLabels[show.scoreSource] }}</p>
       </div>
       <div class="round-toolbar">
-        <t-switch v-if="!showRatings(show)" :model-value="sortsByValue(show)" :label="['得分排序', '名单顺序']"
+        <t-switch v-if="!show.matrixOnly && !showRatings(show)" :model-value="sortsByValue(show)" :label="['得分排序', '名单顺序']"
           aria-label="按当前已揭晓得分实时排序" @change="(value: boolean | string | number) => setSortByValue(show, value)" />
-        <template v-if="!showRatings(show) && roundId && canOpenMatrix(show)">
+        <template v-if="show.matrixOnly && roundId">
+          <t-button v-for="matrix in show.matrixGroups" :key="matrix.stageId ?? matrix.group" size="small" variant="outline"
+            @click="activeMatrix = { kind: show.kind, group: matrix.group, stageId: matrix.stageId }">
+            {{ matrixLabel(show, matrix) }}
+          </t-button>
+        </template>
+        <template v-else-if="!showRatings(show) && roundId && canOpenMatrix(show)">
           <t-button v-for="matrix in singleChoiceMatrices(show)" :key="matrix.stageId ?? matrix.group" size="small" variant="outline"
             @click="activeMatrix = { kind: show.kind, group: matrix.group, stageId: matrix.stageId }">
             {{ matrix.stageId ? '本场评审矩阵' : matrix.group === '全场' ? '共享评审矩阵' : matrix.group + ' · 共享评审矩阵' }}
@@ -17,16 +23,16 @@
         <slot name="show-actions" :kind="show.kind" />
       </div>
     </div>
-    <RoundSections v-if="show.kind === 'team_show'" v-model="teamSection"
+    <RoundSections v-if="!show.matrixOnly && show.kind === 'team_show'" v-model="teamSection"
       :sections="[{ key: 'ratings', label: '个人评级' }, { key: 'votes', label: isVote(show) ? '团秀票数' : '团秀得分' }]"
       label="团秀揭晓" />
-    <RoundSections v-if="show.kind === 'pk_show' && pkSections.length > 1"
+    <RoundSections v-if="!show.matrixOnly && show.kind === 'pk_show' && pkSections.length > 1"
       :model-value="activePkStageId" :sections="pkSections" label="PK 秀舞台揭晓顺序"
       @update:model-value="selectedPkStageId = $event" />
-    <TeamShowRatings v-if="showRatings(show)" :stages="show.stages" :admin="admin" :private-view="privateView"
+    <TeamShowRatings v-if="!show.matrixOnly && showRatings(show)" :stages="show.stages" :admin="admin" :private-view="privateView"
       :can-reveal="canRevealRatings" :busy="revealBusy" :reveals="ratingReveals"
       @reveal="(stageId, playerId) => $emit('revealRating', stageId, playerId)" />
-    <template v-else>
+    <template v-else-if="!show.matrixOnly">
     <p v-if="sortsByValue(show)" class="round-inline-note">按当前已停稳的数位排序，未揭晓的各位按 0 计。</p>
     <div v-if="show.scoreSource === 'choice'" class="round-table-scroll">
       <table class="round-table">
@@ -155,14 +161,20 @@
     </template>
   </section>
   <ShowVoteMatrix v-if="roundId && activeMatrix" :round-id="roundId" :kind="activeMatrix.kind" :group="activeMatrix.group"
-    :stage-id="activeMatrix.stageId" :stages="matrixStages"
-    @close="activeMatrix = null" />
+    :stage-id="activeMatrix.stageId" :stages="matrixStages" :show-summary="admin" @close="activeMatrix = null">
+    <template v-if="admin" #actions>
+      <t-button variant="outline" :disabled="matrixBusy"
+        @click="$emit('matrixVisibility', { ...activeMatrix, visible: !matrixVisibleToPlayers })">
+        {{ matrixVisibleToPlayers ? '对选手隐藏矩阵' : '向选手开放矩阵' }}
+      </t-button>
+    </template>
+  </ShowVoteMatrix>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { scoreSourceLabels } from '../../types/showFormat'
-import type { RevealPosition, SafeShowTeam, ScoreReveal, ScoreVisibility, ScoredStage, ShowKind, ShowResult, ShowStanding, ShowStandingColumn, StageRatingReveal } from '../../types/showFormat'
+import type { RevealPosition, SafeShowTeam, ScoreReveal, ScoreVisibility, ScoredStage, ShowKind, ShowMatrixKey, ShowMatrixVisibility, ShowResult, ShowStanding, ShowStandingColumn, StageRatingReveal } from '../../types/showFormat'
 import { latestPkRevealStage, orderedPkStages, pkStageName } from '../../utils/pkShow'
 import { revealReelDuration, revealedVoteSortValue } from '../../utils/voteRevealTiming'
 import ShowScoreDisplay from './ShowScoreDisplay.vue'
@@ -184,6 +196,8 @@ const props = defineProps<{
   opened?: ShowKind[]
   settled?: ShowKind[]
   revealed?: ShowKind[]
+  matrixVisibility?: ShowMatrixVisibility[]
+  matrixBusy?: boolean
   scoreReveals?: ScoreReveal[]
   ratingReveals?: StageRatingReveal[]
   safeTeams?: SafeShowTeam[]
@@ -207,6 +221,7 @@ const liveCredits = computed(() => {
 defineEmits<{
   reveal: [kind: ShowKind, targetId: string, digit: RevealPosition]
   revealRating: [stageId: string, playerId?: string]
+  matrixVisibility: [matrix: ShowMatrixVisibility]
 }>()
 const teamSection = ref<'ratings' | 'votes'>('ratings')
 const canRevealRatings = computed(() => Boolean(props.admin && !props.privateView &&
@@ -215,7 +230,20 @@ const canRevealRatings = computed(() => Boolean(props.admin && !props.privateVie
 function showRatings(show: ShowResult) {
   return show.kind === 'team_show' && teamSection.value === 'ratings'
 }
-const activeMatrix = ref<{ kind: ShowKind; group: string; stageId?: string } | null>(null)
+const activeMatrix = ref<ShowMatrixKey | null>(null)
+const matrixVisibleToPlayers = computed(() => {
+  const matrix = activeMatrix.value
+  if (!matrix) return false
+  const setting = props.matrixVisibility?.find(row => row.kind === matrix.kind && row.group === matrix.group && row.stageId === matrix.stageId)
+  return setting?.visible ?? Boolean(props.revealed?.includes(matrix.kind))
+})
+watch(() => {
+  const matrix = activeMatrix.value
+  const show = props.shows.find(show => show.kind === matrix?.kind)
+  return matrix && show?.matrixGroups?.some(row => row.group === matrix.group && row.stageId === matrix.stageId)
+}, available => {
+  if (!available) activeMatrix.value = null
+})
 // 选手端的舞台赞成票默认按已揭晓票数排序；其他环节和环境保持名单顺序。
 const sortOverrides = ref<Record<string, boolean>>({})
 function sortsByValue(show: ShowResult) {
@@ -256,6 +284,11 @@ watch(livePkStageId, stageId => {
 
 function stageLabel(show: ShowResult, stage: ScoredStage) {
   return show.kind === 'pk_show' ? pkStageName(stage) : stage.name
+}
+
+function matrixLabel(show: ShowResult, matrix: { group: string; stageId?: string }) {
+  const stage = show.stages.find(stage => stage.id === matrix.stageId)
+  return (stage ? stageLabel(show, stage) : matrix.group) + ' · 评审矩阵'
 }
 
 function showStageSong(show: ShowResult, stage: ScoredStage) {
@@ -300,9 +333,7 @@ function countedCredits(show: ShowResult, stage: ScoredStage) {
 }
 
 function canOpenMatrix(show: ShowResult) {
-  return props.admin
-    ? props.settled?.includes(show.kind) && (props.privateView || props.revealed?.includes(show.kind))
-    : show.fullyRevealed !== false
+  return !props.admin || props.settled?.includes(show.kind)
 }
 
 function singleChoiceMatrices(show: ShowResult) {

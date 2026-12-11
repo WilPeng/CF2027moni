@@ -219,6 +219,7 @@ app.use('/api/:gameId', (req, res, next) => {
 app.use('/api/:gameId', (req, res, next) => {
   if (req.method === 'GET' || req.method === 'OPTIONS') return next()
   if (/^\/login-accounts(\/|$)/.test(req.path)) return next()
+  if (/^\/teams\/chat(\/|$)/.test(req.path)) return next()
   const gameId = req.params.gameId
   const fullPath = req.originalUrl || req.path
   res.on('finish', () => {
@@ -263,6 +264,7 @@ async function start(port = Number(process.env.PORT || 3033)) {
   await initStore()
   await initData()
   await initSessionIndexes()
+  await require('./routes/teamChat').initTeamChatIndexes()
   await initLoginAccounts()
 
   const server = http.createServer(app)

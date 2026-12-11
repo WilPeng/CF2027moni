@@ -9,7 +9,7 @@
       </span>
     </div>
     <template v-if="open">
-      <p v-if="seats.length" class="round-inline-note">投 YES {{seats.filter(seat =>
+      <p v-if="showSummary && seats.length" class="round-inline-note">投 YES {{seats.filter(seat =>
         seat.votedYes).length }} / {{ seats.length }}</p>
       <div v-if="loading" class="matrix-loading">
         <t-loading size="small" text="加载评审矩阵中..." />
@@ -49,7 +49,7 @@
 import { computed, ref, watch } from 'vue'
 import type { TeamAudienceMatrixSeat } from '../../types/performance'
 
-const props = defineProps<{ seats: TeamAudienceMatrixSeat[]; open: boolean; loading?: boolean; failed?: boolean }>()
+const props = defineProps<{ seats: TeamAudienceMatrixSeat[]; open: boolean; loading?: boolean; failed?: boolean; showSummary?: boolean }>()
 defineEmits<{ toggle: []; retry: [] }>()
 const page = ref(1)
 const pageSize = 100

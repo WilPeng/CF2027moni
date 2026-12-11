@@ -15,6 +15,7 @@ const RoundSong = require('../models/RoundSong')
 const RoundDraft = require('../models/RoundDraft')
 const TeamSong = require('../models/TeamSong')
 const { createStagePhotoRouter } = require('./stagePhotos')
+const { createTeamChatRouter } = require('./teamChat')
 const { findRoundSong, resolveSongType } = require('../services/roundSongTypes')
 
 const router = express.Router()
@@ -71,6 +72,7 @@ async function getRound(roundId) {
 }
 
 router.use('/:teamId/stage-photo', auth, requireAdmin, createStagePhotoRouter(getRound))
+router.use('/chat', createTeamChatRouter(getRound))
 
 // ===== 工具: 格式化成员为前端期望格式 { playerId, player: { id, name, avatar, role, status, attributes, trainingCount } } =====
 function formatMember(user) {

@@ -27,9 +27,10 @@
               </div>
               <div class="stage-face stage-face-front">
                 <span class="stage-outcome" aria-hidden="true"></span>
+                <!-- 提前挂载并解码所有公示照，翻牌时无需再等待图片加载。 -->
+                <AudienceStagePortrait :round-id="roundId" :player-id="player.playerId || ''"
+                  :version="player.portraitVersion ?? null" />
                 <template v-if="isRevealed(index)">
-                  <AudienceStagePortrait :round-id="roundId" :player-id="player.playerId || ''"
-                    :version="player.portraitVersion ?? null" />
                   <span class="stage-name" :title="player.playerName">{{ player.playerName }}</span>
                   <strong v-if="player.outcome" :key="player.outcome" class="stage-verdict">
                     {{ outcomeLabel(player.outcome) }}

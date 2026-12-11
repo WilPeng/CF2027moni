@@ -224,6 +224,7 @@
       </div>
       <t-empty v-else :description="teamStore.loading ? '正在读取队伍' : '暂无队伍'" />
     </section>
+    <AdminTeamChat v-else-if="teamView === 'chat' && currentRoundId" :key="currentRoundId" :round-id="currentRoundId" />
     <AdminSafetyPk v-else-if="teamView === 'team-pk' && currentRoundId" :key="currentRoundId"
       :round-id="currentRoundId" :round-number="roundFromRoute || seasonStore.currentRoundNumber" />
     <ShowLineupPanel v-else-if="currentRoundId" :round-id="currentRoundId" mode="cast" admin>
@@ -445,6 +446,7 @@ import RoundSections from '../../components/common/RoundSections.vue'
 import ShowLineupPanel from '../../components/common/ShowLineupPanel.vue'
 import StagePhotoDialog from '../../components/admin/StagePhotoDialog.vue'
 import AdminSafetyPk from '../../components/admin/AdminSafetyPk.vue'
+import AdminTeamChat from '../../components/admin/AdminTeamChat.vue'
 import { useRoute } from 'vue-router'
 import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next'
 import { SettingIcon, RefreshIcon } from 'tdesign-icons-vue-next'
@@ -688,11 +690,12 @@ const teamViews = [
   { key: 'manage', label: '队伍管理' },
   { key: 'rosters', label: '全团名单' },
   { key: 'lineup', label: '额外秀排人' },
-  { key: 'team-pk', label: 'PK 对阵' }
+  { key: 'team-pk', label: 'PK 对阵' },
+  { key: 'chat', label: '队内聊天室' }
 ] as const
 const teamView = ref<(typeof teamViews)[number]['key']>('manage')
 watch(() => route.query.tab, tab => {
-  if (tab === 'lineup' || tab === 'team-pk') teamView.value = tab
+  if (tab === 'lineup' || tab === 'team-pk' || tab === 'chat') teamView.value = tab
 }, { immediate: true })
 const teamPageSize = 8
 const focusedTeamId = ref('')

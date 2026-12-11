@@ -1,0 +1,306 @@
+{
+  "type": "shengfeng-training-cards",
+  "version": 1,
+  "exportedAt": "2026-12-11T03:10:52.882Z",
+  "cards": [
+    {
+      "name": "双开门早功",
+      "type": "mixed",
+      "weight": 16,
+      "effect": {
+        "vocal": 3,
+        "dance": 3
+      },
+      "description": "早上六点，声乐和舞蹈同时开门营业。"
+    },
+    {
+      "name": "夜航练声",
+      "type": "mixed",
+      "weight": 12,
+      "effect": {
+        "vocal": 4,
+        "charm": 3
+      },
+      "description": "别人睡了，你还在和最后一个高音较劲。"
+    },
+    {
+      "name": "镜面迷宫",
+      "type": "mixed",
+      "weight": 10,
+      "effect": {
+        "dance": 5,
+        "charm": 2
+      },
+      "description": "镜子里的你比你先一步学会了这个动作。"
+    },
+    {
+      "name": "心跳节拍器",
+      "type": "dance",
+      "weight": 13,
+      "effect": {
+        "dance": 6
+      },
+      "description": "把心跳踩成鼓点，整支舞突然就顺了。"
+    },
+    {
+      "name": "声带保险",
+      "type": "vocal",
+      "weight": 13,
+      "effect": {
+        "vocal": 6
+      },
+      "description": "给声带买了保险，今天可以放心飙高音。"
+    },
+    {
+      "name": "氛围灯开关",
+      "type": "charm",
+      "weight": 13,
+      "effect": {
+        "charm": 6
+      },
+      "description": "灯一暗，你一站上去，全场自动安静。"
+    },
+    {
+      "name": "队形永动机",
+      "type": "mixed",
+      "weight": 8,
+      "effect": {
+        "teamAll": 3
+      },
+      "description": "队形怎么变都不乱，因为你在偷偷数拍子。"
+    },
+    {
+      "name": "全队加鸡腿",
+      "type": "mixed",
+      "weight": 3,
+      "effect": {
+        "teamAll": 5
+      },
+      "description": "今天的盒饭有鸡腿，全队状态直接拉满。"
+    },
+    {
+      "name": "短板急救包",
+      "type": "mixed",
+      "weight": 7,
+      "effect": {
+        "lowest": 8,
+        "teamAll": 1
+      },
+      "description": "先把最漏水的桶补上，再顺手给全队加点水。"
+    },
+    {
+      "name": "长板抛光机",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "highest": 7,
+        "lowest": -3
+      },
+      "description": "把长板擦得锃亮，短板先委屈一下。"
+    },
+    {
+      "name": "偏科矫正器",
+      "type": "event",
+      "weight": 7,
+      "effect": {
+        "balance": 6,
+        "vocal": -2
+      },
+      "description": "强行把偏科掰正，声乐表示自己也想被放过。"
+    },
+    {
+      "name": "差距放大器",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "balance": -6,
+        "charm": 3
+      },
+      "description": "差距越大越有话题，魅力负责把镜头吸过来。"
+    },
+    {
+      "name": "盲盒练习生",
+      "type": "event",
+      "weight": 7,
+      "effect": {
+        "randomOne": 10,
+        "randomTwo": -4
+      },
+      "description": "打开之前是惊喜，打开之后可能是惊吓。"
+    },
+    {
+      "name": "三选一奇迹",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "randomTwo": 6,
+        "lucky": 5
+      },
+      "description": "三项里总有两项在偷偷努力，还有一份天降好运。"
+    },
+    {
+      "name": "反向锦鲤",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "lucky": -8,
+        "teamAll": 2
+      },
+      "description": "锦鲤今天请了假，好在全队还在正常营业。"
+    },
+    {
+      "name": "命运加班",
+      "type": "event",
+      "weight": 7,
+      "effect": {
+        "randomOne": -7,
+        "randomTwo": 5
+      },
+      "description": "命运让你加班，但加班费发了两份。"
+    },
+    {
+      "name": "玄学补课",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "lucky": 12,
+        "vocal": -3
+      },
+      "description": "大师说今天宜开口，但不宜唱高音。"
+    },
+    {
+      "name": "数字回文日",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "swapDigits": 1,
+        "charm": 2
+      },
+      "description": "今天数字喜欢照镜子，37 照完就变成了 73。"
+    },
+    {
+      "name": "镜像双生",
+      "type": "event",
+      "weight": 2,
+      "effect": {
+        "swapDigitsAll": 1
+      },
+      "description": "三个数字同时照镜子，谁也不认识谁了。"
+    },
+    {
+      "name": "个位大冒险",
+      "type": "event",
+      "weight": 4,
+      "effect": {
+        "swapDigits": 1,
+        "randomOne": -5
+      },
+      "description": "先照镜子，再踩一脚香蕉皮。"
+    },
+    {
+      "name": "向上凑整税",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "roundUp": 20
+      },
+      "description": "差一点也要给你补到整，税务局的温柔。"
+    },
+    {
+      "name": "向下抹零刀",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "roundDown": 20
+      },
+      "description": "零头一律抹掉，刀法比会计还利落。"
+    },
+    {
+      "name": "四舍五入风暴",
+      "type": "event",
+      "weight": 3,
+      "effect": {
+        "roundUp": 50
+      },
+      "description": "小数目直接四舍五入成大风大浪。"
+    },
+    {
+      "name": "断崖式凑整",
+      "type": "event",
+      "weight": 3,
+      "effect": {
+        "roundDown": 50
+      },
+      "description": "站得越高，这一刀越狠。"
+    },
+    {
+      "name": "微光倍率",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "multiply": 1.15
+      },
+      "description": "没有爆发，只有一点点变好。"
+    },
+    {
+      "name": "温水倍率",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "multiply": 0.9
+      },
+      "description": "没有暴跌，只有一点点变凉。"
+    },
+    {
+      "name": "全面加速",
+      "type": "mixed",
+      "weight": 4,
+      "effect": {
+        "multiplyAll": 1.15
+      },
+      "description": "三项一起小步快跑，稳中带快。"
+    },
+    {
+      "name": "全面降速",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "multiplyAll": 0.9
+      },
+      "description": "全队一起慢半拍，教练说这也是一种默契。"
+    },
+    {
+      "name": "定向爆破",
+      "type": "self_select",
+      "weight": 4,
+      "effect": {
+        "attributeChoice": {
+          "mode": "add",
+          "value": 10,
+          "attributes": [
+            "vocal",
+            "charm"
+          ]
+        }
+      },
+      "description": "声乐还是魅力？选一个，炸开它。"
+    },
+    {
+      "name": "孤注一掷",
+      "type": "self_select",
+      "weight": 2,
+      "effect": {
+        "attributeChoice": {
+          "mode": "multiply",
+          "value": 1.8,
+          "attributes": [
+            "vocal",
+            "dance",
+            "charm"
+          ]
+        }
+      },
+      "description": "押上全部运气，要么一飞冲天，要么原地复盘。"
+    }
+  ]
+}

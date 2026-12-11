@@ -1,14 +1,25 @@
 <template>
-  <img v-if="photo" :src="photo" alt="" class="stage-portrait" @error="photo = ''" />
+  <img v-if="photo" ref="imageEl" :src="photo" alt="" class="stage-portrait" @error="photo = ''" />
   <span v-else class="stage-silhouette" aria-hidden="true"></span>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { getRevealPortrait } from '../../services/audienceStageService'
 
 const props = defineProps<{ playerId: string; version: string | null; roundId: string }>()
 const photo = ref('')
+const imageEl = ref<HTMLImageElement | null>(null)
+
+async function decodePhoto() {
+  await nextTick()
+  try {
+    await imageEl.value?.decode?.()
+  } catch {
+    // The visible @error handler will fall back to the silhouette.
+  }
+}
+
 watch(() => [props.roundId, props.playerId, props.version], async (_, __, onCleanup) => {
   let stale = false
   onCleanup(() => { stale = true })
@@ -18,7 +29,9 @@ watch(() => [props.roundId, props.playerId, props.version], async (_, __, onClea
   }
   try {
     const saved = await getRevealPortrait(props.playerId, props.roundId)
-    if (!stale) photo.value = saved?.image ?? ''
+    if (stale) return
+    photo.value = saved?.image ?? ''
+    if (photo.value) await decodePhoto()
   } catch {
     if (!stale) photo.value = ''
   }

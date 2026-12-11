@@ -15,6 +15,12 @@ const Season = require('../models/Season')
 const AUDIENCE_COUNT = 1000
 const VOTES_PER_AUDIENCE = 3
 
+function teamMatrixVisible(team, state, released) {
+  const setting = state?.matrixVisibility?.find(row => row.teamId === team.teamId)
+  return setting?.visible ?? Boolean(team.revealHundreds && team.revealTens && team.revealUnits &&
+    (released || state?.revealedTeamIds?.includes(team.teamId)))
+}
+
 // 评审随机档案生成
 const GENDERS = ['男', '女']
 const NON_STUDENT_OCCUPATIONS = [
@@ -358,6 +364,7 @@ async function generateVotes(round, reuseMembers) {
 }
 
 module.exports = {
+  teamMatrixVisible,
   ensureRoundAudience,
   generateAudienceVoteForRound,
   sampleWithoutReplacement,

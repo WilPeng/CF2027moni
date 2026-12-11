@@ -1,6 +1,6 @@
 import { doRequest } from './api'
 import type {
-  AdminShowFormatState, PlayerShowFormatState, RevealPosition, SafetyRule, ShowConfig, ShowFormatResult, ShowKind, ShowLineup, ShowLineupEntry, ShowLineupMode, ShowVoteMatrix
+  AdminShowFormatState, PlayerShowFormatState, RevealPosition, SafetyRule, ShowConfig, ShowFormatResult, ShowKind, ShowLineup, ShowLineupEntry, ShowLineupMode, ShowMatrixVisibility, ShowVoteMatrix
 } from '../types/showFormat'
 
 const route = '/performance/show-format'
@@ -54,6 +54,12 @@ export function getShowVoteMatrix(roundId: string, kind: ShowKind, group: string
   const search = new URLSearchParams({ roundId, kind, group, view: 'seats' })
   if (stageId) search.set('stageId', stageId)
   return doRequest<ShowVoteMatrix>(route + '/matrix?' + search.toString())
+}
+
+export function setShowMatrixVisibility(roundId: string, revision: number, matrix: ShowMatrixVisibility) {
+  return doRequest<AdminShowFormatState>(route + '/matrix-visibility', {
+    method: 'POST', body: JSON.stringify({ roundId, revision, ...matrix })
+  })
 }
 
 export function getShowLineup(roundId: string) {

@@ -3,6 +3,7 @@ const { auth, requireAdmin } = require('../middleware/auth')
 const { getCurrentSeason, logAction } = require('../utils/helpers')
 const Round = require('../models/Round')
 const PerformanceRoundState = require('../models/PerformanceRoundState')
+const TeamPerformance = require('../models/TeamPerformance')
 const { getCollection } = require('../config/db')
 const { roundIds, findShowFormat, withRoundMutation, replaceRoundData } = require('../services/performanceMutation')
 const RoundTeam = require('../models/RoundTeam')
@@ -13,7 +14,7 @@ const AudienceMember = require('../models/AudienceMember')
 const AudienceVote = require('../models/AudienceVote')
 const AudienceTeamVote = require('../models/AudienceTeamVote')
 const AudienceVoteFinalRanking = require('../models/AudienceVoteFinalRanking')
-const { generateAudienceVoteForRound, clearAudienceVote, AUDIENCE_COUNT, VOTES_PER_AUDIENCE } = require('../services/audienceVoteService')
+const { generateAudienceVoteForRound, clearAudienceVote, teamMatrixVisible, AUDIENCE_COUNT, VOTES_PER_AUDIENCE } = require('../services/audienceVoteService')
 const {
   eligibleStagePlayers, stagePlayers, normalizeStageEntries, normalizeStageTheme, visibleStage
 } = require('../services/audienceStage')
@@ -828,11 +829,16 @@ router.get('/player-team-matrix', auth, async (req, res) => {
     if (!round) return res.status(400).json({ success: false, error: '未找到轮次', code: 'NO_ROUND' })
 
     const { teamId } = req.query
-    if (!teamId) return res.status(400).json({ success: false, error: '缺少 teamId', code: 'MISSING_TEAM_ID' })
+    if (typeof teamId !== 'string' || !teamId) return res.status(400).json({ success: false, error: '缺少 teamId', code: 'MISSING_TEAM_ID' })
 
-    const state = await PerformanceRoundState.findOne({ roundId: { $in: roundIds(round) } })
-    if (req.user.role !== 'admin' && !state?.revealedTeamIds?.includes(teamId) && !await findReleasedRanking(round)) {
-      return res.status(403).json({ success: false, error: '该队伍的评审矩阵尚未揭晓', code: 'NOT_REVEALED' })
+    if (req.user.role !== 'admin') {
+      const filter = { roundId: { $in: roundIds(round) } }
+      const [team, state, released] = await Promise.all([
+        TeamPerformance.findOne({ ...filter, teamId }), PerformanceRoundState.findOne(filter), findReleasedRanking(round)
+      ])
+      if (!team || team.isShowTotal || !teamMatrixVisible(team, state, Boolean(released))) {
+        return res.status(403).json({ success: false, error: '该队伍的评审矩阵暂未向选手开放', code: 'NOT_REVEALED' })
+      }
     }
 
     const [members, teamVotes] = await Promise.all([
@@ -845,9 +851,6 @@ router.get('/player-team-matrix', auth, async (req, res) => {
 
     const voteMap = {}
     for (const tv of teamVotes) voteMap[tv.seatNumber] = tv.votedYes
-
-    let yesCount = 0
-    for (const tv of teamVotes) if (tv.votedYes) yesCount++
 
     const seats = []
     for (let i = 1; i <= AUDIENCE_COUNT; i++) {
@@ -862,10 +865,9 @@ router.get('/player-team-matrix', auth, async (req, res) => {
       })
     }
 
-    res.json({
+    res.set('Cache-Control', 'no-store').json({
       success: true,
       totalSeats: AUDIENCE_COUNT,
-      yesCount,
       teamId,
       seats
     })
@@ -880,7 +882,8 @@ router.get('/player-seat/:seatNumber', auth, async (req, res) => {
   try {
     const round = await resolveRoundFromQuery(req)
     if (!round) return res.status(400).json({ success: false, error: '未找到轮次', code: 'NO_ROUND' })
-    if (req.user.role !== 'admin' && !await findReleasedRanking(round)) {
+    const admin = req.user.role === 'admin'
+    if (!admin && !await findReleasedRanking(round)) {
       return res.status(403).json({ success: false, error: '评审席尚未释放', code: 'NOT_RELEASED' })
     }
 
@@ -901,14 +904,24 @@ router.get('/player-seat/:seatNumber', auth, async (req, res) => {
       AudienceVote.find({ roundId: round.id, audienceId: member.id }),
       AudienceTeamVote.find({ roundId: round.id, audienceId: member.id, votedYes: true })
     ])
+    let visibleTeamVotes = teamVotes
+    if (!admin && teamVotes.length) {
+      const filter = { roundId: { $in: roundIds(round) } }
+      const [teams, state] = await Promise.all([
+        TeamPerformance.find({ ...filter, teamId: { $in: teamVotes.map(vote => vote.teamId) } }),
+        PerformanceRoundState.findOne(filter)
+      ])
+      const visibleIds = new Set(teams.filter(team => !team.isShowTotal && teamMatrixVisible(team, state, true)).map(team => team.teamId))
+      visibleTeamVotes = teamVotes.filter(vote => visibleIds.has(vote.teamId))
+    }
     votes.sort((a, b) => a.voteOrder - b.voteOrder)
-    teamVotes.sort((a, b) => a.teamName.localeCompare(b.teamName, 'zh-CN'))
+    visibleTeamVotes.sort((a, b) => a.teamName.localeCompare(b.teamName, 'zh-CN'))
 
     const users = await User.find({})
     const userMap = {}
     for (const u of users) userMap[u.id] = u
 
-    return res.json({
+    return res.set('Cache-Control', 'no-store').json({
       success: true,
       detail: {
         seatNumber,
@@ -916,7 +929,7 @@ router.get('/player-seat/:seatNumber', auth, async (req, res) => {
         gender: member.gender || null,
         age: member.age || null,
         occupation: member.occupation || null,
-        teamVotes: teamVotes.map(tv => ({ teamId: tv.teamId, teamName: tv.teamName })),
+        teamVotes: visibleTeamVotes.map(tv => ({ teamId: tv.teamId, teamName: tv.teamName })),
         votes: votes.map(v => ({
           voteOrder: v.voteOrder,
           playerId: v.playerId,

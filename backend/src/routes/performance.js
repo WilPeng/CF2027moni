@@ -22,7 +22,7 @@ const { calcTeamRating, DEFAULT_TEAM_RATING_RULES, normalizeTeamRatingRules } = 
 const { RATING_TEXTS, computeRatingFaces, rollPlayerRating, calcPlayerScore } = require('../services/playerPerformanceScoring')
 const { approvalProbability } = require('../services/showAudienceScoring')
 const { createPerformanceFormatRouter, restartShowFormat } = require('./performanceFormat')
-const { generateAudienceVoteForRound, clearAudienceVote, randomChineseName, randomGender, randomAge, randomOccupation } = require('../services/audienceVoteService')
+const { generateAudienceVoteForRound, clearAudienceVote, randomChineseName, randomGender, randomAge, randomOccupation, teamMatrixVisible } = require('../services/audienceVoteService')
 const PerformanceValue = require('../models/PerformanceValue')
 const TrainingStatus = require('../models/TrainingStatus')
 const PerformanceRoundState = require('../models/PerformanceRoundState')
@@ -698,6 +698,7 @@ router.post('/calculate', auth, requireAdmin, async (req, res) => {
       const state = perfState || new PerformanceRoundState({ id: generateId(), roundId: dbRoundId, roundIndex: round.index })
       state.started = true
       state.revealedTeamIds = []
+      state.matrixVisibility = []
       await state.save()
       return { savedTeams, savedPlayers, audienceVoteResult }
         })
@@ -2674,17 +2675,47 @@ router.post('/reveal-order', auth, requireAdmin, async (req, res) => {
   }
 })
 
+router.post('/team-matrix-visibility', auth, requireAdmin, async (req, res) => {
+  try {
+    const { teamId, visible } = req.body || {}
+    if (typeof teamId !== 'string' || !teamId || typeof visible !== 'boolean') {
+      return res.status(400).json({ success: false, error: '请选择队伍和有效的矩阵可见状态' })
+    }
+    const round = await resolveRound(req)
+    if (!round) return res.status(404).json({ success: false, error: '轮次不存在' })
+    return await withRoundMutation(round, async () => {
+      if (await findShowFormat(round)) return showFormatActive(res)
+      const filter = buildRoundFilter(round)
+      const [team, state] = await Promise.all([TeamPerformance.findOne({ ...filter, teamId }), PerformanceRoundState.findOne(filter)])
+      if (!team) return res.status(404).json({ success: false, error: '本轮队伍尚未结算' })
+      const id = state?.id || `performance-state-${round.id}`
+      const stateFilter = state?.id ? { id } : state ? filter : { _id: id }
+      const matrixVisibility = [...(state?.matrixVisibility ?? []).filter(row => row.teamId !== teamId), { teamId, visible }]
+      await getCollection('PerformanceRoundState').updateOne(stateFilter, {
+        $setOnInsert: { id, roundId: round.id, roundIndex: round.index, started: true },
+        $set: { matrixVisibility, updatedAt: new Date().toISOString() }
+      }, { upsert: true })
+      return res.json({ success: true })
+    })
+  } catch (error) {
+    console.error('Save team matrix visibility error:', error)
+    return res.status(500).json({ success: false, error: '保存矩阵可见性失败' })
+  }
+})
+
 router.get('/revealed-teams', auth, async (req, res) => {
   try {
     const round = await resolveRoundFromQuery(req)
     if (!round) return res.status(400).json({ success: false, error: '未找到轮次（请传 roundId 或 round）', code: 'NO_ROUND' })
 
     // 已结算的队伍（TeamPerformance 有记录）
-    const teamPerfs = await TeamPerformance.find(buildRoundFilter(round))
+    const filter = buildRoundFilter(round)
+    const [teamPerfs, state, released] = await Promise.all([
+      TeamPerformance.find(filter), PerformanceRoundState.findOne(filter), resultsReleased(round)
+    ])
     const settledTeamIds = new Set(teamPerfs.map(tp => tp.teamId))
 
     // 从持久化状态获取已揭晓队伍（管理员逐个点击揭晓，逐步展示）
-    const state = await PerformanceRoundState.findOne(buildRoundFilter(round))
     const savedRevealedIds = state && Array.isArray(state.revealedTeamIds) ? state.revealedTeamIds : []
 
     // 仅返回管理员已揭晓的队伍（不把所有已结算团队视为已揭晓）
@@ -2692,11 +2723,14 @@ router.get('/revealed-teams', auth, async (req, res) => {
     const frontRoundId = `round-${round.index || 1}`
     const teams = await RoundTeam.find({ roundId: { $in: [round.id, frontRoundId] } })
 
-    res.json({
+    res.set('Cache-Control', 'no-store').json({
       success: true,
       data: {
         roundId: round.id,
         revealedTeamIds,
+        matrixTeams: teamPerfs.filter(team => team.teamId && !team.isShowTotal && teamMatrixVisible(team, state, released))
+          .sort((a, b) => (a.teamName ?? '').localeCompare(b.teamName ?? '', 'zh-CN') || a.teamId.localeCompare(b.teamId))
+          .map(({ teamId, teamName }) => ({ teamId, teamName })),
         allRevealed: revealedTeamIds.length >= teams.length && teams.length > 0,
         revealedCount: revealedTeamIds.length,
         totalTeams: teams.length,

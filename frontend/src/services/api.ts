@@ -2111,14 +2111,20 @@ export async function revealVoteDigit(roundId: string, teamId: string, digit: 'h
 }
 
 // 获取已揭晓的团队列表（选手端据此展示评审矩阵）
-type RevealedTeams = { revealedTeamIds: string[]; allRevealed: boolean; revealedCount: number; totalTeams: number; revealOrder?: string[] }
+type RevealedTeams = { revealedTeamIds: string[]; allRevealed: boolean; revealedCount: number; totalTeams: number; revealOrder?: string[]; matrixTeams: Array<{ teamId: string; teamName: string }> }
 
 export async function getRevealedTeams(roundId: string): Promise<RevealedTeams> {
   return safeCall(
     () => doRequest<RevealedTeams>(`/performance/revealed-teams?roundId=${roundId}`),
-    async () => ({ revealedTeamIds: [], allRevealed: false, revealedCount: 0, totalTeams: 0 }),
+    async () => ({ revealedTeamIds: [], allRevealed: false, revealedCount: 0, totalTeams: 0, matrixTeams: [] }),
     'getRevealedTeams'
   )
+}
+
+export async function setTeamMatrixVisibility(roundId: string, teamId: string, visible: boolean): Promise<void> {
+  await doRequest('/performance/team-matrix-visibility', {
+    method: 'POST', body: JSON.stringify({ roundId, teamId, visible })
+  })
 }
 
 export async function savePerformanceRevealOrder(roundId: string, teamIds: string[]): Promise<{ teamIds: string[] }> {
@@ -2401,10 +2407,10 @@ export async function getTeamAudienceMatrix(roundId: string, teamId: string): Pr
 }
 
 // 选手端查看某团队的评审投票矩阵（不返回 yesCount 总数，只展示投票情况）
-export async function getPlayerTeamAudienceMatrix(roundId: string, teamId: string): Promise<TeamAudienceMatrixResponse> {
+export async function getPlayerTeamAudienceMatrix(roundId: string, teamId: string): Promise<Omit<TeamAudienceMatrixResponse, 'yesCount'>> {
   return safeCall(
-    () => doRequest<TeamAudienceMatrixResponse>(`/audience-vote/player-team-matrix?roundId=${roundId}&teamId=${teamId}`),
-    async () => ({ success: true, totalSeats: 0, yesCount: 0, teamId, seats: [] }),
+    () => doRequest<Omit<TeamAudienceMatrixResponse, 'yesCount'>>(`/audience-vote/player-team-matrix?roundId=${roundId}&teamId=${teamId}`),
+    async () => ({ success: true, totalSeats: 0, teamId, seats: [] }),
     'getPlayerTeamAudienceMatrix'
   )
 }

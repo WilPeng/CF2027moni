@@ -32,6 +32,13 @@ function matrixGroups(show) {
     : [stageId === undefined ? { group, mode } : { group, mode, stageId }])
 }
 
+function playerMatrixGroups(format, show) {
+  return matrixGroups(show).filter(({ group, stageId }) => {
+    const setting = format.matrixVisibility?.find(row => row.kind === show.kind && row.group === group && row.stageId === stageId)
+    return setting?.visible ?? format.revealed?.includes(show.kind)
+  })
+}
+
 function adminShowView(show) {
   const { ballots, ...result } = show
   return { ...result, matrixGroups: matrixGroups(show) }
@@ -69,12 +76,12 @@ function matrixPage(matrix, page, isAdmin, audience = [], pageSize = 50) {
       name: member?.name ?? null, age: member?.age ?? null, occupation: member?.occupation ?? null
     })
   }
-  const columns = isAdmin ? matrix.columns : matrix.columns.map(({ id, label, stageId, teamId, teamName, playerId, votes }) => ({
-    id, label, stageId, teamId, teamName, playerId, votes
+  const columns = isAdmin ? matrix.columns : matrix.columns.map(({ id, label, stageId, teamId, teamName, playerId }) => ({
+    id, label, stageId, teamId, teamName, playerId
   }))
   return {
     group: matrix.group, mode: matrix.mode, stageId: matrix.stageId, columns, rows, page, pageSize, total: matrix.seatCount,
-    abstainRate: matrix.abstainRate, abstentions: matrix.abstentions
+    ...(isAdmin && { abstainRate: matrix.abstainRate, abstentions: matrix.abstentions })
   }
 }
 
@@ -147,14 +154,14 @@ function hiddenTeamRatingPlayers(format) {
     .map(member => member.playerId)))
 }
 
-function publicShowView(show, fullyRevealed, progress, ratings, ranksReady) {
+function publicShowView(show, fullyRevealed, progress, ratings, ranksReady, matrixGroups) {
   const byTarget = new Map(progress.map(row => [row.targetId, row]))
   const stages = fullyRevealed ? show.stages
     : [...show.stages].sort((a, b) => a.group.localeCompare(b.group) || a.id.localeCompare(b.id))
   return {
     kind: show.kind, label: show.label, scoreSource: show.scoreSource,
     awardScope: show.awardScope,
-    matrixGroups: fullyRevealed ? matrixGroups(show) : [],
+    matrixGroups,
     teamAwards: ranksReady ? show.teamAwards : undefined,
     fullyRevealed,
     stages: stages.map(stage => {
@@ -289,9 +296,19 @@ function visibleFormatResults(format, isAdmin = false, live = null, songsById) {
   const published = format.published || isAdmin
   return {
     standingsColumns: formatStandingColumns(format, settled, songsById),
-    shows: isAdmin ? settled.map(adminShowView) : settled
-      .filter(show => revealed.has(show.kind) || previewed.has(show.kind))
-      .map(show => publicShowView(show, revealed.has(show.kind), progress.filter(row => row.kind === show.kind), ratings, ranked.has(show.kind))),
+    shows: isAdmin ? settled.map(adminShowView) : settled.flatMap(show => {
+      const matrices = playerMatrixGroups(format, show)
+      if (revealed.has(show.kind) || previewed.has(show.kind)) {
+        return [publicShowView(show, revealed.has(show.kind), progress.filter(row => row.kind === show.kind), ratings, ranked.has(show.kind), matrices)]
+      }
+      if (!matrices.length) return []
+      const stages = show.stages.filter(stage => matrices.some(matrix => matrix.stageId === stage.id))
+        .sort((a, b) => a.group.localeCompare(b.group) || a.id.localeCompare(b.id))
+        .map(({ id, name, group, teamId, teamName, songName }) => ({
+          id, name, group, teamId, teamName, songName, members: [], score: null, rank: null, scorePoints: null, bonusPoints: null
+        }))
+      return [{ kind: show.kind, label: show.label, stages, matrixGroups: matrices, fullyRevealed: false, matrixOnly: true }]
+    }),
     standings: published ? format.result?.standings ?? null : null,
     scored: published ? format.result?.scored ?? false : false,
     safeTeams: showSafety(format, isAdmin)
@@ -299,6 +316,6 @@ function visibleFormatResults(format, isAdmin = false, live = null, songsById) {
 }
 
 module.exports = {
-  settledShows, adminShowView, adminFormatResult, selectMatrixBallot, matrixPage, visibleFormatResults, addScoreReveal,
+  settledShows, adminShowView, adminFormatResult, matrixGroups, playerMatrixGroups, selectMatrixBallot, matrixPage, visibleFormatResults, addScoreReveal,
   teamRatingReveals, hiddenTeamRatingPlayers, liveFormatStandings, formatStandingColumns
 }

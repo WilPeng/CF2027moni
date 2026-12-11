@@ -254,7 +254,7 @@
               </div>
 
               <TeamAudienceMatrix v-if="areVotesRevealed(activeTeam)" :key="activeTeam.teamId" class="detail-item"
-                :seats="matrixSeats" :open="matrixOpen" :loading="loadingTeamMatrix[activeTeam.teamId]"
+                :seats="matrixSeats" :open="matrixOpen" :loading="loadingTeamMatrix[activeTeam.teamId]" show-summary
                 @toggle="toggleMatrix(activeTeam.teamId)" />
               <div v-if="!areVotesRevealed(activeTeam)" class="round-list-control team-vote-locked">
                 <p class="round-inline-note">三位票数全部揭晓后，可查看得票率和大众评审席。</p>
@@ -295,6 +295,7 @@
                 <th scope="col">队伍</th>
                 <th scope="col" class="votes-col">团队得票</th>
                 <th scope="col">逐位揭晓</th>
+                <th scope="col">评审矩阵</th>
                 <th scope="col" class="members-col">成员</th>
               </tr>
             </thead>
@@ -327,6 +328,12 @@
                         @click="handleRevealDigit(team, position.digit)">揭晓{{ position.label }}</t-button>
                     </div>
                   </div>
+                </td>
+                <td>
+                  <t-button v-if="matrixTeamIds" size="small" variant="outline" :loading="savingMatrixTeamId === team.teamId"
+                    :disabled="!!savingMatrixTeamId || restarting" @click="changeTeamMatrixVisibility(team.teamId)">
+                    {{ matrixTeamIds.has(team.teamId) ? '对选手隐藏' : '向选手开放' }}
+                  </t-button>
                 </td>
                 <td class="members-cell">
                   <strong>{{ team.memberCount || names.length }} 位</strong>
@@ -412,7 +419,7 @@ import { usePerformanceStore } from '../../stores/performanceStore'
 import { useSeasonStore } from '../../stores/seasonStore'
 import { useSfRealtimeStore } from '../../stores/sfRealtimeStore'
 import type { TeamAudienceMatrixSeat, PerformanceGenerationMode, TeamPerformanceResult } from '../../types/performance'
-import { getRoundTeams, getPerformanceRoundStatus, startPerformance, getRatingOverview, adminRollRating, revealVoteDigit, savePerformanceRevealOrder, restartPerformance } from '../../services/api'
+import { getRoundTeams, getPerformanceRoundStatus, startPerformance, getRatingOverview, adminRollRating, revealVoteDigit, savePerformanceRevealOrder, restartPerformance, getRevealedTeams, setTeamMatrixVisibility } from '../../services/api'
 import RoundSections from '../../components/common/RoundSections.vue'
 import AdminRoundTeamRatingRules from '../../components/admin/AdminRoundTeamRatingRules.vue'
 import VoteRevealDigits from '../../components/common/VoteRevealDigits.vue'
@@ -659,6 +666,7 @@ async function handleRevealDigit(team: TeamPerformanceResult, digit: 'hundreds' 
     const key = digit === 'hundreds' ? 'revealHundreds' : digit === 'tens' ? 'revealTens' : 'revealUnits'
     if (activeTab.value === 'team-votes') pendingVoteAnimations.add(team.teamId + ':' + digit)
     team[key] = true
+    if (areVotesRevealed(team)) void refreshTeamMatrixVisibility()
   } catch (error) {
     MessagePlugin.error(error instanceof Error ? error.message : '揭晓失败')
   } finally {
@@ -790,6 +798,41 @@ function ratingWeightsText(r: any): string {
 // 各队的大众评审投票矩阵 { [teamId]: TeamAudienceMatrixSeat[] }
 const teamAudienceMatrices = ref<Record<string, TeamAudienceMatrixSeat[]>>({})
 const loadingTeamMatrix = ref<Record<string, boolean>>({})
+const matrixTeamIds = ref<Set<string>>()
+const savingMatrixTeamId = ref('')
+let matrixVisibilityRequest = 0
+
+async function refreshTeamMatrixVisibility() {
+  const roundId = currentRoundIdComputed.value
+  const request = ++matrixVisibilityRequest
+  try {
+    const state = await getRevealedTeams(roundId)
+    if (request === matrixVisibilityRequest && roundId === currentRoundIdComputed.value) {
+      matrixTeamIds.value = new Set(state.matrixTeams.map(team => team.teamId))
+    }
+  } catch (error) {
+    console.warn('读取评审矩阵可见性失败', error)
+  }
+}
+
+useSfRefresh(() => {
+  if (!customFormat.value && hasCalculated.value) return refreshTeamMatrixVisibility()
+}, /\/(?:performance\/(?:reveal-team|reveal-vote-digit|revealed-teams\/save|team-matrix-visibility)|audience-vote\/release)(?:\?|$)/)
+
+async function changeTeamMatrixVisibility(teamId: string) {
+  if (savingMatrixTeamId.value || !matrixTeamIds.value) return
+  const roundId = currentRoundIdComputed.value
+  const visible = !matrixTeamIds.value.has(teamId)
+  savingMatrixTeamId.value = teamId
+  try {
+    await setTeamMatrixVisibility(roundId, teamId, visible)
+    await refreshTeamMatrixVisibility()
+  } catch (error) {
+    MessagePlugin.error(error instanceof Error ? error.message : '保存矩阵可见性失败')
+  } finally {
+    savingMatrixTeamId.value = ''
+  }
+}
 
 async function handleCalculate() {
   if (!canCalculate.value || calculating.value) return
@@ -807,6 +850,7 @@ async function handleCalculate() {
         })
         performanceStore.teamPerformanceResults = (result.teamResults || []) as any
         performanceStore.playerPerformanceResults = (result.playerResults || []) as any
+        await refreshTeamMatrixVisibility()
         activeTab.value = 'settlement'
         MessagePlugin.success('公演结算完成')
       } catch (e: any) {
@@ -867,6 +911,7 @@ async function handleRevealTeam(team: TeamPerformanceResult) {
       teamDetailSection.value = 'ratings'
     }
     team.status = 'confirmed'
+    void refreshTeamMatrixVisibility()
   } catch (error) {
     MessagePlugin.error(error instanceof Error ? error.message : '揭晓队伍失败')
   } finally { revealingTeamId.value = "" }
@@ -929,6 +974,7 @@ const audienceVoteReleased = ref(false)
 
 function handleAudienceVoteReleased() {
   audienceVoteReleased.value = true
+  if (!customFormat.value) void refreshTeamMatrixVisibility()
 }
 
 const advancingToDanger = ref(false)
@@ -938,7 +984,7 @@ const restarting = ref(false)
 const canRestartPerformance = computed(() => canRunPerformance.value && (customFormat.value
   ? Boolean(formatState.value?.result || formatState.value?.stageResults.length) : hasCalculated.value))
 const restartBusy = computed(() => calculating.value || !!revealingTeamId.value || loadingTeamFilms.size > 0 || digitSaving.value ||
-  savingOrder.value || advancingToDanger.value || performanceStore.audienceVoteLoading)
+  savingOrder.value || !!savingMatrixTeamId.value || advancingToDanger.value || performanceStore.audienceVoteLoading)
 
 function openRestartDialog() {
   restartMode.value = 'settlement'
@@ -1012,9 +1058,9 @@ onMounted(async () => {
   const loadedResults = performanceStore.teamPerformanceResults
   if (loadedResults.length > 0) {
     try {
-      const { getRevealedTeams } = await import('../../services/api')
       const state = await getRevealedTeams(roundId)
       customOrder.value = state?.revealOrder || []
+      matrixTeamIds.value = new Set(state.matrixTeams.map(team => team.teamId))
       const revealed = new Set(state?.revealedTeamIds || [])
       for (const team of loadedResults) {
         if (revealed.has(team.teamId)) team.status = 'confirmed'
