@@ -98,7 +98,7 @@ async function openSongBallot(round, context, format, { kinds, deadline, mode = 
   const ballot = {
     _id: round.id, roundId: round.id, gameId: round.gameId ?? context.season.gameId, kinds,
     mode, sessionId: randomUUID(), pools,
-    ...(mode === 'bidding' && { budget: pools.reduce((total, pool) => total + pool.quota * 6, 0), teamPlans: [] }),
+    ...(mode === 'bidding' && { budget: pools.reduce((total, pool) => total + pool.quota * 6, 0), teamPlans: [], plansRevision: 0 }),
     teamIds: ballotRoster(context).map(team => team.id), deadline: new Date(end), seed: randomUUID(),
     createdBy: adminId, status: 'open', ballots: []
   }
@@ -122,7 +122,7 @@ async function saveSongBallot(ballot, team, playerId, choices) {
   }
   const vote = { playerId, teamId: team.id, choices }
   const saved = { ...ballot, ballots: [...ballot.ballots, vote] }
-  const update = await collection().updateOne({ _id: ballot._id, status: 'open', deadline: { $gt: new Date() },
+  const update = await collection().updateOne({ _id: ballot._id, status: 'open', deadline: { $gt: new Date() }, closedEarlyAt: { $exists: false },
     'ballots.playerId': { $ne: playerId } }, { $push: { ballots: vote } })
   if (!update.modifiedCount) throw formatError('志愿已截止或已提交', 409)
   return saved
@@ -141,8 +141,10 @@ async function saveTeamPlan(ballot, team, playerId, payload) {
   const bids = normalizeBids(ballot.pools, payload.bids, ballot.budget, formatError)
   const plan = { teamId: team.id, bids, revision: revision + 1, updatedBy: playerId, updatedAt: new Date().toISOString() }
   const teamPlans = [...ballot.teamPlans.filter(item => item.teamId !== team.id), plan]
-  const update = await collection().updateOne({ _id: ballot._id, status: 'open', deadline: { $gt: new Date() } }, { $set: { teamPlans } })
-  if (!update.modifiedCount) throw formatError('本轮筹码已截止', 409)
+  const update = await collection().updateOne({ _id: ballot._id, status: 'open', deadline: { $gt: new Date() },
+    closedEarlyAt: { $exists: false }, plansRevision: ballot.plansRevision ?? { $exists: false } },
+  { $set: { teamPlans }, $inc: { plansRevision: 1 } })
+  if (!update.modifiedCount) throw formatError('本轮筹码已截止或方案有更新，请重新载入', 409)
   return { ...ballot, teamPlans }
 }
 
@@ -150,8 +152,8 @@ async function closeSongBallot(round, ballot, actorId, loadContext) {
   if (!ballot) throw formatError('本轮尚未开放选歌决策', 409)
   if (ballot.status === 'open' && !ballot.closedEarlyAt && ballot.deadline.getTime() > Date.now()) {
     const closedEarlyAt = new Date()
-    await collection().updateOne({ _id: round.id, status: 'open' }, { $set: { closedEarlyAt, closedBy: actorId } })
-    ballot = { ...ballot, closedEarlyAt }
+    await collection().updateOne({ _id: round.id, status: 'open', closedEarlyAt: { $exists: false } }, { $set: { closedEarlyAt, closedBy: actorId } })
+    ballot = await readSongBallot(round)
   }
   return settleSongBallot(round, ballot, loadContext)
 }

@@ -253,7 +253,7 @@ function saveBids() {
 }
 function close() {
   const roundId = props.roundId
-  const dialog = DialogPlugin.confirm({ header: '结束选歌决策', body: '系统将锁定已保存的方案，立即分配所有舞台。尚未参与的队伍也会获得剩余名额。',
+  const dialog = DialogPlugin.confirm({ header: '结束选歌决策', body: '系统将锁定已保存的方案，立即按各队配额分配曲目和舞台。尚未参与的队伍也会获得剩余名额。',
     onConfirm: () => { dialog.destroy(); if (roundId === props.roundId) void write(() => closeSongBallot(roundId)) },
     onClose: () => dialog.destroy() })
 }
