@@ -1841,6 +1841,18 @@ test('one player ballot allocates team songs, grouped X shows and balanced PK se
   assert.deepEqual((await get(captain)).json.data.ballot.ownBallot, [])
   assert.equal((await post('submit', member, { choices: [choose('pk_show-0', 'p3')] })).status, 409)
   assert.equal((await post('submit', bravo, { choices: [choose('pk_show-0', 'p1', 'p2')] })).status, 200)
+  const revokeVote = { sessionId: review.sessionId, playerId: 'partner', submissionId: review.votes[0].submissionId }
+  assert.equal((await post('revoke', captain, revokeVote)).status, 403)
+  const revoked = await post('revoke', admin, revokeVote)
+  assert.equal(revoked.status, 200, revoked.json.error)
+  assert.deepEqual(revoked.json.data.ballot.votes.map(vote => vote.playerId), ['bravo'])
+  const reopened = (await get(member)).json.data.ballot
+  assert.deepEqual(reopened.ownBallot, [])
+  assert.ok(reopened.voteRevokedAt)
+  assert.equal(reopened.progress[0].submitted, 0)
+  assert.equal((await post('submit', member, { choices })).status, 409)
+  assert.equal((await post('submit', member, { choices, reopenToken: reopened.reopenToken })).status, 200)
+  assert.equal((await post('revoke', admin, revokeVote)).status, 409)
   assert.equal((await request('/songs/claim', { method: 'POST', token: captain,
     body: { roundId, roundSongId: 'round-t2', teamId: 'a' } })).status, 409)
   assert.equal((await request('/admin/concurrent/publish', { method: 'POST', token: admin, body: { roundId } })).json.code,
@@ -1848,6 +1860,8 @@ test('one player ballot allocates team songs, grouped X shows and balanced PK se
 
   data.RoundSongBallot[0].deadline = new Date(Date.now() - 1)
   assert.equal((await post('submit', captain, { choices })).status, 409)
+  const activeVote = data.RoundSongBallot[0].ballots.find(vote => vote.playerId === 'partner')
+  assert.equal((await post('revoke', admin, { ...revokeVote, submissionId: activeVote.submissionId })).status, 409)
   const revealed = await get(admin)
   assert.equal(revealed.status, 200, revealed.json.error)
   assert.equal(revealed.json.data.ballot.status, 'settled', revealed.json.data.ballot.error)
@@ -1989,18 +2003,30 @@ test('team dice set a private shared budget and tied bids keep their first submi
   assert.deepEqual((await roll(captain)).json.data.ballot.dice, dice)
   assert.equal((await read(opponent)).json.data.ballot.budget, undefined)
   assert.equal((await plan(member, 0, [bid('team_show-0', 'a-song', budget), bid('x_show-0', 'x1', 1)])).status, 400)
+  const opponentRoll = await roll(opponent)
+  assert.equal(opponentRoll.status, 200, opponentRoll.json.error)
+  const finalB = [bid('team_show-0', 'a-song', 5), bid('x_show-0', 'x1', 8)]
+  assert.equal((await plan(opponent, 0, finalB)).status, 200)
   const original = [bid('team_show-0', 'a-song', 5), bid('x_show-0', 'x1', 6)]
   const saved = await plan(captain, 0, original)
   assert.equal(saved.status, 200, saved.json.error)
   const firstBids = (await read(member)).json.data.ballot.ownPlan.bids
   assert.deepEqual(plainBids(firstBids), original)
-  assert.equal((await read(opponent)).json.data.ballot.ownPlan, undefined)
+  assert.equal((await read(opponent)).json.data.ballot.ownPlan.teamId, 'b')
   assert.equal((await read(opponent)).json.data.ballot.teamPlans, undefined)
   assert.equal((await post('close', member)).status, 403)
   assert.equal((await plan(member, 0, [])).status, 409)
-  assert.equal((await roll(opponent)).status, 200)
-  const finalB = [bid('team_show-0', 'a-song', 5), bid('x_show-0', 'x1', 8)]
-  assert.equal((await plan(opponent, 0, finalB)).status, 200)
+  const revokePlan = { sessionId, teamId: 'b', revision: 1 }
+  assert.equal((await post('revoke', member, revokePlan)).status, 403)
+  assert.equal((await post('revoke', admin, revokePlan)).status, 200)
+  const reopened = (await read(opponent)).json.data.ballot
+  assert.deepEqual(reopened.dice, opponentRoll.json.data.ballot.dice)
+  assert.deepEqual(reopened.ownPlan.bids, [])
+  assert.ok(reopened.ownPlan.revokedAt)
+  assert.equal(reopened.ownPlan.revision, 2)
+  assert.equal((await plan(opponent, 1, finalB)).status, 409)
+  assert.equal((await plan(opponent, 2, finalB)).status, 200)
+  assert.equal((await post('revoke', admin, revokePlan)).status, 409)
   const finalA = [bid('team_show-0', 'a-song', 5), bid('x_show-0', 'x1', 7)]
   assert.equal((await plan(member, 1, finalA)).status, 200)
   const savedA = (await read(admin)).json.data.ballot.teamPlans.find(item => item.teamId === 'a').bids
@@ -2016,6 +2042,7 @@ test('team dice set a private shared budget and tied bids keep their first submi
   assert.equal(winners.find(item => item.stageId === 'a-song').teamId, 'a')
   assert.equal(winners.find(item => item.stageId === 'x1').points, 8)
   assert.equal((await plan(member, 2, [])).status, 409)
+  assert.equal((await post('revoke', admin, { sessionId, teamId: 'b', revision: 3 })).status, 409)
   assert.equal((await post('close', admin)).json.data.ballot.results.length, 4)
 
   const room = await request(lineup + '?roundId=' + roundId + '&workspace=team', { token: member })

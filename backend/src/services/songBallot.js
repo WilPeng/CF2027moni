@@ -152,19 +152,30 @@ async function cancelSongBallot(ballot) {
   await collection().deleteOne({ _id: ballot._id, status: 'open' })
 }
 
-async function saveSongBallot(ballot, team, playerId, choices) {
+function submissionFilter(ballot) {
+  return { _id: ballot._id, sessionId: ballot.sessionId ?? { $exists: false }, status: 'open',
+    deadline: { $gt: new Date() }, closedEarlyAt: { $exists: false } }
+}
+
+function submissionId(vote) {
+  return vote.submissionId ?? vote.playerId
+}
+
+async function saveSongBallot(ballot, team, playerId, choices, reopenToken) {
   if (ballot?.mode === 'bidding') throw formatError('本轮使用团队筹码，请在队内决策中保存', 409)
   if (ballot?.status !== 'open' || ballot.closedEarlyAt || ballot.deadline.getTime() <= Date.now()) throw formatError('本轮志愿已截止', 409)
   if (!team || !ballot.teamIds.includes(team.id)) throw formatError('请先加入本轮队伍', 403)
+  const revoked = ballot.voteRevocations?.find(vote => vote.playerId === playerId)
+  if (revoked && reopenToken !== revoked.submissionId) throw formatError('管理员已撤销你的志愿，请刷新后重新提交', 409)
   const previous = ballot.ballots.find(vote => vote.playerId === playerId)
   if (previous) {
     if (JSON.stringify(previous.choices) === JSON.stringify(choices)) return ballot
     throw formatError('每位选手在本轮只能提交一次', 409)
   }
-  const vote = { playerId, teamId: team.id, choices }
+  const vote = { playerId, teamId: team.id, choices, submissionId: randomUUID() }
   const saved = { ...ballot, ballots: [...ballot.ballots, vote] }
-  const update = await collection().updateOne({ _id: ballot._id, status: 'open', deadline: { $gt: new Date() }, closedEarlyAt: { $exists: false },
-    'ballots.playerId': { $ne: playerId } }, { $push: { ballots: vote } })
+  const update = await collection().updateOne({ ...submissionFilter(ballot), votesRevision: ballot.votesRevision ?? { $exists: false },
+    'ballots.playerId': { $ne: playerId } }, { $push: { ballots: vote }, $inc: { votesRevision: 1 } })
   if (!update.modifiedCount) throw formatError('志愿已截止或已提交', 409)
   return saved
 }
@@ -191,11 +202,37 @@ async function saveTeamPlan(ballot, team, playerId, payload) {
   })
   const plan = { teamId: team.id, bids, revision: revision + 1, updatedBy: playerId, updatedAt }
   const teamPlans = [...ballot.teamPlans.filter(item => item.teamId !== team.id), plan]
-  const update = await collection().updateOne({ _id: ballot._id, status: 'open', deadline: { $gt: new Date() },
-    closedEarlyAt: { $exists: false }, plansRevision: ballot.plansRevision ?? { $exists: false } },
+  const update = await collection().updateOne({ ...submissionFilter(ballot), plansRevision: ballot.plansRevision ?? { $exists: false } },
   { $set: { teamPlans }, $inc: { plansRevision: 1 } })
   if (!update.modifiedCount) throw formatError('本轮筹码已截止或方案有更新，请重新载入', 409)
   return { ...ballot, teamPlans }
+}
+
+async function revokeSubmission(ballot, payload, adminId) {
+  if (ballot?.status !== 'open' || ballot.closedEarlyAt || ballot.deadline.getTime() <= Date.now()) {
+    throw formatError('仅可在选歌截止前撤销提交', 409)
+  }
+  if (payload.sessionId !== ballot.sessionId) throw formatError('选歌决策已更新，请刷新后重试', 409)
+  const revokedAt = new Date().toISOString()
+  if (ballot.mode === 'bidding') {
+    const plan = ballot.teamPlans.find(plan => plan.teamId === payload.teamId)
+    if (!plan || plan.revokedAt || plan.revision !== payload.revision) throw formatError('该队方案已更新，请刷新后重试', 409)
+    const teamPlans = ballot.teamPlans.map(item => item === plan
+      ? { ...plan, bids: [], revision: plan.revision + 1, revokedAt, revokedBy: adminId } : item)
+    const update = await collection().updateOne({ ...submissionFilter(ballot), plansRevision: ballot.plansRevision ?? { $exists: false } },
+      { $set: { teamPlans }, $inc: { plansRevision: 1 } })
+    if (!update.modifiedCount) throw formatError('选歌决策已变更，请刷新后重试', 409)
+  } else {
+    const vote = ballot.ballots.find(vote => vote.playerId === payload.playerId)
+    if (!vote || submissionId(vote) !== payload.submissionId) throw formatError('该选手志愿已更新，请刷新后重试', 409)
+    const ballots = ballot.ballots.filter(item => item !== vote)
+    const voteRevocations = (ballot.voteRevocations ?? []).filter(item => item.playerId !== vote.playerId)
+    voteRevocations.push({ playerId: vote.playerId, submissionId: submissionId(vote), revokedAt, revokedBy: adminId })
+    const update = await collection().updateOne({ ...submissionFilter(ballot), votesRevision: ballot.votesRevision ?? { $exists: false } },
+      { $set: { ballots, voteRevocations }, $inc: { votesRevision: 1 } })
+    if (!update.modifiedCount) throw formatError('选歌决策已变更，请刷新后重试', 409)
+  }
+  return collection().findOne({ _id: ballot._id })
 }
 
 async function rollTeamDice(ballot, team, sessionId, playerId) {
@@ -336,6 +373,6 @@ function scheduleSongBallots(server, loadContext) {
 
 module.exports = {
   assertSongBallotAllows, ballotKinds, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot,
-  openSongBallot, previewSongPools, readSongBallot, rollTeamDice, saveSongBallot, saveTeamPlan, scheduleSongBallots,
-  settleSongBallot, songPoolsWithDetails
+  openSongBallot, previewSongPools, readSongBallot, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, scheduleSongBallots,
+  settleSongBallot, songPoolsWithDetails, submissionId
 }

@@ -139,7 +139,7 @@ const tasks = computed(() => {
   if (ballot) {
     items.splice(1, 0, { title: '选歌决策', detail: ballot.mode === 'bidding' ? '全队共同分配筹码' : '填写个人志愿',
       to: `${groupingTeamPath.value}?tab=chat&section=decisions`,
-      done: ballot.status === 'settled' || ballot.ownBallot.length > 0 || !!ballot.ownPlan, open: ballot.canVote })
+      done: ballot.status === 'settled' || ballot.ownBallot.length > 0 || Boolean(ballot.ownPlan && !ballot.ownPlan.revokedAt), open: ballot.canVote })
   }
   return items
 })

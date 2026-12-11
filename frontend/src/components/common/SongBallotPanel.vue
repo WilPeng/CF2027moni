@@ -14,24 +14,36 @@
         <li v-for="team in ballot.progress" :key="team.teamId">{{ team.name }} {{ team.submitted }}/{{ team.total }} 人已提交</li>
       </ul>
       <p v-if="ballot.error" role="alert">{{ ballot.error }}</p>
+      <p v-if="!admin && ballot.status === 'open' && !deadlineReached && (ballot.voteRevokedAt || ballot.ownPlan?.revokedAt)" role="status">
+        管理员已撤销{{ ballot.mode === 'bidding' ? '本队筹码方案' : '你的志愿' }}。可以在截止前重新提交。
+      </p>
       <section v-if="admin" class="ballot-review" aria-label="各队提交明细">
         <h3>{{ ballot.mode === 'bidding' ? '团队筹码方案' : '选手志愿明细' }}</h3>
         <details v-for="team in ballot.progress" :key="team.teamId">
-          <summary>{{ team.name }} · {{ ballot.mode === 'ranked' ? `${team.submitted}/${team.total} 人提交` : (teamPlan(team.teamId) ? '已有方案' : '待保存') }}</summary>
+          <summary>{{ team.name }} · {{ ballot.mode === 'ranked' ? `${team.submitted}/${team.total} 人提交` : teamPlanStatus(team.teamId) }}</summary>
           <template v-if="ballot.mode === 'ranked'">
-            <p v-for="vote in ballot.votes?.filter(vote => vote.teamId === team.teamId)" :key="vote.playerId">
-              <strong>{{ vote.playerName }}</strong>
+            <section v-for="vote in ballot.votes?.filter(vote => vote.teamId === team.teamId)" :key="vote.playerId" class="vote-review">
+              <div class="review-actions">
+                <strong>{{ vote.playerName }}</strong>
+                <t-button v-if="canRevoke" type="button" size="small" variant="outline" theme="danger" :disabled="saving"
+                  @click="confirmRevoke({ playerId: vote.playerId, submissionId: vote.submissionId }, vote.playerName)">撤销志愿</t-button>
+              </div>
               <span v-for="choice in vote.choices" :key="choice.poolId" class="review-choice">
                 {{ poolName(getPool(choice.poolId)) }} · {{ choice.stageIds.map(id => stageName(getPool(choice.poolId), id)).join(' → ') }}
               </span>
-            </p>
+            </section>
           </template>
           <template v-else>
             <p v-if="teamDice(team.teamId)?.faces">{{ teamDice(team.teamId)?.faces?.join(' + ') }} ＝ {{ teamDice(team.teamId)?.total }} 筹码</p>
             <p v-else-if="ballot.diceCount">等待本队掷骰</p>
           </template>
-          <template v-if="ballot.mode === 'bidding' && teamPlan(team.teamId)">
-            <p>{{ teamPlan(team.teamId)?.editorName }}于 {{ formatTime(teamPlan(team.teamId)?.updatedAt) }} 保存</p>
+          <p v-if="ballot.mode === 'bidding' && teamPlan(team.teamId)?.revokedAt">管理员于 {{ formatTime(teamPlan(team.teamId)?.revokedAt) }} 撤销方案。</p>
+          <template v-else-if="ballot.mode === 'bidding' && teamPlan(team.teamId)">
+            <div class="review-actions">
+              <span>{{ teamPlan(team.teamId)?.editorName }}于 {{ formatTime(teamPlan(team.teamId)?.updatedAt) }} 保存</span>
+              <t-button v-if="canRevoke" type="button" size="small" variant="outline" theme="danger" :disabled="saving"
+                @click="revokeTeamPlan(team.teamId)">撤销筹码方案</t-button>
+            </div>
             <ul class="ballot-results">
               <li v-for="bid in teamPlan(team.teamId)?.bids" :key="bid.poolId + ':' + bid.stageId">
                 {{ poolName(getPool(bid.poolId)) }} · {{ stageName(getPool(bid.poolId), bid.stageId) }} · {{ bid.points }} 筹码
@@ -66,9 +78,12 @@
         <p>全队共用一份方案。筹码多的优先。筹码相同时，先提交这一笔的队伍优先。改动筹码数会重新计时，剩余配额自动补齐。</p>
         <div class="ballot-budget">
           <strong>剩余 {{ remaining }} / {{ ballot.budget }} 筹码</strong>
-          <span v-if="ballot.ownPlan">{{ ballot.ownPlan.editorName }}最后保存于 {{ formatTime(ballot.ownPlan.updatedAt) }}</span>
+          <span v-if="ballot.ownPlan && !ballot.ownPlan.revokedAt">{{ ballot.ownPlan.editorName }}最后保存于 {{ formatTime(ballot.ownPlan.updatedAt) }}</span>
         </div>
-        <p v-if="conflict" role="status">队友保存了新版方案。<t-button type="button" variant="outline" @click="syncBids">载入最新版</t-button></p>
+        <p v-if="conflict" role="status">
+          {{ ballot.ownPlan?.revokedAt ? '请重新载入后再调整筹码。' : '队友保存了新版方案。' }}
+          <t-button type="button" variant="outline" @click="syncBids">载入最新版</t-button>
+        </p>
         <BallotSongCards v-for="pool in ballot.pools" :key="pool.id" :pool="pool" :heading="poolName(pool)" :attributes="playerAttributes">
           <template #stage-action="{ stage }">
             <label class="song-bid">
@@ -139,8 +154,8 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { showLabels } from '../../types/showFormat'
-import { cancelSongBallot, closeSongBallot, getSongBallot, openSongBallot, rollTeamDice, saveTeamPlan, submitSongBallot } from '../../services/songBallotService'
-import type { BallotKind, BallotMode, BallotPool, BallotStage, StageBid } from '../../services/songBallotService'
+import { cancelSongBallot, closeSongBallot, getSongBallot, openSongBallot, revokeSongSubmission, rollTeamDice, saveTeamPlan, submitSongBallot } from '../../services/songBallotService'
+import type { BallotKind, BallotMode, BallotPool, BallotStage, RevokedSubmission, StageBid } from '../../services/songBallotService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useAuthStore } from '../../stores/authStore'
 import BallotSongCards from './BallotSongCards.vue'
@@ -170,6 +185,7 @@ const choices = computed(() => Object.entries(draft.value).filter(([, stageIds])
 const selectedKinds = computed(() => kinds.value.filter(kind => page.value?.options?.some(option => option.kind === kind && !option.reason)))
 const now = ref(Date.now())
 const deadlineReached = computed(() => !!ballot.value?.closedEarlyAt || now.value >= Date.parse(ballot.value?.deadline ?? ''))
+const canRevoke = computed(() => props.admin && ballot.value?.status === 'open' && !deadlineReached.value)
 const canBid = computed(() => !props.admin && !props.readonly && ballot.value?.mode === 'bidding' && ballot.value.canVote &&
   !deadlineReached.value && (!ballot.value.diceCount || !!ballot.value.dice?.faces))
 const previewPools = computed(() => props.admin || canBid.value || ballot.value?.status === 'settled' ? [] :
@@ -187,6 +203,11 @@ function poolName(pool?: BallotPool) {
 }
 function getPool(id: string) { return ballot.value?.pools.find(pool => pool.id === id) }
 function teamPlan(id: string) { return ballot.value?.teamPlans?.find(plan => plan.teamId === id) }
+function teamPlanStatus(id: string) {
+  const plan = teamPlan(id)
+  if (plan?.revokedAt) return '已撤销'
+  return plan ? '已有方案' : '待保存'
+}
 function teamDice(id: string) { return ballot.value?.diceRolls?.find(roll => roll.teamId === id) }
 function formatTime(value?: string) { return value ? new Date(value).toLocaleString('zh-CN') : '' }
 function stageName(pool: BallotPool | undefined, id: string) {
@@ -231,9 +252,10 @@ function setChoice(poolId: string, index: number, event: Event) {
 }
 function update(data: Awaited<ReturnType<typeof getSongBallot>>, saved = false) {
   const previous = ballot.value?.sessionId ?? ballot.value?.deadline
+  const previousReopenToken = ballot.value?.reopenToken
   page.value = data
   const changed = previous !== (data.ballot?.sessionId ?? data.ballot?.deadline)
-  if (changed) draft.value = {}
+  if (changed || (data.ballot?.reopenToken && previousReopenToken !== data.ballot.reopenToken)) draft.value = {}
   if (changed || saved || !bidsDirty.value) syncBids()
   emit('managed', data.ballot?.kinds ?? [])
 }
@@ -274,7 +296,23 @@ function open() {
   void write(() => openSongBallot(props.roundId, selectedKinds.value, new Date(deadline.value).toISOString(), mode.value, diceCount.value))
 }
 function send() {
-  void write(() => submitSongBallot(props.roundId, choices.value))
+  void write(() => submitSongBallot(props.roundId, choices.value, ballot.value?.reopenToken))
+}
+function revokeTeamPlan(teamId: string) {
+  const plan = teamPlan(teamId)
+  if (plan) confirmRevoke({ teamId, revision: plan.revision }, plan.teamName)
+}
+function confirmRevoke(target: RevokedSubmission, name: string) {
+  const roundId = props.roundId
+  const sessionId = ballot.value?.sessionId
+  const teamPlan = 'teamId' in target
+  const dialog = DialogPlugin.confirm({
+    header: teamPlan ? '撤销筹码方案' : '撤销选手志愿',
+    body: teamPlan ? `撤销「${name}」的出价。该队保留掷骰结果，重新出价时按新的提交顺序结算。` : `撤销「${name}」的志愿。该选手可在截止前重新提交。`,
+    theme: 'warning',
+    onConfirm: () => { dialog.destroy(); if (roundId === props.roundId) void write(() => revokeSongSubmission(roundId, sessionId, target)) },
+    onClose: () => dialog.destroy()
+  })
 }
 function saveBids() {
   const sessionId = ballot.value?.sessionId
@@ -325,6 +363,8 @@ onScopeDispose(() => window.clearInterval(timer))
 .ballot-review { margin-block: 0.75rem; }
 .ballot-review details { padding-block: 0.45rem; border-bottom: 1px solid var(--td-component-stroke); }
 .ballot-review summary { cursor: pointer; }
+.review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-block: 0.5rem; }
+.vote-review { padding-bottom: 0.5rem; }
 .review-choice { display: block; color: var(--td-text-color-secondary); }
 .ballot-budget { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin-block: 0.75rem; }
 .song-bid { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.6rem; }

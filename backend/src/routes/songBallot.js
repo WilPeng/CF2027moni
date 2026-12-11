@@ -5,7 +5,7 @@ const { formatError } = require('../services/performanceFormat')
 const { normalizeBallot } = require('../services/songBallotAllocation')
 const {
   assertSongBallotAllows, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot, openSongBallot, previewSongPools,
-  readSongBallot, rollTeamDice, saveSongBallot, saveTeamPlan, settleSongBallot, songPoolsWithDetails
+  readSongBallot, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, settleSongBallot, songPoolsWithDetails, submissionId
 } = require('../services/songBallot')
 
 function guardTeamSongWrite(resolveRound, handler, options) {
@@ -31,13 +31,15 @@ function ballotView(ballot, context, actor) {
   const teams = ballotRoster(context)
   const ownTeam = teams.find(team => team.players.some(player => player.id === actor.userId))
   const ownBallot = ballots.find(vote => vote.playerId === actor.userId)?.choices ?? []
+  const revokedVote = !ownBallot.length && ballot.voteRevocations?.find(vote => vote.playerId === actor.userId)
   const progress = teams.filter(team => admin || team === ownTeam).map(team => {
     const members = new Set(team.players.map(player => player.id))
     return { teamId: team.id, name: team.name, total: members.size,
       submitted: ballots.filter(vote => vote.teamId === team.id && members.has(vote.playerId)).length }
   })
-  const describePlan = plan => ({ ...plan, teamName: context.teamsById.get(plan.teamId)?.name ?? plan.teamId,
-    editorName: teams.flatMap(team => team.players).find(player => player.id === plan.updatedBy)?.name ?? plan.updatedBy })
+  const describePlan = ({ revokedBy, ...plan }) => ({ ...plan, teamName: context.teamsById.get(plan.teamId)?.name ?? plan.teamId,
+    editorName: teams.flatMap(team => team.players).find(player => player.id === plan.updatedBy)?.name ?? plan.updatedBy,
+    ...(admin && revokedBy && { revokedBy }) })
   const ownPlan = teamPlans.find(plan => plan.teamId === ownTeam?.id)
   const describeDice = roll => {
     const revealed = Boolean(roll.rolledAt || status === 'settled')
@@ -48,10 +50,12 @@ function ballotView(ballot, context, actor) {
   const dice = ownRoll && describeDice(ownRoll)
   const votes = admin ? ballots.map(vote => {
     const team = context.teamsById.get(vote.teamId)
-    return { ...vote, teamName: team?.name ?? vote.teamId, playerName: team?.players.find(player => player.id === vote.playerId)?.name ?? vote.playerId }
+    return { ...vote, submissionId: submissionId(vote), teamName: team?.name ?? vote.teamId,
+      playerName: team?.players.find(player => player.id === vote.playerId)?.name ?? vote.playerId }
   }) : undefined
   return {
     deadline, closedEarlyAt, status, mode, pools: songPoolsWithDetails(pools, context), kinds, settledAt, ownBallot, progress,
+    ...(revokedVote && { voteRevokedAt: revokedVote.revokedAt, reopenToken: revokedVote.submissionId }),
     sessionId: ballot.sessionId, diceCount: ballot.diceCount, dice, budget: dice?.total ?? ballot.budget, ownPlan: ownPlan && describePlan(ownPlan),
     canVote: !admin && ballot.teamIds.includes(ownTeam?.id) && status === 'open' && !closedEarlyAt && deadline.getTime() > Date.now(),
     ...(admin && { error, votes, teamPlans: teamPlans.map(describePlan), diceRolls: ballot.diceRolls?.map(describeDice) }),
@@ -103,7 +107,7 @@ function createSongBallotRouter(resolveRound, loadContext) {
     const context = await loadContext(round)
     const team = ballotRoster(context).find(team => team.players.some(player => player.id === req.user.userId))
     const choices = normalizeBallot(ballot.pools, req.body?.choices, formatError)
-    const saved = await saveSongBallot(ballot, team, req.user.userId, choices)
+    const saved = await saveSongBallot(ballot, team, req.user.userId, choices, req.body?.reopenToken)
     return { ballot: ballotView(saved, context, req.user) }
   })))
 
@@ -125,6 +129,11 @@ function createSongBallotRouter(resolveRound, loadContext) {
 
   router.post('/close', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {
     const ballot = await closeSongBallot(round, await readSongBallot(round), req.user.userId, loadContext)
+    return { ballot: ballotView(ballot, await loadContext(round), req.user) }
+  })))
+
+  router.post('/revoke', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {
+    const ballot = await revokeSubmission(await readSongBallot(round), req.body ?? {}, req.user.userId)
     return { ballot: ballotView(ballot, await loadContext(round), req.user) }
   })))
 

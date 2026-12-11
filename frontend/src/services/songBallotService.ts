@@ -53,7 +53,19 @@ export interface TeamPlan {
   revision: number
   editorName: string
   updatedAt: string
+  revokedAt?: string
 }
+
+export interface PlayerBallot {
+  playerId: string
+  playerName: string
+  teamId: string
+  teamName: string
+  choices: BallotChoice[]
+  submissionId: string
+}
+
+export type RevokedSubmission = { playerId: string; submissionId: string } | { teamId: string; revision: number }
 
 export interface SongBallot {
   deadline: string
@@ -67,11 +79,13 @@ export interface SongBallot {
   diceRolls?: TeamDice[]
   ownPlan?: TeamPlan
   teamPlans?: TeamPlan[]
-  votes?: { playerId: string; playerName: string; teamId: string; teamName: string; choices: BallotChoice[] }[]
+  votes?: PlayerBallot[]
   kinds: BallotKind[]
   pools: BallotPool[]
   canVote: boolean
   ownBallot: BallotChoice[]
+  voteRevokedAt?: string
+  reopenToken?: string
   progress: { teamId: string; name: string; total: number; submitted: number }[]
   results?: { poolId: string; stageId: string; teamId: string; teamName: string; rank?: number | null; points?: number }[]
   error?: string
@@ -94,8 +108,8 @@ export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: s
   return writeBallot('open', { roundId, kinds, deadline, mode, ...(mode === 'bidding' && { diceCount }) })
 }
 
-export function submitSongBallot(roundId: string, choices: BallotChoice[]) {
-  return writeBallot('submit', { roundId, choices })
+export function submitSongBallot(roundId: string, choices: BallotChoice[], reopenToken?: string) {
+  return writeBallot('submit', { roundId, choices, reopenToken })
 }
 
 export function cancelSongBallot(roundId: string) {
@@ -114,6 +128,10 @@ export function rollTeamDice(roundId: string, sessionId: string) {
   return writeBallot('roll', { roundId, sessionId })
 }
 
-function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan' | 'roll', body: object) {
+export function revokeSongSubmission(roundId: string, sessionId: string | undefined, target: RevokedSubmission) {
+  return writeBallot('revoke', { roundId, sessionId, ...target })
+}
+
+function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan' | 'roll' | 'revoke', body: object) {
   return doRequest<BallotPage>(path + '/' + action, { method: 'POST', body: JSON.stringify(body) })
 }
