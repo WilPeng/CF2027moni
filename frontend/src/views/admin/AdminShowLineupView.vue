@@ -2,6 +2,7 @@
   <div class="work-view" data-layout="flow">
     <header class="view-intro"><div><h1>选歌管理</h1><p>第 {{ round }} 公演</p></div></header>
     <SongPlanningTabs :round="round" :by-song="route.query.grouping === 'song'" />
+    <SongBallotPanel :round-id="'round-' + round" admin />
     <ShowLineupPanel :round-id="'round-' + round" mode="songs" admin>
       <template #links>
         <router-link class="round-inline-link"
@@ -16,6 +17,7 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import SongPlanningTabs from '../../components/admin/SongPlanningTabs.vue'
 import ShowLineupPanel from '../../components/common/ShowLineupPanel.vue'
+import SongBallotPanel from '../../components/common/SongBallotPanel.vue'
 
 const route = useRoute()
 const round = computed(() => Number(route.params.round) || 1)

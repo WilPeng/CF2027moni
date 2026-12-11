@@ -1,0 +1,188 @@
+<template>
+  <div class="strategy-lineup">
+    <div class="round-toolbar">
+      <label v-if="admin" class="round-toolbar">
+        操作队伍
+        <t-select v-model="adminTeamId" :options="teamOptions" clearable filterable placeholder="选择本轮队伍" />
+      </label>
+      <span v-if="strategy?.type === 'shared'">各队商定 1 人，在同一个舞台共演管理员指定的歌曲。</span>
+      <span v-else-if="strategy?.type === 'team'">
+        每队选 {{ show.stageQuota }} 首，每场派 {{ strategy.playersPerStage }} 人。{{ strategy.selection === 'grouped' ? '每个分区选一首。' : '每场舞台分给一支队伍。' }}
+      </span>
+      <span v-else>每队选 {{ show.planError ? '待定' : show.stageQuota }} 场，每场由 {{ show.stageCapacity }} 支队伍各派 1 人。</span>
+    </div>
+    <p v-if="show.ballotManaged" class="round-inline-note">本秀舞台由全员志愿分配。</p>
+    <p v-if="show.planError" role="alert">{{ show.planError }}</p>
+    <p v-else-if="show.locked" class="round-inline-note">本环节已结算。</p>
+    <p v-else-if="teamId && show.stageQuota" class="round-inline-note">
+      {{ strategy?.type === 'shared' ? '共演曲目' : '本队已选曲目' }} {{ confirmed.length }} / {{ show.stageQuota }}。
+      {{ ready ? (show.castEditable ? '可以安排参演选手。' : '参演名单目前不可编辑。') :
+        strategy?.type === 'shared' ? '等待管理员指定歌曲。' : '确认全部曲目后即可安排参演选手。' }}
+    </p>
+    <p v-if="error" role="alert" class="strategy-error">{{ error }}</p>
+
+    <p v-if="teamWorkspace && !show.entries.length" class="round-inline-note">等待本队舞台确认。</p>
+    <div v-else class="round-table-scroll">
+      <table class="round-table">
+        <thead><tr><th>舞台</th><th>曲目</th><th>参演队伍</th><th>参演选手</th><th>操作</th></tr></thead>
+        <tbody>
+          <tr v-for="(entry, index) in show.entries" :key="entry.id">
+            <td>
+              <strong>{{ entry.name || '舞台 ' + (index + 1) }}</strong>
+              <span v-if="entry.pool" class="round-inline-note">选歌分区 {{ entry.pool }}</span>
+            </td>
+            <td>{{ entry.songName || '待分配' }}</td>
+            <td>
+              <span v-if="strategy?.type === 'balanced'" class="round-inline-note">
+                {{ entry.selectedTeamIds?.length ?? 0 }} / {{ show.stageCapacity }} 支队伍
+              </span>
+              {{ entry.selectedTeamIds?.map(teamLabel).join('、') || '待选' }}
+            </td>
+            <td>
+              {{ entry.playerIds.map(id => playerLabels.get(id) ?? id).join('、') || '待安排' }}
+              <span v-if="selected(entry) && ownCast(entry).length" class="round-inline-note">
+                本队已派 {{ ownCast(entry).length }} / {{ castCount }} 人
+              </span>
+            </td>
+            <td>
+              <div class="round-toolbar">
+                <t-button v-if="admin && mode === 'songs' && show.songsEditable" variant="text"
+                  :disabled="saving || songLocked(entry)" @click="edit(entry, 'songs')">
+                  {{ entry.songId ? '更换曲目' : '指定曲目' }}
+                </t-button>
+                <template v-if="teamId && strategy?.type !== 'shared' && show.songsEditable && (!admin || mode === 'songs')">
+                  <t-button v-if="selected(entry)" variant="text" :disabled="saving || hasCast"
+                    @click="save('selection', entry, true)">撤回选歌</t-button>
+                  <t-button v-else-if="entry.songId" variant="outline" :disabled="saving || !canSelect(entry)"
+                    @click="save('selection', entry)">选择舞台</t-button>
+                </template>
+                <t-button v-if="selected(entry) && show.castEditable && (ready || ownCast(entry).length) && (!admin || mode === 'cast')"
+                  variant="text" :disabled="saving" @click="edit(entry, 'cast')">安排本队人选</t-button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <t-dialog v-if="editor" :visible="true" :header="editor.mode === 'songs' ? '指定舞台曲目' : '安排本队人选'"
+      width="min(560px, 94vw)" :close-btn="!saving" :close-on-overlay-click="false"
+      :close-on-esc-keydown="!saving" @close="editor = null">
+      <label v-if="editor.mode === 'songs'" class="strategy-field">歌曲
+        <t-select v-model="editor.entry.songId" :options="songOptions" clearable filterable placeholder="选择歌曲" />
+      </label>
+      <label v-else class="strategy-field">参演选手（{{ castCount }} 人）
+        <t-select v-model="editor.entry.playerIds" :options="playerOptions" multiple filterable placeholder="选择本队参演选手" />
+      </label>
+      <p v-if="error" role="alert" class="strategy-error">{{ error }}</p>
+      <template #footer>
+        <t-button v-if="editor.mode === 'cast' && ownCast(editor.entry).length" theme="danger" variant="text"
+          :disabled="saving" @click="save('cast', editor.entry, true)">清空本队名单</t-button>
+        <t-button variant="outline" :disabled="saving" @click="editor = null">取消</t-button>
+        <t-button theme="primary" :loading="saving"
+          :disabled="editor.mode === 'cast' && (!ready || editor.entry.playerIds.length !== castCount)"
+          @click="save(editor.mode, editor.entry)">保存</t-button>
+      </template>
+    </t-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import type { ShowLineup, ShowLineupMode, ShowLineupShow, ShowLineupStage } from '../../types/showFormat'
+import { saveShowLineup } from '../../services/showFormatService'
+
+const props = defineProps<{
+  roundId: string
+  board: ShowLineup
+  show: ShowLineupShow
+  mode: Exclude<ShowLineupMode, 'selection'>
+  admin?: boolean
+  teamWorkspace?: boolean
+}>()
+const emit = defineEmits<{ update: [ShowLineup]; reload: [] }>()
+const adminTeamId = ref<string | null>(null)
+const editor = ref<{ mode: 'songs' | 'cast'; entry: ShowLineupStage; revision: number } | null>(null)
+const saving = ref(false)
+const error = ref('')
+const strategy = computed(() => props.show.lineupStrategy)
+const teamId = computed(() => props.admin ? adminTeamId.value : props.board.captainTeamId)
+const activeTeams = computed(() => props.board.teams.filter(team => team.players.length))
+const teamNames = computed(() => new Map(props.board.teams.map(team => [team.id, team.name])))
+const teamOptions = computed(() => [...new Set([
+  ...activeTeams.value.map(team => team.id),
+  ...props.show.entries.flatMap(entry => entry.selectedTeamIds ?? [])
+])].map(id => ({ value: id, label: teamLabel(id) })))
+const players = computed(() => activeTeams.value.find(team => team.id === teamId.value)?.players ?? [])
+const ownPlayerIds = computed(() => new Set(players.value.map(player => player.id)))
+const playerOptions = computed(() => players.value.map(player => ({ value: player.id, label: player.name })))
+const playerLabels = computed(() => new Map(activeTeams.value.flatMap(team =>
+  team.players.map(player => [player.id, player.name + ' · ' + team.name]))))
+const songOptions = computed(() => props.board.songs.map(song => ({ value: song.id, label: song.name })))
+const chosen = computed(() => props.show.entries.filter(selected))
+const confirmed = computed(() => chosen.value.filter(entry => entry.songName))
+const ready = computed(() => Boolean(teamId.value && props.show.readyTeams?.includes(teamId.value)))
+const castCount = computed(() => strategy.value?.type === 'team' ? strategy.value.playersPerStage : 1)
+const hasCast = computed(() => props.show.entries.some(entry => selected(entry) && ownCast(entry).length > 0))
+
+function teamLabel(id: string) {
+  return teamNames.value.get(id) ?? '已移除队伍（' + id + '）'
+}
+
+function selected(entry: ShowLineupStage) {
+  return Boolean(teamId.value && entry.selectedTeamIds?.includes(teamId.value))
+}
+
+function ownCast(entry: ShowLineupStage) {
+  return props.show.entries.find(stage => stage.id === entry.id)?.playerIds.filter(id => ownPlayerIds.value.has(id)) ?? []
+}
+
+function canSelect(entry: ShowLineupStage) {
+  return players.value.length > 0 && !props.show.planError && chosen.value.length < (props.show.stageQuota ?? 0) &&
+    (entry.selectedTeamIds?.length ?? 0) < (props.show.stageCapacity ?? 0) &&
+    (!entry.pool || !chosen.value.some(picked => picked.pool === entry.pool))
+}
+
+function songLocked(entry: ShowLineupStage) {
+  return entry.playerIds.length > 0 || (strategy.value?.type !== 'shared' && Boolean(entry.selectedTeamIds?.length))
+}
+
+function edit(entry: ShowLineupStage, mode: 'songs' | 'cast') {
+  error.value = ''
+  editor.value = { mode, entry: { ...entry, playerIds: ownCast(entry) }, revision: props.board.revision }
+}
+
+async function save(mode: ShowLineupMode, entry: ShowLineupStage, remove = false) {
+  if (saving.value) return
+  saving.value = true
+  error.value = ''
+  const { roundId, show, board } = props
+  try {
+    const updated = await saveShowLineup(roundId, editor.value?.revision ?? board.revision, show.kind, mode,
+      { ...entry, teamId: teamId.value ?? '', songId: entry.songId || null, playerIds: remove && props.teamWorkspace ? [] : entry.playerIds },
+      remove && !props.teamWorkspace, props.teamWorkspace)
+    if (roundId === props.roundId) {
+      editor.value = null
+      emit('update', updated)
+    }
+  } catch (failure) {
+    if (roundId !== props.roundId) return
+    error.value = failure instanceof Error ? failure.message : '保存舞台失败'
+    if ((failure as { status?: number }).status === 409) {
+      editor.value = null
+      emit('reload')
+    }
+  } finally { saving.value = false }
+}
+
+watch(teamId, () => { editor.value = null; error.value = '' })
+</script>
+
+<style scoped>
+.strategy-lineup { display: grid; gap: 12px; margin-block-start: 12px; }
+.strategy-lineup p { margin: 0; }
+.strategy-lineup .round-toolbar :deep(.t-select) { min-width: 180px; }
+.strategy-lineup td .round-inline-note { display: block; }
+.strategy-field { display: grid; gap: 8px; }
+.strategy-error { color: var(--td-error-color); }
+</style>

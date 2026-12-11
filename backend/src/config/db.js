@@ -16,6 +16,7 @@ const COLLECTIONS = [
   'RoundDraft',      // 队长蛇形选人（互动选秀状态）
   'Song',            // 歌曲库（永久）
   'RoundSong',       // 轮次选歌曲（本轮歌曲清单）
+  'RoundSongBallot', // 本轮全员志愿与舞台分配结果
   'TeamSong',        // 队伍选择歌曲（替代 SongAssignment + SongSelection）
   'TeamStagePhoto',  // 各轮次团秀舞台图片
   'PlayerRevealPortrait', // 选手公示照（跨轮次）

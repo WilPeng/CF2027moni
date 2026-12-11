@@ -107,8 +107,6 @@ function canFillPkSeats(show, teamIds, context) {
 function selectStage(show, entry, team, context, remove, fail) {
   const { teamCount } = context
   const { lineupStrategy: policy } = show
-  const problem = planError(show, teamCount)
-  if (problem) throw fail(problem, 409)
   const owners = lineupTeamIds(show, entry, context)
   const chosen = chosenStages(show, team.id, context)
   if (remove) {
@@ -117,9 +115,13 @@ function selectStage(show, entry, team, context, remove, fail) {
     if (chosen.some(stage => stage.playerIds.some(id => ownPlayers.has(id)))) {
       throw fail('请先清空本队在本秀的参演名单，再撤回选歌', 409)
     }
-    return policy.type === 'team' ? { ...entry, teamId: '' } :
-      { ...entry, selectedTeamIds: owners.filter(id => id !== team.id) }
+    if (policy.type === 'team') return { ...entry, teamId: '', playerIds: [] }
+    const selectedTeamIds = owners.filter(id => id !== team.id)
+    const remaining = new Set(selectedTeamIds.flatMap(id => context.teamsById.get(id)?.players.map(player => player.id) ?? []))
+    return { ...entry, selectedTeamIds, playerIds: entry.playerIds.filter(id => remaining.has(id)) }
   }
+  const problem = planError(show, teamCount)
+  if (problem) throw fail(problem, 409)
   if (!entry.songId || !context.songsById.has(entry.songId)) throw fail('请等待管理员配置舞台曲目', 409)
   if (owners.includes(team.id)) return entry
   if (chosen.length >= stageQuota(show, teamCount)) throw fail('本队的选歌配额已用完', 409)
@@ -146,7 +148,8 @@ function selectStage(show, entry, team, context, remove, fail) {
 }
 
 function castStage(show, entry, team, context, playerIds, fail) {
-  if (!lineupTeamIds(show, entry, context).includes(team.id)) throw fail('请先为本队确认该舞台', 403)
+  const owners = lineupTeamIds(show, entry, context)
+  if (!owners.includes(team.id)) throw fail('请先为本队确认该舞台', 403)
   const ownPlayers = new Set(team.players.map(player => player.id))
   const count = show.lineupStrategy.type === 'team' ? show.lineupStrategy.playersPerStage : 1
   if (!Array.isArray(playerIds) || new Set(playerIds).size !== playerIds.length ||
@@ -161,7 +164,9 @@ function castStage(show, entry, team, context, playerIds, fail) {
     stage !== entry && stage.group === entry.group && playerIds.some(id => stage.playerIds.includes(id)))) {
     throw fail('个人单选票的同一对阵组内，选手只能参加一个 X 秀舞台', 409)
   }
-  return { ...entry, playerIds: [...entry.playerIds.filter(id => !ownPlayers.has(id)), ...playerIds] }
+  const otherPlayers = new Set(owners.filter(id => id !== team.id)
+    .flatMap(id => context.teamsById.get(id)?.players.map(player => player.id) ?? []))
+  return { ...entry, playerIds: [...entry.playerIds.filter(id => otherPlayers.has(id)), ...playerIds] }
 }
 
 function validateLineup(show, entries, context, fail) {

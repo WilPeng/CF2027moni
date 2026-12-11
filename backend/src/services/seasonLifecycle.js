@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto')
 const { serializePreseasonMutation } = require('./initialAttributes')
 
 const roundCollections = [
-  'RoundTeam', 'Team', 'RoundTeamMember', 'RoundSong', 'TeamSong', 'TeamStagePhoto', 'TrainingRecord', 'TrainingCardPool',
+  'RoundTeam', 'Team', 'RoundTeamMember', 'RoundSong', 'RoundSongBallot', 'TeamSong', 'TeamStagePhoto', 'TrainingRecord', 'TrainingCardPool',
   'TrainingStatus', 'TeamPerformance', 'PlayerPerformance', 'RoundShowFormat', 'ShowGamePlay', 'AudienceVoteSession', 'AudienceMember',
   'AudienceVote', 'AudienceTeamVote', 'AudienceVoteFinalRanking', 'PerformanceValue', 'PerformanceRoundState',
   'Elimination', 'SafeTeam', 'DangerConfirm', 'EliminationPk', 'TeamInvite', 'TeamApplication',

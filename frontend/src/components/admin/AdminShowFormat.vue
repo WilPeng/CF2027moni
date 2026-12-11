@@ -92,12 +92,37 @@
         <fieldset v-if="show.enabled && (planMode || !settledKinds.has(show.kind))" :disabled="busy || (planMode && !canSaveChanges)" class="format-fields">
           <template v-if="planMode">
           <div class="format-fields-row">
-            <label v-if="show.kind !== 'team_show'">
-              舞台数量
-              <input :value="Number.isNaN(show.stageCount) ? '' : show.stageCount ?? (show.entries.length || (canSaveChanges ? 1 : 0))"
+            <label v-if="defaultLineupStrategy(show.kind)">
+              选歌与派人策略
+              <select :value="show.lineupStrategy?.type ?? 'free'" @change="setLineupStrategy(show, $event)">
+                <option value="free">自由安排</option>
+                <option :value="defaultLineupStrategy(show.kind)?.type">{{ plannedLineupLabel(show.kind) }}</option>
+              </select>
+            </label>
+            <label v-if="show.kind !== 'team_show' && show.lineupStrategy?.type !== 'shared'">
+              {{ show.lineupStrategy?.type === 'team' ? '可选舞台数量' : '舞台数量' }}
+              <input :value="Number.isNaN(show.stageCount) ? '' : stageCountFor(show)"
                 type="number" min="1" max="200" step="1"
                 :aria-label="showLabels[show.kind] + '舞台数量'" @input="setStageCount(show, $event)" />
               <small v-if="!validStageCount(show.stageCount)" class="format-error">请输入 1 至 200 的整数。</small>
+            </label>
+            <template v-if="show.lineupStrategy?.type === 'team'">
+              <label>每队选几个舞台
+                <input v-model.number="show.lineupStrategy.stagesPerTeam" type="number" min="1" max="200" step="1" />
+              </label>
+              <label>每场派几人
+                <input v-model.number="show.lineupStrategy.playersPerStage" type="number" min="1" max="200" step="1" />
+              </label>
+              <label>选歌方式
+                <select v-model="show.lineupStrategy.selection">
+                  <option value="open">在所有曲目中抢选</option>
+                  <option value="grouped">按舞台配额分区，每区选一首</option>
+                </select>
+              </label>
+            </template>
+            <label v-else-if="show.lineupStrategy?.type === 'balanced'">
+              每场参演人数
+              <input v-model.number="show.lineupStrategy.playersPerStage" type="number" min="2" :max="configuredTeams || 200" step="1" />
             </label>
             <label>
               投票与计分方式
@@ -172,6 +197,10 @@
             <t-button v-if="show.rankBonuses.length" size="small" variant="text" :disabled="busy"
               @click="show.rankBonuses.pop()">移除最后一个名次</t-button>
           </div>
+          <p v-if="show.lineupStrategy" class="round-inline-note">
+            {{ lineupSummary(show) }} <router-link :to="{ name: 'AdminRoundShowLineup', params: { round: roundNumber } }">前往选歌管理配置曲目</router-link>
+          </p>
+          <p v-if="lineupError(show)" class="format-error">{{ lineupError(show) }}</p>
           <p class="round-inline-note">{{ ruleSummary(show) }}</p>
           </template>
           <template v-else>
@@ -187,11 +216,11 @@
           </template>
           <template v-else>
             <p v-if="!show.entries.length" class="round-inline-note">尚未安排舞台。请在预先准备配置数量，在组队页面安排人选。</p>
-            <div v-for="(entry, index) in show.entries" :key="entry.id" class="format-entry">
+            <div v-for="(entry, index) in scoringEntries(show)" :key="entry.id" class="format-entry">
               <h4>{{ entry.name || (show.kind === 'pk_show' ? '' : teamsById.get(entry.teamId)?.name) || '第 ' + (index + 1) + ' 个舞台' }}</h4>
               <p class="round-inline-note">{{ entry.group }} · {{ songNames.get(entry.songId || '') || '曲目待定' }}</p>
               <p>{{ entry.playerIds.map(id => playerNames.get(id) || id).join('、') || '待安排选手' }}</p>
-              <label v-if="show.scoreSource === 'manual' && entry.teamId">舞台分
+              <label v-if="show.scoreSource === 'manual' && (entry.teamId || show.lineupStrategy)">舞台分
                 <input v-model.number="entry.score" type="number" min="0" max="10000" step="0.01" />
               </label>
             </div>
@@ -252,7 +281,7 @@ import ShowOverallBoard from '../common/ShowOverallBoard.vue'
 import ShowSafetySummary from '../common/ShowSafetySummary.vue'
 import RoundSections from '../common/RoundSections.vue'
 import SafetyPkEditor from './SafetyPkEditor.vue'
-import { defaultShows, matchupError, safetySources, scoreSourceLabels, showGameOptions, showLabels } from '../../types/showFormat'
+import { defaultLineupStrategy, defaultShows, matchupError, safetySources, scoreSourceLabels, showGameOptions, showLabels } from '../../types/showFormat'
 import type { AdminShowFormatState, MatchupSafetyRule, RankSafetyRule, RevealPosition, SafetySource, ShowConfig, ShowEntry, ShowFormatResult, ShowKind, ShowMatrixVisibility } from '../../types/showFormat'
 import { deleteShowFormat, getAdminShowFormat, previewShowFormat, revealShowScore, revealTeamShowRating, runShowFormatAction, saveShowFormat, setShowMatrixVisibility } from '../../services/showFormatService'
 
@@ -284,7 +313,8 @@ const dirty = computed(() => !props.state.shows ||
   (props.planMode && props.state.shows.some(show => show.enabled && show.kind !== 'team_show' && show.stageCount === undefined)) ||
   JSON.stringify([draft.value, safetyRules.value]) !== original.value || pkDirty.value)
 const invalidStageCount = computed(() => props.planMode && draft.value.some(show =>
-  show.kind !== 'team_show' && show.enabled && !validStageCount(show.stageCount)))
+  show.kind !== 'team_show' && show.enabled && !validStageCount(stageCountFor(show))))
+const invalidLineup = computed(() => props.planMode ? draft.value.filter(show => show.enabled).map(lineupError).find(Boolean) : '')
 const invalidAbstainRange = computed(() => props.planMode && draft.value.some(show =>
   show.enabled && singleChoice(show) && !validAbstainRange(show.abstainRange)))
 const canSaveChanges = computed(() => !props.state.locked && (props.planMode ? !props.state.rulesLocked : Boolean(props.state.shows)))
@@ -318,6 +348,7 @@ const activeRevealKinds = computed(() => settledShowKeys.value.filter(canRunShow
 const hasPublicResults = computed(() => Boolean(props.state.revealed.length || props.state.scoreReveals?.length ||
   props.state.ratingReveals?.length))
 const availableTeams = computed(() => props.state.teams.filter(team => team.players.length))
+const configuredTeams = computed(() => props.teamCount ?? props.state.teams.length)
 const teamsById = computed(() => new Map(availableTeams.value.map(team => [team.id, team])))
 const songNames = computed(() => new Map(props.state.songs.map(song => [song.id, song.name])))
 const playerNames = computed(() => new Map(props.state.teams.flatMap(team => team.players.map(player => [player.id, player.name]))))
@@ -336,7 +367,61 @@ function validStageCount(value?: number) {
 }
 
 function setStageCount(show: DraftShow, event: Event) {
-  show.stageCount = (event.target as HTMLInputElement).valueAsNumber
+  const input = event.target as HTMLInputElement
+  show.stageCount = input.value ? input.valueAsNumber : undefined
+}
+
+function setLineupStrategy(show: DraftShow, event: Event) {
+  show.lineupStrategy = (event.target as HTMLSelectElement).value === 'free' ? undefined : defaultLineupStrategy(show.kind)
+}
+
+function stageCountFor(show: ShowConfig) {
+  const policy = show.lineupStrategy
+  if (policy?.type === 'shared') return 1
+  if (show.stageCount !== undefined) return show.stageCount
+  if (policy?.type === 'team') return Math.max(1, configuredTeams.value * (policy.stagesPerTeam || 1))
+  if (policy?.type === 'balanced' && configuredTeams.value && Number.isInteger(policy.playersPerStage) && policy.playersPerStage >= 2) {
+    let stages = 1
+    while (stages * policy.playersPerStage % configuredTeams.value !== 0) stages++
+    return stages
+  }
+  return show.entries.length || 1
+}
+
+function plannedLineupLabel(kind: ShowKind) {
+  if (kind === 'pre_show') return '各队派一人共演'
+  if (kind === 'x_show') return '每队选歌并独立演出'
+  return '各队均分席位，同场跨队共演'
+}
+
+function lineupError(show: ShowConfig) {
+  const policy = show.lineupStrategy
+  if (!policy || policy.type === 'shared') return ''
+  const teams = configuredTeams.value
+  const count = stageCountFor(show)
+  if (policy.type === 'team') {
+    if (![policy.stagesPerTeam, policy.playersPerStage].every(value => Number.isInteger(value) && value >= 1 && value <= 200)) {
+      return '每队舞台数和每场人数须为 1 至 200 的整数。'
+    }
+    return teams && count < teams * policy.stagesPerTeam ? '可选舞台数量须覆盖各队的舞台配额。' : ''
+  }
+  return !Number.isInteger(policy.playersPerStage) || policy.playersPerStage < 2 ||
+    (teams && (policy.playersPerStage > teams || count * policy.playersPerStage % teams !== 0))
+    ? '每场须有至少 2 支队伍，且总席位须由各队均分。' : ''
+}
+
+function lineupSummary(show: ShowConfig) {
+  const policy = show.lineupStrategy
+  if (policy?.type === 'shared') return '每队商定 1 人，共同演绎管理员指定的一首歌。'
+  if (policy?.type === 'team') return `每队选 ${policy.stagesPerTeam} 首歌，每首由本队 ${policy.playersPerStage} 人演出。`
+  if (policy?.type === 'balanced' && configuredTeams.value && !lineupError(show)) {
+    return `共 ${stageCountFor(show)} 场，每队选 ${stageCountFor(show) * policy.playersPerStage / configuredTeams.value} 场，每场派 1 人。`
+  }
+  return '每场由不同队伍各派 1 人。'
+}
+
+function scoringEntries(show: ShowConfig) {
+  return show.lineupStrategy?.type === 'team' ? show.entries.filter(entry => entry.teamId) : show.entries
 }
 
 function applyTemplate(kind: ShowKind, bonus: number) {
@@ -440,7 +525,7 @@ async function perform(action: string, operation: () => Promise<void>) {
 }
 
 function save() {
-  const validation = invalidRankSafety.value || invalidPk.value ||
+  const validation = invalidRankSafety.value || invalidPk.value || invalidLineup.value ||
     (invalidAbstainRange.value ? '请检查弃权概率区间。' : '') ||
     (invalidStageCount.value ? '舞台数量须为 1 至 200 的整数。' : '')
   if (validation) {
@@ -453,7 +538,7 @@ function save() {
       const saved = props.state.shows?.find(item => item.kind === show.kind)
       let stageCount = show.stageCount
       if (props.planMode && show.kind !== 'team_show') {
-        stageCount = show.enabled ? show.stageCount ?? (show.entries.length || 1) : saved?.stageCount
+        stageCount = show.enabled ? stageCountFor(show) : saved?.stageCount
       }
       return {
         ...show, stageCount, abstainRange: validAbstainRange(show.abstainRange) ? show.abstainRange : savedAbstainRange(saved),

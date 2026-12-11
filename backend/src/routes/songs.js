@@ -9,6 +9,7 @@ const RoundTeam = require('../models/RoundTeam')
 const Round = require('../models/Round')
 const User = require('../models/User')
 const { roundSongScope, resolveSongType, findRoundSong } = require('../services/roundSongTypes')
+const { guardTeamSongWrite } = require('./songBallot')
 
 const router = express.Router()
 
@@ -32,6 +33,10 @@ async function getRound(roundId) {
   const season = await getCurrentSeason()
   if (!season) return null
   return await Round.findOne({ seasonId: season.id, index: season.currentRound })
+}
+
+function teamSongWrite(handler, locateRoundId = req => req.body?.roundId, options) {
+  return guardTeamSongWrite(async req => getRound(await locateRoundId(req)), handler, options)
 }
 
 // ===== GET /api/songs - 歌曲库（支持服务端分页：传 page/pageSize 时只返回当前页）=====
@@ -159,7 +164,7 @@ router.delete('/:id', auth, requireAdmin, async (req, res) => {
 })
 
 // ===== POST /api/songs/round/batch - 把歌曲添加到本轮公演 =====
-router.post('/round/batch', auth, requireAdmin, async (req, res) => {
+router.post('/round/batch', auth, requireAdmin, teamSongWrite(async (req, res) => {
   try {
     const { roundId, songs } = req.body
     if (!Array.isArray(songs)) return res.status(400).json({ success: false, error: 'songs 必填', code: 'INVALID_PARAMS' })
@@ -184,7 +189,7 @@ router.post('/round/batch', auth, requireAdmin, async (req, res) => {
     console.error(e)
     res.status(500).json({ success: false, error: '批量添加失败', code: 'SERVER_ERROR' })
   }
-})
+}, undefined, { openOnly: true }))
 
 // ===== GET /api/songs/round/:roundId? - 获取本轮歌曲（含详情） =====
 router.get('/round/:roundId?', auth, async (req, res) => {
@@ -240,7 +245,7 @@ router.get('/round/:roundId?', auth, async (req, res) => {
 })
 
 // ===== DELETE /api/songs/round/:id - 移除单条轮次歌曲 =====
-router.delete('/round/:id', auth, requireAdmin, async (req, res) => {
+router.delete('/round/:id', auth, requireAdmin, teamSongWrite(async (req, res) => {
   try {
     const rs = await RoundSong.findOne({ id: req.params.id })
     if (!rs) return res.status(404).json({ success: false, error: '未找到轮次歌曲', code: 'NOT_FOUND' })
@@ -250,10 +255,10 @@ router.delete('/round/:id', auth, requireAdmin, async (req, res) => {
   } catch (e) {
     res.status(500).json({ success: false, error: '删除失败', code: 'SERVER_ERROR' })
   }
-})
+}, async req => (await RoundSong.findOne({ id: req.params.id }))?.roundId))
 
 // ===== DELETE /api/songs/round/clear/:roundId? - 清空本轮歌曲 =====
-router.delete('/round/clear/:roundId?', auth, requireAdmin, async (req, res) => {
+router.delete('/round/clear/:roundId?', auth, requireAdmin, teamSongWrite(async (req, res) => {
   try {
     const { roundId } = req.params
     const round = roundId ? await getRound(roundId) : await getRound()
@@ -265,10 +270,10 @@ router.delete('/round/clear/:roundId?', auth, requireAdmin, async (req, res) => 
   } catch (e) {
     res.status(500).json({ success: false, error: '清空失败', code: 'SERVER_ERROR' })
   }
-})
+}, req => req.params.roundId))
 
 // ===== POST /api/songs/team-songs - 队伍选择歌曲（核心分配，增量更新） =====
-router.post('/team-songs', auth, requireAdmin, async (req, res) => {
+router.post('/team-songs', auth, requireAdmin, teamSongWrite(async (req, res) => {
   try {
     const { roundId, assignments } = req.body
     // assignments: [{ teamId, songId }]
@@ -325,10 +330,10 @@ router.post('/team-songs', auth, requireAdmin, async (req, res) => {
     console.error(e)
     res.status(500).json({ success: false, error: '分配失败', code: 'SERVER_ERROR' })
   }
-})
+}))
 
 // ===== POST /api/songs/team-songs/batch - 批量分配（增量更新） =====
-router.post('/team-songs/batch', auth, requireAdmin, async (req, res) => {
+router.post('/team-songs/batch', auth, requireAdmin, teamSongWrite(async (req, res) => {
   try {
     const { roundId, assignments } = req.body
     if (!Array.isArray(assignments)) return res.status(400).json({ success: false, error: 'assignments 必填', code: 'INVALID_PARAMS' })
@@ -376,7 +381,7 @@ router.post('/team-songs/batch', auth, requireAdmin, async (req, res) => {
   } catch (e) {
     res.status(500).json({ success: false, error: '批量分配失败', code: 'SERVER_ERROR' })
   }
-})
+}))
 
 // ===== GET /api/songs/team-songs?roundId=xxx - 获取队伍歌曲分配记录 =====
 router.get('/team-songs', auth, async (req, res) => {
@@ -413,14 +418,14 @@ router.get('/team-songs', auth, async (req, res) => {
 })
 
 // ===== DELETE /api/songs/team-songs/:id - 删除单条分配 =====
-router.delete('/team-songs/:id', auth, requireAdmin, async (req, res) => {
+router.delete('/team-songs/:id', auth, requireAdmin, teamSongWrite(async (req, res) => {
   try {
     await TeamSong.deleteOne({ id: req.params.id })
     res.json({ success: true })
   } catch (e) {
     res.status(500).json({ success: false, error: '删除失败', code: 'SERVER_ERROR' })
   }
-})
+}, async req => (await TeamSong.findOne({ id: req.params.id }))?.roundId))
 
 // ===== GET /api/songs/stats - 歌曲库与本轮选歌统计 =====
 router.get('/stats', auth, async (req, res) => {
@@ -493,7 +498,7 @@ router.get('/history', auth, async (req, res) => {
 })
 
 // ===== POST /api/songs/release - 释放歌曲（管理员） =====
-router.post('/release', auth, requireAdmin, async (req, res) => {
+router.post('/release', auth, requireAdmin, teamSongWrite(async (req, res) => {
   try {
     const { roundId, roundSongId } = req.body
     if (!roundId || !roundSongId) {
@@ -529,64 +534,15 @@ router.post('/release', auth, requireAdmin, async (req, res) => {
     console.error(e)
     res.status(500).json({ success: false, error: '释放歌曲失败', code: 'SERVER_ERROR' })
   }
-})
+}))
 
-// ===== POST /api/songs/claim - 抢选歌曲（队长） =====
-router.post('/claim', auth, async (req, res) => {
-  try {
-    const { roundId, roundSongId, teamId } = req.body
-    if (!roundId || !roundSongId || !teamId) {
-      return res.status(400).json({ success: false, error: '缺少 roundId、roundSongId 或 teamId', code: 'MISSING_PARAM' })
-    }
-    // 先解析轮次（兼容 round-1 / UUID），再校验队伍
-    const round = await getRound(roundId)
-    const dbRoundId = round ? round.id : roundId
-    const team = await RoundTeam.findOne({ id: teamId, roundId: { $in: [dbRoundId, roundId].filter(Boolean) } })
-    if (!team) return res.status(404).json({ success: false, error: '队伍不存在', code: 'TEAM_NOT_FOUND' })
-    if (team.captainId !== req.user.userId) {
-      return res.status(403).json({ success: false, error: '只有队长才能抢选歌曲', code: 'NOT_CAPTAIN' })
-    }
-    // 校验歌曲
-    // 兼容 roundId 格式：同时匹配 DB UUID 和前端 round-N 两种格式
-    const roundSong = await RoundSong.findOne({
-      id: roundSongId,
-      $or: [{ roundId: dbRoundId }, { roundId: roundId }]
-    })
-    if (!roundSong) {
-      return res.status(404).json({ success: false, error: '歌曲不存在', code: 'SONG_NOT_FOUND' })
-    }
-    const songReleased = roundSong.released || (round && round.songReleased)
-    if (!songReleased) {
-      return res.status(400).json({ success: false, error: '该歌曲尚未释放', code: 'SONG_NOT_RELEASED' })
-    }
-    if (roundSong.assignedTeamId) {
-      return res.status(409).json({ success: false, error: '该歌曲已被其他队伍抢选', code: 'SONG_ALREADY_CLAIMED' })
-    }
-    // 校验队伍是否已选歌（兼容 roundId 格式）
-    const existingTeamSong = await TeamSong.findOne({ roundId: { $in: [dbRoundId, roundId] }, teamId })
-    if (existingTeamSong) {
-      return res.status(400).json({ success: false, error: '你的队伍已经选过歌了', code: 'TEAM_ALREADY_HAS_SONG' })
-    }
-    // 原子操作：更新 RoundSong + 插入 TeamSong（统一用 DB UUID roundId）
-    roundSong.assignedTeamId = teamId
-    roundSong.updatedAt = new Date().toISOString()
-    await roundSong.save()
-    const teamSong = new TeamSong({
-      id: generateId(), roundId: dbRoundId, roundIndex: roundSong.roundIndex,
-      teamId, songId: roundSong.songId, assignedBy: req.user.userId,
-      createdAt: new Date().toISOString()
-    })
-    await teamSong.save()
-    logAction(req.user.userId, req.user.name || 'captain', 'captain', ACTION_TYPES.TEAM_SONG_ASSIGN, 'roundSong', roundSongId, `队长抢选歌曲`)
-    res.json({ success: true, data: { teamSong: teamSong.toObject() } })
-  } catch (e) {
-    console.error(e)
-    res.status(500).json({ success: false, error: '抢选歌曲失败', code: 'SERVER_ERROR' })
-  }
+// ===== POST /api/songs/claim - 原选歌入口 =====
+router.post('/claim', auth, (_req, res) => {
+  res.status(409).json({ success: false, error: '请在队内聊天室填写选歌决策，曲目将统一分配', code: 'SONG_SELECTION_CENTRALIZED' })
 })
 
 // ===== POST /api/songs/admin-assign - 管理员直接分配 =====
-router.post('/admin-assign', auth, requireAdmin, async (req, res) => {
+router.post('/admin-assign', auth, requireAdmin, teamSongWrite(async (req, res) => {
   try {
     const { roundId, roundSongId, teamId } = req.body
     if (!roundId || !roundSongId || !teamId) {
@@ -629,7 +585,7 @@ router.post('/admin-assign', auth, requireAdmin, async (req, res) => {
     console.error(e)
     res.status(500).json({ success: false, error: '分配歌曲失败', code: 'SERVER_ERROR' })
   }
-})
+}))
 
 // 随机产生一首歌曲
 router.get('/random', auth, requireAdmin, async (req, res) => {

@@ -1,0 +1,123 @@
+const express = require('express')
+const { auth, requireAdmin } = require('../middleware/auth')
+const { findShowFormat, withRoundMutation } = require('../services/performanceMutation')
+const { formatError } = require('../services/performanceFormat')
+const { normalizeBallot } = require('../services/songBallotAllocation')
+const {
+  assertSongBallotAllows, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot, openSongBallot, readSongBallot,
+  saveSongBallot, saveTeamPlan, settleSongBallot
+} = require('../services/songBallot')
+
+function guardTeamSongWrite(resolveRound, handler, options) {
+  return async (req, res, next) => {
+    try {
+      const round = await resolveRound(req)
+      if (!round) return handler(req, res)
+      return await withRoundMutation(round, async () => {
+        await assertSongBallotAllows(round, ['team_show'], options)
+        return handler(req, res)
+      })
+    } catch (error) {
+      if (error.status) return res.status(error.status).json({ success: false, error: error.message, code: 'SONG_BALLOT_ACTIVE' })
+      next(error)
+    }
+  }
+}
+
+function ballotView(ballot, context, actor) {
+  if (!ballot) return null
+  const { deadline, closedEarlyAt, status, pools, kinds, settledAt, results, ballots, error, mode = 'ranked', teamPlans = [] } = ballot
+  const admin = actor.role === 'admin'
+  const teams = ballotRoster(context)
+  const ownTeam = teams.find(team => team.players.some(player => player.id === actor.userId))
+  const ownBallot = ballots.find(vote => vote.playerId === actor.userId)?.choices ?? []
+  const progress = teams.filter(team => admin || team === ownTeam).map(team => {
+    const members = new Set(team.players.map(player => player.id))
+    return { teamId: team.id, name: team.name, total: members.size,
+      submitted: ballots.filter(vote => vote.teamId === team.id && members.has(vote.playerId)).length }
+  })
+  const describePlan = plan => ({ ...plan, teamName: context.teamsById.get(plan.teamId)?.name ?? plan.teamId,
+    editorName: teams.flatMap(team => team.players).find(player => player.id === plan.updatedBy)?.name ?? plan.updatedBy })
+  const ownPlan = teamPlans.find(plan => plan.teamId === ownTeam?.id)
+  const votes = admin ? ballots.map(vote => {
+    const team = context.teamsById.get(vote.teamId)
+    return { ...vote, teamName: team?.name ?? vote.teamId, playerName: team?.players.find(player => player.id === vote.playerId)?.name ?? vote.playerId }
+  }) : undefined
+  return {
+    deadline, closedEarlyAt, status, mode, pools, kinds, settledAt, ownBallot, progress,
+    sessionId: ballot.sessionId, budget: ballot.budget, ownPlan: ownPlan && describePlan(ownPlan),
+    canVote: !admin && ballot.teamIds.includes(ownTeam?.id) && status === 'open' && !closedEarlyAt && deadline.getTime() > Date.now(),
+    ...(admin && { error, votes, teamPlans: teamPlans.map(describePlan) }),
+    ...(status === 'settled' && { results: results.map(({ teamId, rank, points, ...result }) => ({ ...result, teamId,
+      teamName: context.teamsById.get(teamId)?.name ?? teamId, ...(admin || teamId === ownTeam?.id ? { rank, points } : {}) })) })
+  }
+}
+
+function createSongBallotRouter(resolveRound, loadContext) {
+  const router = express.Router()
+
+  function endpoint(handler) {
+    return async (req, res) => {
+      try {
+        const round = await resolveRound(req)
+        if (!round) throw formatError('轮次不存在', 404)
+        const data = await handler(round, req)
+        res.set('Cache-Control', 'no-store').json({ success: true, data })
+      } catch (error) {
+        if (!error.status) console.error('Song ballot error:', error)
+        res.status(error.status || 500).json({ success: false, error: error.status ? error.message : '全员志愿操作失败' })
+      }
+    }
+  }
+
+  router.get('/', auth, endpoint(async (round, req) => {
+    let ballot = await readSongBallot(round)
+    if (ballot && ballot.status !== 'settled' && !ballot.error && (ballot.closedEarlyAt || ballot.deadline.getTime() <= Date.now())) {
+      ballot = await withRoundMutation(round, async () => settleSongBallot(round, await readSongBallot(round), loadContext))
+    }
+    if (!ballot && req.user.role !== 'admin') return { ballot: null }
+    const context = await loadContext(round)
+    if (ballot) return { ballot: ballotView(ballot, context, req.user) }
+    return { ballot: null, canOpen: canOpenBallot(round, context), options: await ballotOptions(round, context, await findShowFormat(round)) }
+  }))
+
+  router.post('/open', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {
+    const [context, format] = await Promise.all([loadContext(round), findShowFormat(round)])
+    const ballot = await openSongBallot(round, context, format, req.body ?? {}, req.user.userId)
+    return { ballot: ballotView(ballot, context, req.user) }
+  })))
+
+  router.post('/submit', auth, endpoint((round, req) => withRoundMutation(round, async () => {
+    if (req.user.role === 'admin') throw formatError('请使用本轮选手身份提交', 403)
+    const ballot = await readSongBallot(round)
+    if (!ballot) throw formatError('本轮未开放全员志愿', 409)
+    const context = await loadContext(round)
+    const team = ballotRoster(context).find(team => team.players.some(player => player.id === req.user.userId))
+    const choices = normalizeBallot(ballot.pools, req.body?.choices, formatError)
+    const saved = await saveSongBallot(ballot, team, req.user.userId, choices)
+    return { ballot: ballotView(saved, context, req.user) }
+  })))
+
+  router.post('/team-plan', auth, endpoint((round, req) => withRoundMutation(round, async () => {
+    if (req.user.role === 'admin') throw formatError('请使用本轮选手身份修改队内决策', 403)
+    const [context, ballot] = await Promise.all([loadContext(round), readSongBallot(round)])
+    const team = ballotRoster(context).find(team => team.players.some(player => player.id === req.user.userId))
+    const saved = await saveTeamPlan(ballot, team, req.user.userId, req.body ?? {})
+    return { ballot: ballotView(saved, context, req.user) }
+  })))
+
+  router.post('/close', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {
+    const ballot = await closeSongBallot(round, await readSongBallot(round), req.user.userId, loadContext)
+    return { ballot: ballotView(ballot, await loadContext(round), req.user) }
+  })))
+
+  router.post('/cancel', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {
+    await cancelSongBallot(await readSongBallot(round))
+    const context = await loadContext(round)
+    return { ballot: null, canOpen: canOpenBallot(round, context), options: await ballotOptions(round, context, await findShowFormat(round)) }
+  })))
+
+  return router
+}
+
+module.exports = { createSongBallotRouter, guardTeamSongWrite }

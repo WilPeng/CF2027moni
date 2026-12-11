@@ -62,13 +62,17 @@ export function setShowMatrixVisibility(roundId: string, revision: number, matri
   })
 }
 
-export function getShowLineup(roundId: string) {
-  return doRequest<ShowLineup>(route + '/lineup' + query(roundId))
+export function getShowLineup(roundId: string, teamWorkspace = false) {
+  return doRequest<ShowLineup>(route + '/lineup' + query(roundId) + (teamWorkspace ? '&workspace=team' : ''))
 }
 
-export function saveShowLineup(roundId: string, revision: number, kind: ShowKind, mode: ShowLineupMode, entry: ShowLineupEntry, remove: boolean) {
-  const { id, songId, ...cast } = entry
+export function saveShowLineup(roundId: string, revision: number, kind: ShowKind, mode: ShowLineupMode, entry: ShowLineupEntry,
+  remove: boolean, teamWorkspace = false) {
+  const { id, songId, teamId, name, group, allowGuests, playerIds } = entry
+  const payload = mode === 'songs' ? { id, songId } :
+    mode === 'selection' ? { id, teamId } : { id, teamId, name, group, allowGuests, playerIds }
   return doRequest<ShowLineup>(route + '/lineup', {
-    method: 'PUT', body: JSON.stringify({ roundId, revision, kind, mode, entry: mode === 'songs' ? { id, songId } : { id, ...cast }, remove })
+    method: 'PUT', body: JSON.stringify({ roundId, revision, kind, mode, entry: payload, remove,
+      ...(teamWorkspace && { workspace: 'team' }) })
   })
 }

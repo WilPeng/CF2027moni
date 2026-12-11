@@ -281,6 +281,7 @@ async function start(port = Number(process.env.PORT || 3033)) {
     server.once('error', reject)
     server.listen(port, '127.0.0.1', resolve)
   })
+  require('./services/songBallot').scheduleSongBallots(server, require('./routes/performanceFormat').loadContext)
   return { server, io }
 }
 

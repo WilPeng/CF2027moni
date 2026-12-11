@@ -16,6 +16,7 @@ function matches(row, query) {
     if (value === null) return actual == null
     if (typeof value !== 'object') return Array.isArray(actual) ? actual.includes(value) : actual === value
     if ('$gt' in value) return actual > value.$gt
+    if ('$lte' in value) return actual <= value.$lte
     if ('$in' in value) return Array.isArray(actual)
       ? actual.some(item => value.$in.includes(item)) : value.$in.includes(actual)
     if ('$ne' in value) return actual !== value.$ne
@@ -66,8 +67,10 @@ config.getCollection = name => ({
     if (row) {
       Object.assign(row, update.$set)
       for (const key of Object.keys(update.$unset || {})) delete row[key]
+      for (const [key, value] of Object.entries(update.$push || {})) row[key] = [...(row[key] ?? []), value]
+      for (const [key, value] of Object.entries(update.$inc || {})) row[key] = (row[key] ?? 0) + value
     } else if (options.upsert) data[name].push({ ...query, ...update.$setOnInsert, ...update.$set })
-    return { matchedCount: Number(Boolean(row)) }
+    return { matchedCount: Number(Boolean(row)), modifiedCount: Number(Boolean(row)) }
   },
   async findOneAndUpdate(query, update) {
     const row = await this.findOne(query)
@@ -1205,7 +1208,122 @@ test('multi-show judge ballots stay private until reveal and reconcile with stag
   assert.equal(resetGame.score, null)
 })
 
-test('prepare extra-show stage counts, cast a cross-team PK during grouping, then choose its song', async t => {
+test('guided extra shows confirm songs before casting and preserve balanced PK choices', async t => {
+  resetFixtures()
+  const roundId = 'guided-shows'
+  const teamIds = ['a', 'b', 'c', 'd']
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'preparation' })
+  data.Round.push({ id: roundId, seasonId: 'season', index: 1, teamCount: 4, teamReleased: true, songReleased: true })
+  for (const id of teamIds) {
+    data.User.push(
+      { id, name: id, role: 'player', loginCode: id },
+      { id: id + '2', name: id + '2', role: 'player' }
+    )
+    data.RoundTeam.push({ id, name: id, captainId: id, roundId })
+    data.RoundTeamMember.push({ roundId, teamId: id, playerId: id }, { roundId, teamId: id, playerId: id + '2' })
+  }
+  for (let index = 0; index < 9; index++) data.Song.push({ id: 'song-' + index, name: '曲目 ' + index, difficulty: 3 })
+  const request = launch(t)
+  const admin = await login(request, 'fixture-admin')
+  const captains = Object.fromEntries(await Promise.all(teamIds.map(async id => [id, await login(request, id)])))
+  const path = '/performance/show-format'
+  const write = (subpath, body, token = admin, method = 'POST') =>
+    request(path + subpath, { token, method, body: { roundId, ...body } })
+  const shows = [
+    { kind: 'team_show', enabled: false },
+    { kind: 'pre_show', lineupStrategy: { type: 'shared' } },
+    { kind: 'x_show', stageCount: 9, lineupStrategy: { type: 'team', selection: 'open', stagesPerTeam: 2, playersPerStage: 2 } },
+    { kind: 'pk_show', stageCount: 4, lineupStrategy: { type: 'balanced', playersPerStage: 2 } }
+  ].map(show => ({ enabled: true, entries: [], scoreSource: 'simulated', includeScore: true, winnerBonus: 0, tieAward: 'all', ...show }))
+  const invalid = shows.map(show => show.kind === 'pk_show' ? { ...show, stageCount: 3 } : show)
+  assert.equal((await write('', { revision: 0, shows: invalid }, admin, 'PUT')).status, 400)
+  const saved = await write('', { revision: 0, shows }, admin, 'PUT')
+  assert.equal(saved.status, 200, saved.json.error)
+  const stages = Object.fromEntries(saved.json.data.shows.map(show => [show.kind, show.entries]))
+  assert.equal(stages.pre_show.length, 1)
+  let revision = saved.json.data.revision
+  const update = async (kind, index, mode, token, fields = {}, expected = 200, remove = false, previous = revision) => {
+    const result = await write('/lineup', { revision: previous, kind, mode, entry: { id: stages[kind][index].id, ...fields }, remove }, token, 'PUT')
+    assert.equal(result.status, expected, result.json.error)
+    if (expected === 200) revision = result.json.data.revision
+    return result.json
+  }
+  for (const index of [0, 2]) {
+    await update('x_show', index, 'songs', admin, { songId: 'song-' + index })
+    await update('x_show', index, 'selection', admin, { teamId: 'a' })
+  }
+  await update('x_show', 0, 'selection', admin, { teamId: 'a' }, 200, true)
+  await update('x_show', 2, 'selection', admin, { teamId: 'a' }, 200, true)
+  const latest = await request(path + '?roundId=' + roundId, { token: admin })
+  const grouped = latest.json.data.shows.map(show => show.kind === 'x_show' ?
+    { ...show, lineupStrategy: { ...show.lineupStrategy, selection: 'grouped' } } : show)
+  const groupedPlan = await write('', { revision, shows: grouped }, admin, 'PUT')
+  assert.equal(groupedPlan.status, 200, groupedPlan.json.error)
+  revision = groupedPlan.json.data.revision
+  data.Season[0].currentStage = 'concurrent'
+  await update('pre_show', 0, 'cast', captains.a, { playerIds: ['a'] }, 409)
+  await update('pre_show', 0, 'songs', admin, { songId: 'song-0' })
+  await update('pre_show', 0, 'selection', captains.a, {}, 400)
+  await update('pre_show', 0, 'cast', captains.a, { playerIds: ['a', 'a2'] }, 400)
+  assert.equal((await write('/settle-show', { revision, kind: 'pre_show' })).status, 409)
+  for (const teamId of teamIds) await update('pre_show', 0, 'cast', captains[teamId], { playerIds: [teamId] })
+  const preShow = await write('/settle-show', { revision, kind: 'pre_show' })
+  assert.equal(preShow.status, 200, preShow.json.error)
+  revision = preShow.json.data.revision
+  const sharedStage = preShow.json.data.stageResults[0].stages[0]
+  assert.equal(sharedStage.teamId, '')
+  assert.deepEqual(sharedStage.credits.map(credit => credit.teamId), teamIds)
+
+  for (const kind of ['x_show', 'pk_show']) {
+    for (const index of stages[kind].keys()) await update(kind, index, 'songs', admin, { songId: 'song-' + index })
+  }
+  await update('x_show', 0, 'selection', captains.a, {}, 409)
+  const chooseX = (index, id, expected, previous) => update('x_show', index, 'selection', admin, { teamId: id }, expected, false, previous)
+  const competingRevision = revision
+  await chooseX(0, 'a')
+  await chooseX(0, 'b', 409, competingRevision)
+  await chooseX(0, 'b', 409)
+  await chooseX(2, 'a', 409)
+  await update('x_show', 0, 'cast', captains.a, { playerIds: ['a', 'a2'] }, 409)
+  await chooseX(1, 'a')
+  await update('x_show', 0, 'cast', captains.a, { playerIds: ['a'] }, 400)
+  await update('x_show', 0, 'cast', captains.a, { playerIds: ['a', 'b'] }, 403)
+  await update('x_show', 0, 'cast', captains.a, { playerIds: ['a', 'a2'] })
+  await update('x_show', 1, 'selection', admin, { teamId: 'a' }, 409, true)
+  for (const [index, id] of teamIds.entries()) {
+    for (const stage of [index * 2, index * 2 + 1]) {
+      if (id !== 'a') await chooseX(stage, id)
+      if (stage % 2 === 1) {
+        await update('x_show', stage, 'cast', captains[id], { playerIds: [id, id + '2'] })
+        if (id !== 'a') await update('x_show', stage - 1, 'cast', captains[id], { playerIds: [id, id + '2'] })
+      }
+    }
+  }
+
+  await update('pk_show', 0, 'selection', captains.a, {}, 409)
+  const choosePk = (index, id, expected) => update('pk_show', index, 'selection', admin, { teamId: id }, expected)
+  for (const [index, id] of [[0, 'a'], [1, 'a'], [0, 'b'], [2, 'b'], [1, 'c']]) await choosePk(index, id)
+  const blocked = await choosePk(2, 'c', 409)
+  assert.match(blocked.error, /均分/)
+  // Casting stays available when the separate song-selection phase follows grouping.
+  data.Season[0].currentStage = 'song_select'
+  await choosePk(3, 'c')
+  await choosePk(2, 'd')
+  await choosePk(3, 'd')
+  for (const [index, id] of [[0, 'a'], [1, 'a'], [0, 'b'], [2, 'b'], [1, 'c'], [3, 'c'], [2, 'd'], [3, 'd']]) {
+    await update('pk_show', index, 'cast', captains[id], { playerIds: [id] })
+  }
+  data.Season[0].currentStage = 'performance'
+  const result = await write('/settle', { revision })
+  assert.equal(result.status, 200, result.json.error)
+  const x = result.json.data.result.shows.find(show => show.kind === 'x_show')
+  const pk = result.json.data.result.shows.find(show => show.kind === 'pk_show')
+  assert.equal(x.stages.length, 8)
+  assert.ok(x.stages.every(stage => stage.members.length === 2 && stage.members.every(member => member.teamId === stage.teamId)))
+  assert.ok(pk.stages.every(stage => stage.teamId === '' && stage.members.length === 2 && stage.credits.length === 2))
+})
+
+test('prepare extra-show stage counts and confirm a legacy PK before cross-team casting', async t => {
   resetFixtures()
   const roundId = 'cross-team-round'
   data.Season.push({ id: 'season', currentRound: 1, currentStage: 'preparation' })
@@ -1264,24 +1382,26 @@ test('prepare extra-show stage counts, cast a cross-team PK during grouping, the
   assert.equal((await phase('concurrent')).status, 200)
   assert.equal((await resize(6, (await readAdmin()).json.data.shows, 2)).status, 409)
   assert.equal((await lineup(6, 'cast', { ...plan, id: undefined }, host)).status, 409)
-  assert.equal((await lineup(6, 'cast', { ...plan, playerIds: ['opponent'] }, host)).status, 403)
+  assert.equal((await lineup(6, 'cast', { ...plan, playerIds: ['opponent'] }, host)).status, 409)
   assert.equal((await lineup(6, 'songs', { id: plan.id, songId: 'track' }, host)).status, 409)
-  const created = await lineup(6, 'cast', plan, host)
+  assert.equal((await lineup(6, 'cast', plan, host)).status, 409)
+  const created = await lineup(6, 'cast', { ...plan, teamId: 'a' }, admin)
   assert.equal(created.status, 200, created.json.error)
   const entry = created.json.data.shows[0].entries[0]
   assert.equal(entry.songId, null)
-  const joined = await lineup(7, 'cast', { ...entry, name: '不可替换舞台名', playerIds: ['opponent'] }, guest)
+  assert.equal((await lineup(7, 'cast', { ...entry, playerIds: ['opponent'] }, guest)).status, 409)
+  const withSong = await lineup(7, 'songs', { id: entry.id, songId: 'track' }, admin)
+  assert.equal(withSong.status, 200, withSong.json.error)
+  const joined = await lineup(8, 'cast', { ...entry, name: '不可替换舞台名', playerIds: ['opponent'] }, guest)
   assert.equal(joined.status, 200, joined.json.error)
   assert.equal(joined.json.data.shows[0].entries[0].name, plan.name)
   assert.deepEqual(joined.json.data.shows[0].entries[0].playerIds, ['player', 'opponent'])
   data.Round[0].teamReleased = false
   data.Round[0].songReleased = true
-  assert.equal((await lineup(8, 'cast', entry, host)).status, 409)
-  assert.equal((await lineup(8, 'songs', { id: entry.id, songId: 'track' }, guest)).status, 403)
-  const withSong = await lineup(8, 'songs', { id: entry.id, songId: 'track', playerIds: [] }, host)
-  assert.equal(withSong.status, 200, withSong.json.error)
-  assert.deepEqual(withSong.json.data.shows[0].entries[0].playerIds, ['player', 'opponent'])
-  assert.equal(withSong.json.data.shows[0].entries[0].songId, 'track')
+  assert.equal((await lineup(9, 'cast', entry, host)).status, 409)
+  assert.equal((await lineup(9, 'songs', { id: entry.id, songId: 'track' }, guest)).status, 403)
+  assert.equal((await lineup(9, 'songs', { id: entry.id, songId: 'track' }, host)).status, 403)
+  assert.equal(joined.json.data.shows[0].entries[0].songId, 'track')
   assert.equal((await phase('performance')).status, 200)
   assert.equal((await lineup(9, 'cast', entry, host)).status, 409)
   assert.equal((await lineup(9, 'songs', { id: entry.id, songId: null }, host)).status, 409)
@@ -1595,6 +1715,215 @@ test('a restarted multi-show round can save new team rating rules and uses them 
   assert.equal(locked.json.data.locked, true)
   assert.deepEqual(locked.json.data.rules, rules('C'))
   assert.equal((await write(rulesPath, { rules: rules('B') }, 'PUT')).json.code, 'RULES_LOCKED')
+})
+
+test('one player ballot allocates team songs, grouped X shows and balanced PK seats with silent teams', async t => {
+  resetFixtures()
+  const roundId = 'ballot-round'
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'concurrent', gameId: 'shengfeng2027' })
+  data.Round.push({ id: roundId, seasonId: 'season', index: 1, teamCount: 3, teamReleased: true, songReleased: true })
+  data.User.push(
+    { id: 'partner', name: '队员', role: 'player', loginCode: 'ballot-partner' },
+    { id: 'bravo', name: 'B 队长', role: 'player', loginCode: 'ballot-bravo' },
+    { id: 'charlie', name: 'C 队长', role: 'player' }
+  )
+  for (const [teamId, captainId] of [['a', 'player'], ['b', 'bravo'], ['c', 'charlie']]) {
+    data.RoundTeam.push({ id: teamId, name: teamId.toUpperCase(), captainId, roundId })
+    data.RoundTeamMember.push({ roundId, teamId, playerId: captainId })
+  }
+  data.RoundTeamMember.push({ roundId, teamId: 'a', playerId: 'partner' })
+  for (const id of ['t1', 't2', 't3', 'x1', 'x2', 'x3', 'x4', 'x5', 'x6', 'p1', 'p2', 'p3', 'pre']) {
+    data.Song.push({ id, name: id, difficulty: 4, mainAttribute: 'vocal' })
+  }
+  for (const songId of ['t1', 't2', 't3']) {
+    data.RoundSong.push({ id: `round-${songId}`, roundId, songId, songType: 'team_show', assignedTeamId: null })
+  }
+  const slots = ids => ids.map(id => ({ id, songId: id, teamId: '', playerIds: [], group: '全场', allowGuests: false }))
+  const points = { scoreSource: 'simulated', includeScore: true, tieAward: 'all', abstainRate: 0 }
+  data.RoundShowFormat.push({ _id: roundId, roundId, revision: 1, shows: [
+    { kind: 'pre_show', enabled: true, stageCount: 1, lineupStrategy: { type: 'shared' }, entries: slots(['pre']) },
+    { kind: 'team_show', enabled: true, entries: [] },
+    { kind: 'x_show', enabled: true, stageCount: 6, entries: slots(['x1', 'x2', 'x3', 'x4', 'x5', 'x6']),
+      lineupStrategy: { type: 'team', stagesPerTeam: 2, playersPerStage: 1, selection: 'grouped' } },
+    { kind: 'pk_show', enabled: true, stageCount: 3, entries: slots(['p1', 'p2', 'p3']),
+      lineupStrategy: { type: 'balanced', playersPerStage: 2 } }
+  ].map(show => ({ ...points, ...show })), stageResults: [] })
+  const request = launch(t)
+  const admin = await login(request, 'fixture-admin')
+  const member = await login(request, 'ballot-partner')
+  const captain = await login(request, 'fixture-player')
+  const bravo = await login(request, 'ballot-bravo')
+  const path = '/performance/show-format/song-ballot'
+  const get = token => request(path + '?roundId=' + roundId, { token })
+  const post = (action, token, body) => request(path + '/' + action, { token, method: 'POST', body: { roundId, ...body } })
+  const deadline = new Date(Date.now() + 60_000).toISOString()
+  assert.equal((await post('open', admin, { kinds: ['pre_show'], deadline })).status, 400)
+  const opened = await post('open', admin, { kinds: ['team_show', 'x_show', 'pk_show'], deadline })
+  assert.equal(opened.status, 200, opened.json.error)
+  const pools = opened.json.data.ballot.pools
+  assert.deepEqual(pools.map(({ id, quota }) => [id, quota]), [['team_show-0', 1], ['x_show-1', 1], ['x_show-2', 1], ['pk_show-0', 2]])
+  const choose = (poolId, ...stageIds) => ({ poolId, stageIds })
+  const choices = [choose('team_show-0', 'round-t1'), choose('x_show-1', 'x1'), choose('x_show-2', 'x2'), choose('pk_show-0', 'p1', 'p2')]
+  assert.equal((await post('submit', member, { choices: [choose('x_show-1', 'x2')] })).status, 400)
+  const submitted = await post('submit', member, { choices })
+  assert.equal(submitted.status, 200, submitted.json.error)
+  assert.deepEqual(submitted.json.data.ballot.ownBallot, choices)
+  const review = (await get(admin)).json.data.ballot
+  assert.deepEqual(review.votes.map(vote => [vote.playerId, vote.teamId, vote.choices]), [['partner', 'a', choices]])
+  assert.equal((await get(captain)).json.data.ballot.votes, undefined)
+  assert.deepEqual((await get(captain)).json.data.ballot.progress, [{ teamId: 'a', name: 'A', total: 2, submitted: 1 }])
+  assert.deepEqual((await get(captain)).json.data.ballot.ownBallot, [])
+  assert.equal((await post('submit', member, { choices: [choose('pk_show-0', 'p3')] })).status, 409)
+  assert.equal((await post('submit', bravo, { choices: [choose('pk_show-0', 'p1', 'p2')] })).status, 200)
+  assert.equal((await request('/songs/claim', { method: 'POST', token: captain,
+    body: { roundId, roundSongId: 'round-t2', teamId: 'a' } })).status, 409)
+  assert.equal((await request('/admin/concurrent/publish', { method: 'POST', token: admin, body: { roundId } })).json.code,
+    'SONG_BALLOT_ACTIVE')
+
+  data.RoundSongBallot[0].deadline = new Date(Date.now() - 1)
+  assert.equal((await post('submit', captain, { choices })).status, 409)
+  const revealed = await get(admin)
+  assert.equal(revealed.status, 200, revealed.json.error)
+  assert.equal(revealed.json.data.ballot.status, 'settled', revealed.json.data.ballot.error)
+  assert.equal(data.TeamSong.length, 3)
+  assert.equal(data.TeamSong.find(row => row.teamId === 'a').songId, 't1')
+  assert.equal(new Set(data.TeamSong.map(row => row.songId)).size, 3)
+  assert.deepEqual(data.RoundShowFormat[0].shows[0].entries, slots(['pre']))
+  const x = data.RoundShowFormat[0].shows.find(show => show.kind === 'x_show').entries
+  const pk = data.RoundShowFormat[0].shows.find(show => show.kind === 'pk_show').entries
+  assert.equal(x[0].teamId, 'a')
+  assert.equal(x[1].teamId, 'a')
+  for (const teamId of ['a', 'b', 'c']) {
+    assert.equal(x.filter((entry, index) => entry.teamId === teamId && index % 2 === 0).length, 1)
+    assert.equal(x.filter((entry, index) => entry.teamId === teamId && index % 2 === 1).length, 1)
+    assert.equal(pk.filter(entry => entry.selectedTeamIds.includes(teamId)).length, 2)
+  }
+  assert.ok(pk.every(entry => entry.selectedTeamIds.length === 2 && new Set(entry.selectedTeamIds).size === 2 && !entry.teamId))
+  assert.ok(revealed.json.data.ballot.results.filter(row => row.teamId === 'c').every(row => row.rank === null))
+  assert.deepEqual((await get(admin)).json.data.ballot.results, revealed.json.data.ballot.results)
+  assert.equal(data.TeamSong.length, 3)
+  const cast = await request('/performance/show-format/lineup', { method: 'PUT', token: captain,
+    body: { roundId, revision: 2, kind: 'x_show', mode: 'cast', entry: { id: 'x1', playerIds: ['partner'] } } })
+  assert.equal(cast.status, 200, cast.json.error)
+})
+
+test('ungrouped X shows allocate two distinct stages per team even when nobody submits', async t => {
+  resetFixtures()
+  const roundId = 'single-pool-round'
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'song_select' })
+  data.Round.push({ id: roundId, seasonId: 'season', index: 1, teamCount: 2 })
+  data.User.push({ id: 'other', name: '另一选手', role: 'player' })
+  data.RoundTeam.push({ id: 'a', name: 'A', roundId }, { id: 'b', name: 'B', roundId })
+  data.RoundTeamMember.push({ roundId, teamId: 'a', playerId: 'player' }, { roundId, teamId: 'b', playerId: 'other' })
+  const entries = Array.from({ length: 5 }, (_, index) => {
+    const id = 'x' + (index + 1)
+    data.Song.push({ id, name: id })
+    return { id, songId: id, playerIds: [] }
+  })
+  data.RoundShowFormat.push({ _id: roundId, roundId, revision: 1, shows: [{ kind: 'x_show', enabled: true,
+    stageCount: 5, lineupStrategy: { type: 'team', stagesPerTeam: 2, playersPerStage: 1, selection: 'open' }, entries }] })
+  const request = launch(t)
+  const admin = await login(request, 'fixture-admin')
+  const path = '/performance/show-format/song-ballot'
+  const open = () => request(path + '/open', { token: admin, method: 'POST',
+    body: { roundId, kinds: ['x_show'], deadline: new Date(Date.now() + 60_000).toISOString() } })
+  const opened = await open()
+  assert.equal(opened.status, 200, opened.json.error)
+  assert.deepEqual(opened.json.data.ballot.pools.map(pool => [pool.id, pool.quota]), [['x_show-0', 2]])
+  assert.equal((await open()).status, 409)
+  assert.equal((await request(path + '/cancel', { token: admin, method: 'POST', body: { roundId } })).status, 200)
+  assert.equal((await open()).status, 200)
+  data.RoundSongBallot[0].deadline = new Date(Date.now() - 1)
+  const { scheduleSongBallots } = require('../src/services/songBallot')
+  const { loadContext } = require('../src/routes/performanceFormat')
+  const server = new (require('node:events').EventEmitter)()
+  t.after(() => server.emit('close'))
+  scheduleSongBallots(server, loadContext)
+  await new Promise(resolve => setImmediate(resolve))
+  const ballot = data.RoundSongBallot[0]
+  assert.equal(ballot.status, 'settled', ballot.error)
+  assert.equal(ballot.results.length, 4)
+  assert.equal(new Set(ballot.results.map(row => row.stageId)).size, 4)
+  assert.ok(ballot.results.every(row => row.rank === null))
+  for (const teamId of ['a', 'b']) assert.equal(ballot.results.filter(row => row.teamId === teamId).length, 2)
+  assert.equal(data.RoundShowFormat[0].shows[0].entries.filter(entry => !entry.teamId).length, 1)
+})
+
+test('team members share a private versioned budget, and early closure allocates by sealed bids', async t => {
+  resetFixtures()
+  const roundId = 'team-strategy'
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'concurrent' })
+  data.Round.push({ id: roundId, seasonId: 'season', index: 1, teamCount: 2, songReleased: false })
+  data.User.push(
+    { id: 'member', name: '同队队员', role: 'player', loginCode: 'strategy-member' },
+    { id: 'opponent', name: '另队队员', role: 'player', loginCode: 'strategy-opponent' },
+    { id: 'outsider', name: '未入队', role: 'player', loginCode: 'strategy-outsider' }
+  )
+  data.RoundTeam.push({ id: 'a', name: 'A 团', captainId: 'player', roundId }, { id: 'b', name: 'B 团', captainId: 'opponent', roundId })
+  data.RoundTeamMember.push({ roundId, teamId: 'a', playerId: 'player' }, { roundId, teamId: 'a', playerId: 'member' },
+    { roundId, teamId: 'b', playerId: 'opponent' })
+  for (const id of ['a-song', 'b-song', 'x1', 'x2']) data.Song.push({ id, name: id })
+  for (const songId of ['a-song', 'b-song']) data.RoundSong.push({ id: songId, roundId, songId, assignedTeamId: null })
+  const preset = { enabled: true, scoreSource: 'simulated', includeScore: true, tieAward: 'all', abstainRate: 0 }
+  data.RoundShowFormat.push({ _id: roundId, roundId, revision: 1, stageResults: [], shows: [
+    { ...preset, kind: 'pre_show', enabled: false, entries: [] }, { ...preset, kind: 'team_show', entries: [] },
+    { ...preset, kind: 'pk_show', enabled: false, entries: [] },
+    { ...preset, kind: 'x_show', stageCount: 2, lineupStrategy: { type: 'team', stagesPerTeam: 1, playersPerStage: 1, selection: 'open' },
+      entries: ['x1', 'x2'].map(id => ({ id, songId: id, playerIds: [] })) }
+  ] })
+  const request = launch(t)
+  const [admin, captain, member, opponent, outsider] = await Promise.all(['fixture-admin', 'fixture-player', 'strategy-member',
+    'strategy-opponent', 'strategy-outsider'].map(code => login(request, code)))
+  const calendar = '/performance/show-format/song-ballot'
+  const post = (action, token, body) => request(calendar + '/' + action, { token, method: 'POST', body: { roundId, ...body } })
+  const read = token => request(calendar + '?roundId=' + roundId, { token })
+  const lineup = '/performance/show-format/lineup'
+  const changeLineup = (token, revision, mode, stage, playerIds, workspace) => request(lineup, { token, method: 'PUT',
+    body: { roundId, revision, workspace, kind: 'x_show', mode, entry: { id: stage, playerIds } } })
+  assert.equal((await changeLineup(captain, 1, 'selection', 'x1', [])).status, 409)
+  assert.equal((await request('/songs/claim', { token: captain, method: 'POST', body: { roundId, roundSongId: 'a-song', teamId: 'a' } })).status, 409)
+  const deadline = new Date(Date.now() + 60_000).toISOString()
+  const opened = await post('open', admin, { mode: 'bidding', kinds: ['team_show', 'x_show'], deadline })
+  assert.equal(opened.status, 200, opened.json.error)
+  const { sessionId, budget } = opened.json.data.ballot
+  assert.equal(budget, 12)
+  const bid = (poolId, stageId, points) => ({ poolId, stageId, points })
+  const plan = (token, revision, bids) => post('team-plan', token, { sessionId, revision, bids })
+  assert.equal((await plan(outsider, 0, [])).status, 403)
+  assert.equal((await plan(member, 0, [bid('team_show-0', 'a-song', 7), bid('x_show-0', 'x1', 6)])).status, 400)
+  const original = [bid('team_show-0', 'a-song', 6), bid('x_show-0', 'x1', 6)]
+  const saved = await plan(captain, 0, original)
+  assert.equal(saved.status, 200, saved.json.error)
+  assert.deepEqual((await read(member)).json.data.ballot.ownPlan.bids, original)
+  assert.equal((await read(opponent)).json.data.ballot.ownPlan, undefined)
+  assert.equal((await read(opponent)).json.data.ballot.teamPlans, undefined)
+  assert.equal((await post('close', member)).status, 403)
+  assert.equal((await plan(member, 0, [])).status, 409)
+  const finalA = [bid('team_show-0', 'a-song', 5), bid('x_show-0', 'x1', 7)]
+  assert.equal((await plan(member, 1, finalA)).status, 200)
+  const finalB = [bid('team_show-0', 'a-song', 4), bid('x_show-0', 'x1', 8)]
+  assert.equal((await plan(opponent, 0, finalB)).status, 200)
+  assert.deepEqual((await read(admin)).json.data.ballot.teamPlans.find(item => item.teamId === 'a').bids, finalA)
+  const closed = await post('close', admin)
+  assert.equal(closed.status, 200, closed.json.error)
+  assert.equal(closed.json.data.ballot.status, 'settled', closed.json.data.ballot.error)
+  assert.ok(Date.parse(closed.json.data.ballot.closedEarlyAt) < Date.parse(deadline))
+  const winners = closed.json.data.ballot.results
+  assert.equal(winners.find(item => item.stageId === 'x1').teamId, 'b')
+  assert.equal(winners.find(item => item.stageId === 'a-song').teamId, 'a')
+  assert.equal(winners.find(item => item.stageId === 'x1').points, 8)
+  assert.equal((await plan(member, 2, [])).status, 409)
+  assert.equal((await post('close', admin)).json.data.ballot.results.length, 4)
+
+  const room = await request(lineup + '?roundId=' + roundId + '&workspace=team', { token: member })
+  assert.equal(room.status, 200, room.json.error)
+  assert.deepEqual(room.json.data.shows[0].entries.map(stage => stage.id), ['x2'])
+  assert.equal((await changeLineup(member, 2, 'cast', 'x1', ['member'], 'team')).status, 403)
+  assert.equal((await changeLineup(member, 2, 'cast', 'x2', ['opponent'], 'team')).status, 403)
+  const cast = await changeLineup(member, 2, 'cast', 'x2', ['player'], 'team')
+  assert.equal(cast.status, 200, cast.json.error)
+  assert.equal((await changeLineup(captain, 2, 'cast', 'x2', ['member'], 'team')).status, 409)
+  assert.equal((await changeLineup(captain, 3, 'cast', 'x2', ['member'], 'team')).status, 200)
 })
 
 test('legacy rounds move references before removal and preserve ambiguous duplicates', async () => {

@@ -1,0 +1,299 @@
+<template>
+  <section v-if="admin || inChat || page?.ballot || failure" class="round-panel song-ballot">
+    <div class="round-panel-head">
+      <div>
+        <h2>{{ ballot?.mode === 'bidding' ? '团队筹码选歌' : '选歌决策' }}</h2>
+        <p v-if="ballot">{{ statusText }} · {{ ballot.closedEarlyAt ? '提前截止' : '截止' }} {{ formatTime(ballot.closedEarlyAt || ballot.deadline) }}</p>
+      </div>
+      <t-button v-if="admin || failure" variant="outline" :loading="loading" @click="load()">刷新</t-button>
+    </div>
+    <p v-if="failure" role="alert">{{ failure }}</p>
+    <template v-if="ballot">
+      <ul v-if="ballot.mode === 'ranked' && ballot.progress.length" class="ballot-progress" aria-label="提交进度">
+        <li v-for="team in ballot.progress" :key="team.teamId">{{ team.name }} {{ team.submitted }}/{{ team.total }} 人已提交</li>
+      </ul>
+      <p v-if="ballot.error" role="alert">{{ ballot.error }}</p>
+      <section v-if="admin" class="ballot-review" aria-label="各队提交明细">
+        <h3>{{ ballot.mode === 'bidding' ? '团队筹码方案' : '选手志愿明细' }}</h3>
+        <details v-for="team in ballot.progress" :key="team.teamId">
+          <summary>{{ team.name }} · {{ ballot.mode === 'ranked' ? `${team.submitted}/${team.total} 人提交` : (teamPlan(team.teamId) ? '已有方案' : '待保存') }}</summary>
+          <template v-if="ballot.mode === 'ranked'">
+            <p v-for="vote in ballot.votes?.filter(vote => vote.teamId === team.teamId)" :key="vote.playerId">
+              <strong>{{ vote.playerName }}</strong>
+              <span v-for="choice in vote.choices" :key="choice.poolId" class="review-choice">
+                {{ poolName(getPool(choice.poolId)) }} · {{ choice.stageIds.map(id => stageName(getPool(choice.poolId), id)).join(' → ') }}
+              </span>
+            </p>
+          </template>
+          <template v-else-if="teamPlan(team.teamId)">
+            <p>{{ teamPlan(team.teamId)?.editorName }}于 {{ formatTime(teamPlan(team.teamId)?.updatedAt) }} 保存</p>
+            <ul class="ballot-results">
+              <li v-for="bid in teamPlan(team.teamId)?.bids" :key="bid.poolId + ':' + bid.stageId">
+                {{ poolName(getPool(bid.poolId)) }} · {{ stageName(getPool(bid.poolId), bid.stageId) }} · {{ bid.points }} 筹码
+              </li>
+            </ul>
+          </template>
+        </details>
+      </section>
+      <template v-if="ballot.status === 'settled'">
+        <section v-for="pool in ballot.pools" :key="pool.id" class="ballot-pool">
+          <h3>{{ poolName(pool) }}</h3>
+          <ul class="ballot-results">
+            <li v-for="result in ballot.results?.filter(row => row.poolId === pool.id)" :key="result.teamId + ':' + result.stageId">
+              <strong>{{ result.teamName }}</strong> · {{ stageName(pool, result.stageId) }}
+              <span v-if="result.points != null" class="round-inline-note"> · {{ result.points }} 筹码</span>
+              <span v-else-if="result.rank != null" class="round-inline-note"> · 本队第 {{ result.rank }} 志愿</span>
+              <span v-else-if="result.rank === null" class="round-inline-note"> · 系统补位</span>
+            </li>
+          </ul>
+        </section>
+      </template>
+      <form v-else-if="!admin && !readonly && ballot.mode === 'bidding' && ballot.canVote && !deadlineReached" @submit.prevent="saveBids">
+        <p>全队共用一份方案。可以把筹码集中给最想要的歌，也可以分给几首备选。截止后筹码高的优先，同分抽签，剩余配额自动补齐。</p>
+        <div class="ballot-budget">
+          <strong>剩余 {{ remaining }} / {{ ballot.budget }} 筹码</strong>
+          <span v-if="ballot.ownPlan">{{ ballot.ownPlan.editorName }}最后保存于 {{ formatTime(ballot.ownPlan.updatedAt) }}</span>
+        </div>
+        <p v-if="conflict" role="status">队友保存了新版方案。<t-button type="button" variant="outline" @click="syncBids">载入最新版</t-button></p>
+        <fieldset v-for="pool in ballot.pools" :key="pool.id" class="ballot-pool">
+          <legend>{{ poolName(pool) }} · 每队 {{ pool.quota }} 个舞台</legend>
+          <label v-for="stage in pool.stages" :key="stage.id" class="bid-row">
+            <span><strong>{{ stageName(pool, stage.id) }}</strong><small>{{ stageDetails(stage) }}</small></span>
+            <span><input type="number" min="0" :max="remaining + bidPoints(pool.id, stage.id)" step="1"
+              :aria-label="`${stageName(pool, stage.id)}的筹码`" :value="bidPoints(pool.id, stage.id)"
+              :disabled="saving || conflict" @input="setBid(pool.id, stage.id, $event)" /> 筹码</span>
+          </label>
+        </fieldset>
+        <t-button type="submit" theme="primary" :disabled="!bidsDirty || conflict || remaining < 0" :loading="saving">保存本队方案</t-button>
+      </form>
+      <p v-else-if="readonly && ballot.status === 'open' && !deadlineReached">在队内聊天室打开「选歌决策」参与本轮选歌。</p>
+      <template v-else-if="!admin && !readonly && ballot.ownBallot.length">
+        <section v-for="choice in ballot.ownBallot" :key="choice.poolId" class="ballot-pool">
+          <h3>{{ poolName(getPool(choice.poolId)) }}</h3>
+          <ol class="ballot-results">
+            <li v-for="id in choice.stageIds" :key="id">{{ stageName(getPool(choice.poolId), id) }}</li>
+          </ol>
+        </section>
+      </template>
+      <form v-else-if="!readonly && ballot.canVote && !deadlineReached" @submit.prevent="send">
+        <p>按喜欢程度填写，可跳过一个秀或分区。提交后锁定，截止时按已收到的志愿分配，未填满的配额由系统补齐。</p>
+        <fieldset v-for="pool in ballot.pools" :key="pool.id" class="ballot-pool">
+          <legend>{{ poolName(pool) }} · 每队 {{ pool.quota }} 个舞台</legend>
+          <label v-for="index in Math.min(pool.limit, pool.stages.length, (draft[pool.id]?.length ?? 0) + 1)" :key="index" class="ballot-field">
+            <span>第 {{ index }} 志愿</span>
+            <select :value="draft[pool.id]?.[index - 1] ?? ''" :disabled="saving" @change="setChoice(pool.id, index - 1, $event)">
+              <option value="">请选择</option>
+              <option v-for="stage in pool.stages" :key="stage.id" :value="stage.id"
+                :disabled="draft[pool.id]?.some((id, rank) => id === stage.id && rank !== index - 1)">{{ stageOption(stage) }}</option>
+            </select>
+          </label>
+        </fieldset>
+        <t-button type="submit" theme="primary" :disabled="!choices.length" :loading="saving">提交本轮志愿</t-button>
+      </form>
+      <p v-else-if="!admin && ballot.status === 'open' && !deadlineReached">加入本轮队伍后即可提交志愿。</p>
+      <div v-if="admin && ballot.status === 'open'" class="ballot-budget">
+        <t-button theme="primary" :loading="saving" @click="close">{{ deadlineReached ? '结算选歌' : '提前截止并分配' }}</t-button>
+        <t-button theme="danger" variant="outline" :loading="saving" @click="cancel">取消本轮决策</t-button>
+      </div>
+    </template>
+    <form v-else-if="admin && page" class="ballot-setup" @submit.prevent="open">
+      <fieldset class="ballot-pool">
+        <legend>选歌方式</legend>
+        <label class="ballot-check"><input v-model="mode" type="radio" value="bidding" />团队筹码 <small>每队共享预算，可在多个秀之间取舍。</small></label>
+        <label class="ballot-check"><input v-model="mode" type="radio" value="ranked" />个人志愿 <small>每人提交一次，系统汇总队内偏好。</small></label>
+      </fieldset>
+      <p>选择参与决策的秀。赛前秀使用管理员直接指定的曲目。</p>
+      <label v-for="option in page.options" :key="option.kind" class="ballot-check">
+        <input v-model="kinds" type="checkbox" :value="option.kind" :disabled="!!option.reason || !page.canOpen || saving" />
+        {{ showLabels[option.kind] }}<span v-if="option.reason" class="round-inline-note">{{ option.reason }}</span>
+      </label>
+      <p v-if="!page.canOpen" class="round-inline-note">进入本轮组队或选歌阶段后可开放志愿。</p>
+      <label class="ballot-field"><span>截止时间（本地时间）</span>
+        <input v-model="deadline" type="datetime-local" required :disabled="!page.canOpen || saving" />
+      </label>
+      <t-button type="submit" theme="primary" :disabled="!page.canOpen || !selectedKinds.length || !deadline" :loading="saving">开放选歌决策</t-button>
+    </form>
+    <p v-else-if="inChat && !loading && !failure">等待管理员开放本轮选歌决策。</p>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onScopeDispose, ref, watch } from 'vue'
+import { DialogPlugin } from 'tdesign-vue-next'
+import { showLabels } from '../../types/showFormat'
+import { cancelSongBallot, closeSongBallot, getSongBallot, openSongBallot, saveTeamPlan, submitSongBallot } from '../../services/songBallotService'
+import type { BallotKind, BallotMode, BallotPool, BallotStage, StageBid } from '../../services/songBallotService'
+import { useSfRefresh } from '../../composables/useSfRefresh'
+
+const props = defineProps<{ roundId: string; admin?: boolean; readonly?: boolean; inChat?: boolean }>()
+const emit = defineEmits<{ managed: [kinds: BallotKind[]] }>()
+const page = ref<Awaited<ReturnType<typeof getSongBallot>> | null>(null)
+const ballot = computed(() => page.value?.ballot)
+const loading = ref(false)
+const saving = ref(false)
+const failure = ref('')
+const kinds = ref<BallotKind[]>([])
+const deadline = ref('')
+const mode = ref<BallotMode>('bidding')
+const draft = ref<Record<string, string[]>>({})
+const bids = ref<StageBid[]>([])
+const bidsDirty = ref(false)
+const bidRevision = ref(0)
+const remaining = computed(() => (ballot.value?.budget ?? 0) - bids.value.reduce((sum, bid) => sum + bid.points, 0))
+const conflict = computed(() => bidsDirty.value && bidRevision.value !== (ballot.value?.ownPlan?.revision ?? 0))
+const choices = computed(() => Object.entries(draft.value).filter(([, stageIds]) => stageIds.length)
+  .map(([poolId, stageIds]) => ({ poolId, stageIds })))
+const selectedKinds = computed(() => kinds.value.filter(kind => page.value?.options?.some(option => option.kind === kind && !option.reason)))
+const now = ref(Date.now())
+const deadlineReached = computed(() => !!ballot.value?.closedEarlyAt || now.value >= Date.parse(ballot.value?.deadline ?? ''))
+const statusText = computed(() => {
+  if (ballot.value?.status === 'settled') return '已揭晓'
+  if (ballot.value?.status === 'settling' || deadlineReached.value) return '已截止，等待分配'
+  if (ballot.value?.mode === 'bidding') return '筹码分配中'
+  return ballot.value?.ownBallot.length ? '已提交志愿' : '志愿收集中'
+})
+let currentRequest = 0
+
+function poolName(pool?: BallotPool) {
+  return pool ? showLabels[pool.kind] + (pool.number ? ` · 分区 ${pool.number}` : '') : ''
+}
+function getPool(id: string) { return ballot.value?.pools.find(pool => pool.id === id) }
+function teamPlan(id: string) { return ballot.value?.teamPlans?.find(plan => plan.teamId === id) }
+function formatTime(value?: string) { return value ? new Date(value).toLocaleString('zh-CN') : '' }
+function stageName(pool: BallotPool | undefined, id: string) {
+  const stage = pool?.stages.find(stage => stage.id === id)
+  if (!stage) return id
+  return stage.name === stage.songName ? stage.songName : `${stage.name} · ${stage.songName}`
+}
+const attributeLabel = { vocal: '声乐', dance: '舞蹈', charm: '魅力' }
+function stageOption(stage: BallotStage) {
+  const title = stage.name === stage.songName ? stage.name : `${stage.name} · ${stage.songName}`
+  return [title, stageDetails(stage)].filter(Boolean).join(' · ')
+}
+function stageDetails(stage: BallotStage) {
+  return [stage.style, stage.mainAttribute && attributeLabel[stage.mainAttribute],
+    stage.difficulty != null && `难度 ${stage.difficulty}`, stage.risk != null && `风险 ${stage.risk}`].filter(Boolean).join(' · ')
+}
+function bidPoints(poolId: string, stageId: string) {
+  return bids.value.find(bid => bid.poolId === poolId && bid.stageId === stageId)?.points ?? 0
+}
+function setBid(poolId: string, stageId: string, event: Event) {
+  const input = event.target as HTMLInputElement
+  const original = bidPoints(poolId, stageId)
+  const points = Math.max(0, Math.min(remaining.value + original, Math.trunc(Number(input.value) || 0)))
+  if (input.value && Number(input.value) !== points) input.value = String(points)
+  if (points === original) return
+  const next = bids.value.filter(bid => bid.poolId !== poolId || bid.stageId !== stageId)
+  if (points) next.push({ poolId, stageId, points })
+  bids.value = next
+  bidsDirty.value = true
+}
+function syncBids() {
+  bids.value = ballot.value?.ownPlan?.bids.map(bid => ({ ...bid })) ?? []
+  bidRevision.value = ballot.value?.ownPlan?.revision ?? 0
+  bidsDirty.value = false
+}
+function setChoice(poolId: string, index: number, event: Event) {
+  const id = (event.target as HTMLSelectElement).value
+  const values = [...(draft.value[poolId] ?? [])]
+  if (id) values[index] = id
+  else values.splice(index, 1)
+  draft.value[poolId] = values
+}
+function update(data: Awaited<ReturnType<typeof getSongBallot>>, saved = false) {
+  const previous = ballot.value?.sessionId ?? ballot.value?.deadline
+  page.value = data
+  const changed = previous !== (data.ballot?.sessionId ?? data.ballot?.deadline)
+  if (changed) draft.value = {}
+  if (changed || saved || !bidsDirty.value) syncBids()
+  emit('managed', data.ballot?.kinds ?? [])
+}
+async function load(keepFailure = false) {
+  if (saving.value) return
+  const request = ++currentRequest
+  loading.value = true
+  try {
+    const data = await getSongBallot(props.roundId)
+    if (request === currentRequest) {
+      update(data)
+      if (!keepFailure) failure.value = ''
+    }
+  } catch (error) {
+    if (request === currentRequest) failure.value = error instanceof Error ? error.message : '读取志愿失败'
+  } finally {
+    if (request === currentRequest) loading.value = false
+  }
+}
+async function write(action: () => ReturnType<typeof getSongBallot>) {
+  if (saving.value) return
+  saving.value = true
+  failure.value = ''
+  const request = ++currentRequest
+  loading.value = false
+  try {
+    const data = await action()
+    if (request === currentRequest) update(data, true)
+  } catch (error) {
+    if (request === currentRequest) failure.value = error instanceof Error ? error.message : '志愿操作失败'
+  } finally {
+    saving.value = false
+    if (request !== currentRequest) void load()
+    else if (failure.value) void load(true)
+  }
+}
+function open() {
+  void write(() => openSongBallot(props.roundId, selectedKinds.value, new Date(deadline.value).toISOString(), mode.value))
+}
+function send() {
+  void write(() => submitSongBallot(props.roundId, choices.value))
+}
+function saveBids() {
+  const sessionId = ballot.value?.sessionId
+  if (sessionId) void write(() => saveTeamPlan(props.roundId, sessionId, bidRevision.value, bids.value))
+}
+function close() {
+  const roundId = props.roundId
+  const dialog = DialogPlugin.confirm({ header: '结束选歌决策', body: '系统将锁定已保存的方案，立即分配所有舞台。尚未参与的队伍也会获得剩余名额。',
+    onConfirm: () => { dialog.destroy(); if (roundId === props.roundId) void write(() => closeSongBallot(roundId)) },
+    onClose: () => dialog.destroy() })
+}
+function cancel() {
+  const roundId = props.roundId
+  const dialog = DialogPlugin.confirm({ header: '取消本轮决策', body: '已保存的筹码方案或志愿会被清除。', theme: 'warning',
+    onConfirm: () => {
+      dialog.destroy()
+      if (roundId === props.roundId) void write(() => cancelSongBallot(roundId))
+    }, onClose: () => dialog.destroy() })
+}
+watch(() => props.roundId, () => {
+  currentRequest++
+  update({ ballot: null })
+  deadline.value = ''
+  kinds.value = []
+  void load()
+}, { immediate: true })
+useSfRefresh(() => load(), /\/(?:songs|teams|season)(?:\/|\?|$)|\/performance\/show-format(?:\?|$|\/(?:lineup|song-ballot)(?:\/|\?|$))/)
+const timer = window.setInterval(() => {
+  now.value = Date.now()
+  if (ballot.value && ballot.value.status !== 'settled' && deadlineReached.value && !loading.value) void load()
+}, 5000)
+onScopeDispose(() => window.clearInterval(timer))
+</script>
+
+<style scoped>
+.song-ballot { margin-block: 0 1rem; }
+.ballot-pool { border: 1px solid var(--td-component-stroke); border-radius: 8px; padding: 0.75rem; margin: 0 0 0.75rem; }
+.ballot-pool h3, .ballot-pool legend { margin: 0; font-size: 1rem; font-weight: 600; }
+.ballot-field, .ballot-check { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-block: 0.6rem; }
+.ballot-field select, .ballot-field input { border: 1px solid var(--td-component-stroke); border-radius: 4px; background: var(--td-bg-color-container); color: inherit; padding: 0.4rem; max-width: 100%; }
+.ballot-progress, .ballot-results { margin: 0.5rem 0 0; padding-inline-start: 1.4rem; }
+.ballot-progress { margin-bottom: 0.75rem; }
+.ballot-review { margin-block: 0.75rem; }
+.ballot-review details { padding-block: 0.45rem; border-bottom: 1px solid var(--td-component-stroke); }
+.ballot-review summary { cursor: pointer; }
+.review-choice, .bid-row small { display: block; color: var(--td-text-color-secondary); }
+.ballot-budget { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin-block: 0.75rem; }
+.bid-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.4rem; border-bottom: 1px solid var(--td-component-stroke); }
+.bid-row:last-child { border-bottom: 0; }
+.bid-row input { width: 4.5rem; padding: 0.3rem; background: var(--td-bg-color-container); color: inherit; border: 1px solid var(--td-component-stroke); border-radius: 4px; }
+</style>

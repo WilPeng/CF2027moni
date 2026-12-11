@@ -1,12 +1,10 @@
-﻿<template>
+<template>
   <div class="player-team work-view" data-layout="play" data-view="PlayerTeamView">
     <StageStatusView :round="currentRound" stage="teaming" title="组队中心">
       <template #current>
         <div class="team-header">
           <p class="subtitle">{{ isCurrentUserCaptain ? '作为队长，管理你的队伍' : '申请加入或接收邀请' }}</p>
         </div>
-        <ShowLineupPanel v-if="isCurrentUserCaptain && myTeam?.members?.some(member => member.playerId === currentUser?.id)"
-          :round-id="'round-' + currentRound" mode="cast" hide-empty />
 
         <!-- 未开放提示 -->
         <div v-if="!isTeamReleased" class="release-locked-banner">
@@ -295,7 +293,6 @@ import { useSeasonStore } from '../../stores/seasonStore'
 import { useTeamStore } from '../../stores/teamStore'
 import { usePlayerStore } from '../../stores/playerStore'
 import { useAuthStore } from '../../stores/authStore'
-import ShowLineupPanel from '../../components/common/ShowLineupPanel.vue'
 import {
   invitePlayerToTeam,
   applyToTeam,

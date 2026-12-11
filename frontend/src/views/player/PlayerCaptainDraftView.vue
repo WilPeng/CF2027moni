@@ -4,7 +4,6 @@
       <h1>队长蛇形选人</h1>
       <p>第{{ currentRound }}公演 · 队长轮流从候选池选人，蛇形往返</p>
     </div>
-    <ShowLineupPanel v-if="draft?.status === 'completed' && myTeamId" :round-id="roundId" mode="cast" hide-empty />
 
     <div v-if="!draft || !draft.exists" class="waiting">
       <span class="waiting-icon">⏳</span>
@@ -79,7 +78,6 @@ import { getCaptainDraft, pickCaptainDraft } from '../../services/api'
 import { useAuthStore } from '../../stores/authStore'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import UserAvatar from '../../components/common/UserAvatar.vue'
-import ShowLineupPanel from '../../components/common/ShowLineupPanel.vue'
 
 const route = useRoute()
 const authStore = useAuthStore()

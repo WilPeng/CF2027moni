@@ -8,14 +8,15 @@
     </div>
 
     <SongPlanningTabs :round="String(route.params.round || seasonStore.currentRoundNumber)" />
+    <SongBallotPanel :round-id="getRoundId()" admin @managed="managedShows = $event" />
 
     <div class="round-desk">
       <section class="round-panel">
-        <div class="round-panel-head"><div><h2>本轮曲目</h2><p>先加入曲目，再开放抢选或手动分配。</p></div>
-          <t-button theme="primary" :loading="loadingSongLibrary || adding" @click="openAddDialog">从歌曲库添加</t-button></div>
+        <div class="round-panel-head"><div><h2>本轮曲目</h2><p>{{ managedShows.includes('team_show') ? '团秀曲目由本轮选歌决策统一分配。' : '加入曲目后可开放选歌决策，或由管理员直接分配。' }}</p></div>
+          <t-button v-if="!managedShows.includes('team_show')" theme="primary" :loading="loadingSongLibrary || adding" @click="openAddDialog">从歌曲库添加</t-button></div>
         <dl class="round-metrics">
           <div><dt>曲目</dt><dd>{{ roundSongs.length }}</dd></div><div><dt>待开放</dt><dd>{{ pendingSongsCount }}</dd></div>
-          <div><dt>抢选中</dt><dd>{{ releasedSongsCount }}</dd></div><div><dt>已分配</dt><dd>{{ assignedSongsCount }}</dd></div>
+          <div><dt>待分配</dt><dd>{{ releasedSongsCount }}</dd></div><div><dt>已分配</dt><dd>{{ assignedSongsCount }}</dd></div>
         </dl>
         <div class="round-list-control"><t-input v-model="songSearch" class="round-search" placeholder="搜索曲名" aria-label="搜索本轮曲目" clearable />
           <t-select v-model="songFilter" aria-label="曲目状态" style="width:130px" :options="songFilters" /></div>
@@ -26,9 +27,9 @@
               <td><strong>{{ getSongName(song.songId) }}</strong><div class="round-inline-note">{{ getSongStyle(song.songId) }} · {{ getSongTypeLabel(song.songType) }}</div>
                 <div class="round-inline-note">难度 {{ getSongDifficulty(song.songId) }} · {{ getSongMainAttr(song.songId) }} · 基准 {{ getSongBase(song.songId) }} · 风险 {{ getSongRisk(song.songId) }}</div></td>
               <td><t-tag :theme="songStatusTheme(song)" variant="light" size="small">{{ songStatusText(song) }}</t-tag></td>
-              <td><div class="round-toolbar">
+            <td><div v-if="!managedShows.includes('team_show')" class="round-toolbar">
             <template v-if="!song.assignedTeamId">
-              <t-button v-if="!song.released" theme="primary" size="small" @click="releaseSong(song.id)">释放抢选</t-button>
+              <t-button v-if="!song.released" theme="primary" size="small" @click="releaseSong(song.id)">开放分配</t-button>
               <t-button v-else theme="success" size="small" @click="openAssignDialog(song)">直接分配</t-button>
               <t-button theme="danger" variant="outline" size="small" @click="handleRemoveSong(song)">移出</t-button>
             </template>
@@ -50,7 +51,7 @@
       </section>
       <aside class="round-panel">
         <div class="round-panel-head"><div><h2>队伍选歌进度</h2><p>{{ teamsWithoutSong.length }} 支队伍尚未选歌</p></div></div>
-        <t-button variant="outline" :loading="randomAssigning" :disabled="!unassignedTeams.length || !unassignedSongs.length" @click="handleRandomAssign">随机分配剩余歌曲</t-button>
+        <t-button v-if="!managedShows.includes('team_show')" variant="outline" :loading="randomAssigning" :disabled="!unassignedTeams.length || !unassignedSongs.length" @click="handleRandomAssign">随机分配剩余歌曲</t-button>
         <div class="team-song-progress">
           <t-checkbox v-model="showUnassignedSongsOnly">只看未选歌的队伍</t-checkbox>
           <div v-for="{ team, assignment, song } in teamProgressOnPage" :key="team.id" class="team-song-progress-row">
@@ -171,6 +172,8 @@ import { useTeamStore } from '../../stores/teamStore'
 import { useSongStore } from '../../stores/songStore'
 import RoundSongDetails from '../../components/common/RoundSongDetails.vue'
 import SongPlanningTabs from '../../components/admin/SongPlanningTabs.vue'
+import SongBallotPanel from '../../components/common/SongBallotPanel.vue'
+import type { BallotKind } from '../../services/songBallotService'
 import StagePhotoDialog from '../../components/admin/StagePhotoDialog.vue'
 import { useSeasonStore } from '../../stores/seasonStore'
 import { getTeams as dsGetTeams } from '../../services/dataService'
@@ -201,7 +204,8 @@ const randomAssigning = ref(false)
 const teams = computed(() => teamStore.teams)
 const songSearch = ref('')
 const songFilter = ref('all')
-const songFilters = [{value:'all',label:'全部'},{value:'pending',label:'待开放'},{value:'released',label:'抢选中'},{value:'assigned',label:'已分配'}]
+const songFilters = [{value:'all',label:'全部'},{value:'pending',label:'待开放'},{value:'released',label:'待分配'},{value:'assigned',label:'已分配'}]
+const managedShows = ref<BallotKind[]>([])
 const visibleSongs = computed(() => roundSongs.value.filter(song => {
   const state = song.assignedTeamId ? 'assigned' : song.released ? 'released' : 'pending'
   return (songFilter.value === 'all' || songFilter.value === state) && getSongName(song.songId).toLocaleLowerCase().includes(songSearch.value.trim().toLocaleLowerCase())
@@ -308,7 +312,7 @@ function getSongTypeLabel(type?: string): string {
 
 function songStatusText(song: any): string {
   if (song.assignedTeamId) return `已归 ${getTeamName(song.assignedTeamId)}`
-  if (song.released) return '抢选中'
+  if (song.released) return '待分配'
   return '未释放'
 }
 
@@ -325,7 +329,7 @@ const pendingSongsCount = computed(() => roundSongs.value.filter((s: any) => !s.
 async function releaseSong(roundSongId: string) {
   try {
     await songStore.releaseSong(roundSongId, getRoundId())
-    MessagePlugin.success('歌曲已释放，队长可以抢选')
+    MessagePlugin.success('曲目已开放分配')
   } catch (error: any) {
     MessagePlugin.error(error.message || '释放失败')
   }
@@ -513,7 +517,7 @@ async function refreshData() {
 watch(getRoundId, refreshData, { immediate: true })
 
 // websocket：管理员释放歌曲、队长抢选、队伍变更后实时刷新
-useSfRefresh(() => { void refreshData() }, /\/(?:songs|teams)\//)
+useSfRefresh(() => { void refreshData() }, /\/(?:songs\/|teams\/|performance\/show-format\/song-ballot)/)
 </script>
 
 <style scoped lang="scss">

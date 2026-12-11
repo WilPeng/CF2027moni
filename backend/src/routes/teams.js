@@ -16,6 +16,7 @@ const RoundDraft = require('../models/RoundDraft')
 const TeamSong = require('../models/TeamSong')
 const { createStagePhotoRouter } = require('./stagePhotos')
 const { createTeamChatRouter } = require('./teamChat')
+const { guardTeamSongWrite } = require('./songBallot')
 const { findRoundSong, resolveSongType } = require('../services/roundSongTypes')
 
 const router = express.Router()
@@ -700,7 +701,7 @@ router.post('/free/leave', auth, async (req, res) => {
 
 // POST /api/teams/free/assign-songs  { roundId, assignments: [{ songId, teamId }] }
 // 管理员为自由组建预分配：每首歌对应第几个团（覆盖式设置）
-router.post('/free/assign-songs', auth, requireAdmin, async (req, res) => {
+router.post('/free/assign-songs', auth, requireAdmin, guardTeamSongWrite(req => getRound(req.body?.roundId), async (req, res) => {
   try {
     const { roundId, assignments } = req.body || {}
     if (!Array.isArray(assignments)) {
@@ -756,7 +757,7 @@ router.post('/free/assign-songs', auth, requireAdmin, async (req, res) => {
     console.error('free assign songs error:', e)
     res.status(500).json({ success: false, error: '分配歌曲失败', code: 'SERVER_ERROR' })
   }
-})
+}))
 
 // ================================================================
 // 分组模式：队长蛇形选人（groupingMode = 'captain_draft'）互动选秀

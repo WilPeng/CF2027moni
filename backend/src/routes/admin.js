@@ -25,6 +25,8 @@ const PlayerPerformance = require('../models/PlayerPerformance')
 const Elimination = require('../models/Elimination')
 const RoundCaptain = require('../models/RoundCaptain')
 const { findShowFormat, lockShowRulesForStage, withRoundMutation } = require('../services/performanceMutation')
+const { readSongBallot } = require('../services/songBallot')
+const { guardTeamSongWrite } = require('./songBallot')
 
 // ===== 辅助函数 =====
 
@@ -488,8 +490,18 @@ router.post('/team/random', auth, requireAdmin, async (req, res) => {
 // 选歌管理
 // ================================================================
 
+async function legacySongRound(req) {
+  const { roundId } = req.body ?? {}
+  if (typeof roundId !== 'string') return null
+  const exact = await Round.findOne({ id: roundId })
+  const alias = roundId.match(/^round[_-](\d+)$/)
+  if (exact || !alias) return exact
+  const season = await getCurrentSeason(req.gameId) ?? await getCurrentSeason()
+  return season ? Round.findOne({ seasonId: season.id, index: Number(alias[1]) }) : null
+}
+
 // POST /api/admin/song/release
-router.post('/song/release', auth, requireAdmin, async (req, res) => {
+router.post('/song/release', auth, requireAdmin, guardTeamSongWrite(legacySongRound, async (req, res) => {
   try {
     const { roundId, songIds, songType = 'team_show' } = req.body
     if (!roundId || !Array.isArray(songIds)) {
@@ -515,10 +527,10 @@ router.post('/song/release', auth, requireAdmin, async (req, res) => {
     console.error(e)
     res.status(500).json({ success: false, error: '释放歌曲失败', code: 'SERVER_ERROR' })
   }
-})
+}, { openOnly: true }))
 
 // POST /api/admin/song/assign
-router.post('/song/assign', auth, requireAdmin, async (req, res) => {
+router.post('/song/assign', auth, requireAdmin, guardTeamSongWrite(legacySongRound, async (req, res) => {
   try {
     const { roundId, assignments } = req.body
     if (!roundId || !Array.isArray(assignments)) {
@@ -547,7 +559,7 @@ router.post('/song/assign', auth, requireAdmin, async (req, res) => {
     console.error(e)
     res.status(500).json({ success: false, error: '分配歌曲失败', code: 'SERVER_ERROR' })
   }
-})
+}))
 
 // ================================================================
 // 训练统计
@@ -820,6 +832,11 @@ router.post('/concurrent/publish', auth, requireAdmin, (req, res) => queueTraini
       }
     }
     if (!round) return res.status(400).json({ success: false, error: '轮次不存在', code: 'NO_ROUND' })
+
+    const ballot = await readSongBallot(round)
+    if (ballot && ballot.status !== 'settled') {
+      return res.status(409).json({ success: false, error: '请等待本轮全员志愿分配完成后再公布结果', code: 'SONG_BALLOT_ACTIVE' })
+    }
 
     const frontRoundId = `round-${round.index}`
     const roundFilter = { $in: [round.id, frontRoundId] }

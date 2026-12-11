@@ -96,15 +96,43 @@ export interface ShowEntry {
   playerIds: string[]
   score: number | null
   allowGuests?: boolean
+  selectedTeamIds?: string[]
 }
 export type ShowLineupEntry = Omit<ShowEntry, 'id' | 'score'> & { id?: string }
-export type ShowLineupMode = 'cast' | 'songs'
+export type ShowLineupMode = 'cast' | 'songs' | 'selection'
+export type ShowLineupStrategy =
+  | { type: 'shared' }
+  | { type: 'team'; stagesPerTeam: number; playersPerStage: number; selection: 'open' | 'grouped' }
+  | { type: 'balanced'; playersPerStage: number }
+
+export interface ShowLineupStage extends ShowLineupEntry {
+  id: string
+  pool?: number
+  songName?: string
+}
+
+export interface ShowLineupShow {
+  kind: ShowKind
+  scoreSource: ShowScoreSource
+  stageCount?: number
+  locked: boolean
+  entries: ShowLineupStage[]
+  lineupStrategy?: ShowLineupStrategy
+  castEditable?: boolean
+  songsEditable?: boolean
+  ballotManaged?: boolean
+  stageQuota?: number
+  stageCapacity?: number
+  readyTeams?: string[]
+  planError?: string
+}
+
 export interface ShowLineup {
   castEditable: boolean
   songsEditable: boolean
   captainTeamId: string | null
   revision: number
-  shows: Array<{ kind: ShowKind; scoreSource: ShowScoreSource; stageCount?: number; locked: boolean; entries: Array<ShowLineupEntry & { id: string }> }>
+  shows: ShowLineupShow[]
   teams: ShowTeam[]
   songs: Array<{ id: string; name: string }>
 }
@@ -123,6 +151,7 @@ export interface ShowConfig {
   teamRankBy?: 'best' | 'total'
   tieAward: 'all' | 'none'
   stageCount?: number
+  lineupStrategy?: ShowLineupStrategy
   entries: ShowEntry[]
 }
 
@@ -323,11 +352,17 @@ export interface PlayerShowFormatState {
   safeTeams: SafeShowTeam[]
 }
 
+export function defaultLineupStrategy(kind: ShowKind): ShowLineupStrategy | undefined {
+  if (kind === 'pre_show') return { type: 'shared' }
+  if (kind === 'x_show') return { type: 'team', stagesPerTeam: 1, playersPerStage: 1, selection: 'open' }
+  if (kind === 'pk_show') return { type: 'balanced', playersPerStage: 2 }
+}
+
 export function defaultShows(): ShowConfig[] {
   return (Object.keys(showLabels) as ShowKind[]).map(kind => ({
     kind, enabled: kind === 'team_show', scoreSource: kind === 'pk_show' ? 'choice' : 'approval',
     includeScore: kind === 'team_show', winnerBonus: 0, rankBonuses: [], abstainRange: { min: 0.05, max: 0.05 }, gameMode: 'none',
-    filmEnabled: true, teamRankBy: 'best', tieAward: 'all', entries: []
+    filmEnabled: true, teamRankBy: 'best', tieAward: 'all', entries: [], lineupStrategy: defaultLineupStrategy(kind)
   }))
 }
 

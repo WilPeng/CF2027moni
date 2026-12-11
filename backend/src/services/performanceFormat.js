@@ -63,7 +63,8 @@ function normalizeShows(input) {
     const rankBonuses = (show.rankBonuses ?? (winnerBonus > 0 ? [winnerBonus] : []))
       .map((points, index) => readPoints(points, `${label}第 ${index + 1} 名加分`))
     const lineupStrategy = normalizeLineupStrategy(show.kind, show.lineupStrategy, formatError)
-    const stageCount = lineupStrategy?.type === 'shared' ? 1 : show.kind === 'team_show' ? undefined : show.stageCount
+    const stageCount = lineupStrategy?.type === 'shared' && show.enabled ? 1 :
+      show.kind === 'team_show' ? undefined : show.stageCount
     if (stageCount !== undefined && (!Number.isInteger(stageCount) || stageCount < 1 || stageCount > 200)) {
       throw formatError(`${label}的舞台数量须为 1 至 200 的整数`)
     }
@@ -190,7 +191,7 @@ function scoreStage(show, entry, context) {
   }, context.teamRatingRules)
 
   return {
-    id: entry.id, name, group: entry.group, teamId: shared ? '' : team.id, teamName: shared ? null : team.name,
+    id: entry.id, name, group: entry.group, teamId: shared ? '' : team.id, teamName: shared ? undefined : team.name,
     songId: song?.id ?? null, songName: song?.name ?? null, members,
     score: show.scoreSource === 'manual' ? entry.score : teamScore,
     teamRating: rating?.teamRating ?? null

@@ -18,6 +18,9 @@ const DangerConfirm = require('../models/DangerConfirm')
 const { roundIds, findShowFormat, canEditShowRules, showTeamRatingRules, withRoundMutation, replaceRoundData } = require('../services/performanceMutation')
 const { ensureRoundAudience, generateAudienceVoteForRound } = require('../services/audienceVoteService')
 const { SHOW_LABELS, formatError, normalizeShows, showEntries, calculateShow, calculateFormat, rankBy, rankShowTeamsByGroup } = require('../services/performanceFormat')
+const { planError, poolNumber, lineupTeamIds, stageQuota, teamSongsReady, selectStage, castStage } = require('../services/showLineupStrategy')
+const { assertSongBallotAllows, ballotKinds, readSongBallot } = require('../services/songBallot')
+const { createSongBallotRouter } = require('./songBallot')
 const {
   settledShows, adminShowView, adminFormatResult, matrixGroups, playerMatrixGroups, selectMatrixBallot, matrixPage, visibleFormatResults,
   addScoreReveal, teamRatingReveals, liveFormatStandings, formatStandingColumns
@@ -88,7 +91,7 @@ async function loadContext(round) {
   const availableSongs = songs.filter(song => !song.gameId || !season?.gameId || song.gameId === season.gameId)
   return {
     teams: roster, teamsById, songsById: new Map(availableSongs.map(song => [song.id, song])),
-    roundIndex: round.index, season
+    roundIndex: round.index, teamCount: round.teamCount ?? roster.length, season
   }
 }
 
@@ -116,10 +119,11 @@ function requireRevision(format, revision) {
   if (revision !== (format?.revision ?? 0)) throw formatError('本轮赛制已更新，请重新载入后再操作', 409)
 }
 
-function lineupView(format, context, round, actor) {
+function lineupView(format, context, round, actor, ballot, teamWorkspace = false) {
   const admin = actor.role === 'admin'
-  const captain = context.teams.find(team => team.captainId === actor.userId && team.players.some(player => player.id === actor.userId))
-  if (!admin && !captain) throw formatError('额外秀由本轮队长安排', 403)
+  const memberTeam = context.teams.find(team => team.players.some(player => player.id === actor.userId))
+  const captain = memberTeam?.captainId === actor.userId ? memberTeam : null
+  if (!admin && !captain && (!teamWorkspace || !memberTeam)) throw formatError('请先加入本轮队伍', 403)
   const season = context.season
   const current = season?.currentRound === round.index
   const adminEditable = admin && (season?.currentRound < round.index ||
@@ -127,15 +131,36 @@ function lineupView(format, context, round, actor) {
   const castOpen = current && ['concurrent', 'teaming'].includes(season?.currentStage) &&
     (round.teamReleased || (round.groupingMode === 'song' && round.songReleased))
   const songsOpen = current && ['concurrent', 'song_select'].includes(season?.currentStage) && round.songReleased
+  const strategyCastOpen = castOpen || (current && season.currentStage === 'song_select' && round.songReleased)
+  const availableTeams = context.teams.filter(team => team.players.length)
   const settled = new Set(settledShows(format).map(show => show.kind))
   return {
     castEditable: Boolean(!format?.result && (adminEditable || (!admin && castOpen))),
     songsEditable: Boolean(!format?.result && (adminEditable || (!admin && songsOpen))),
-    captainTeamId: captain?.id ?? null, revision: format?.revision ?? 0,
-    shows: (format?.shows ?? []).filter(show => show.enabled && show.kind !== 'team_show').map(show => ({
-      kind: show.kind, scoreSource: show.scoreSource, stageCount: show.stageCount, locked: settled.has(show.kind),
-      entries: show.entries.map(({ score, ...entry }) => entry)
-    })),
+    captainTeamId: (teamWorkspace ? memberTeam : captain)?.id ?? null, revision: format?.revision ?? 0,
+    shows: (format?.shows ?? []).filter(show => show.enabled && show.kind !== 'team_show').map(show => {
+      const { kind, scoreSource, stageCount, lineupStrategy } = show
+      const locked = Boolean(format.result || settled.has(kind))
+      const ballotManaged = Boolean(ballot?.kinds.includes(kind))
+      const songsConfirmed = ballotManaged && ballot.status === 'settled' && current &&
+        ['concurrent', 'teaming', 'song_select'].includes(season?.currentStage)
+      return {
+        kind, scoreSource, stageCount, locked,
+        ...(lineupStrategy && {
+          lineupStrategy, ballotManaged, planError: planError(show, context.teamCount), stageQuota: stageQuota(show, context.teamCount),
+          castEditable: Boolean(!locked && (adminEditable || (!admin && (strategyCastOpen || songsConfirmed)))),
+          songsEditable: Boolean(!locked && !ballotManaged && adminEditable),
+          readyTeams: availableTeams.filter(team => teamSongsReady(show, team.id, context)).map(team => team.id),
+          stageCapacity: lineupStrategy.type === 'shared' ? context.teamCount :
+            lineupStrategy.type === 'balanced' ? lineupStrategy.playersPerStage : 1
+        }),
+        entries: show.entries.map(({ score, ...entry }, index) => lineupStrategy ? {
+          ...entry, selectedTeamIds: lineupTeamIds(show, entry, context), pool: poolNumber(show, index),
+          songName: context.songsById.get(entry.songId)?.name
+        } : entry).filter(entry => !teamWorkspace || admin || (lineupStrategy ? entry.selectedTeamIds?.includes(memberTeam?.id) :
+          entry.teamId && (entry.teamId === memberTeam?.id || entry.allowGuests)))
+      }
+    }),
     teams: context.teams.map(team => ({
       id: team.id, name: team.name,
       players: team.players.map(({ id, name }) => ({ id, name }))
@@ -171,7 +196,7 @@ function resizeShowStages(show) {
   while (entries.length < show.stageCount) {
     entries.push({
       id: randomUUID(), teamId: '', name: '', group: '全场', playerIds: [], songId: null, score: null,
-      allowGuests: show.kind === 'pk_show' || show.kind === 'captain_show'
+      allowGuests: !show.lineupStrategy && (show.kind === 'pk_show' || show.kind === 'captain_show')
     })
   }
   return { ...show, entries }
@@ -206,7 +231,8 @@ function playerState(format, context, playerId) {
     kind: show.kind, label: SHOW_LABELS[show.kind],
     stages: showEntries(show, context).map(entry => ({
       id: entry.id, teamName: context.teamsById.get(entry.teamId)?.name,
-      name: entry.name, group: entry.group, songName: context.songsById.get(entry.songId)?.name,
+      name: entry.name || (show.lineupStrategy ? context.songsById.get(entry.songId)?.name : ''),
+      group: entry.group, songName: context.songsById.get(entry.songId)?.name,
       members: entry.playerIds.map(playerId => ({ playerId }))
     }))
   }))
@@ -324,6 +350,7 @@ function buildRoundResults(round, result, context) {
 function createPerformanceFormatRouter(resolveRound) {
   const router = express.Router()
   router.use('/game', createShowGameRouter(resolveRound, loadContext))
+  router.use('/song-ballot', createSongBallotRouter(resolveRound, loadContext))
 
   function endpoint(handler) {
     return async (req, res) => {
@@ -401,37 +428,69 @@ function createPerformanceFormatRouter(resolveRound) {
   })))
 
   router.get('/lineup', auth, endpoint(async (round, req) => {
-    const [format, context] = await Promise.all([findShowFormat(round), loadContext(round)])
-    return lineupView(format, context, round, req.user)
+    const [format, context, ballot] = await Promise.all([findShowFormat(round), loadContext(round), readSongBallot(round)])
+    return lineupView(format, context, round, req.user, ballot, req.query.workspace === 'team')
   }))
 
   router.put('/lineup', auth, endpoint((round, req) => withRoundMutation(round, async () => {
-    const [format, context] = await Promise.all([findShowFormat(round), loadContext(round)])
-    const board = lineupView(format, context, round, req.user)
+    const [format, context, ballot] = await Promise.all([findShowFormat(round), loadContext(round), readSongBallot(round)])
     const { kind, mode, entry, remove } = req.body
-    if (mode !== 'cast' && mode !== 'songs') throw formatError('请选择排人或选歌')
-    if (!format || !(mode === 'cast' ? board.castEditable : board.songsEditable)) {
+    if (!['cast', 'songs', 'selection'].includes(mode)) throw formatError('请选择排人或选歌')
+    const teamWorkspace = req.body.workspace === 'team'
+    const board = lineupView(format, context, round, req.user, ballot, teamWorkspace)
+    if (mode !== 'cast' && ballot?.kinds.includes(kind)) throw formatError('该秀的曲目由本轮全员志愿分配', 409)
+    const show = format?.shows.find(show => show.enabled && show.kind !== 'team_show' && show.kind === kind)
+    const showBoard = board.shows.find(show => show.kind === kind)
+    const admin = req.user.role === 'admin'
+    if (!admin && mode === 'selection') {
+      if (show?.lineupStrategy?.type === 'shared') throw formatError('赛前秀由各队共演管理员指定的歌曲')
+      throw formatError('请在队内聊天室填写选歌决策，舞台将统一分配', 409)
+    }
+    if (teamWorkspace && (mode !== 'cast' || remove === true)) throw formatError('这里只能编辑本队的参演名单', 403)
+    const permissions = show?.lineupStrategy ? showBoard : board
+    if (!format || !(mode === 'cast' ? permissions?.castEditable : permissions?.songsEditable)) {
       throw formatError(mode === 'cast' ? '请在组队开放后安排额外秀参演人选' : '请在选歌开放后分配额外秀曲目', 409)
     }
     requireRevision(format, req.body.revision)
-    const show = format.shows.find(show => show.enabled && show.kind !== 'team_show' && show.kind === kind)
-    if (!show || board.shows.find(show => show.kind === kind)?.locked) throw formatError('该环节已锁定或尚未开启', 409)
+    if (!show || showBoard.locked) throw formatError('该环节已锁定或尚未开启', 409)
     if (!entry || typeof entry !== 'object') throw formatError('请选择舞台')
     const existing = show.entries.find(stage => stage.id === entry.id)
     if (entry.id && !existing) throw formatError('舞台不存在，请重新载入', 404)
-    const admin = req.user.role === 'admin'
+    if (teamWorkspace && !showBoard.entries.some(stage => stage.id === entry.id)) throw formatError('只能编辑本队的参演名单', 403)
     const ownTeam = context.teamsById.get(board.captainTeamId)
     let updated
     if (mode === 'songs') {
       if (!existing) throw formatError('请选择已规划的舞台')
-      if (!admin && existing.teamId !== ownTeam.id) throw formatError('请由舞台发起队长分配曲目', 403)
+      if (!admin && (show.lineupStrategy || ['x_show', 'pk_show'].includes(kind) || existing.teamId !== ownTeam.id)) {
+        throw formatError('该舞台的曲目由管理员设置', 403)
+      }
       const { songId } = entry
       if (songId !== null && (typeof songId !== 'string' || !context.songsById.has(songId) ||
           (songId !== existing.songId && context.songsById.get(songId).enabled === false))) {
         throw formatError('请选择有效歌曲')
       }
+      if (show.lineupStrategy && songId !== existing.songId && (existing.playerIds.length ||
+          (show.lineupStrategy.type !== 'shared' && lineupTeamIds(show, existing, context).length))) {
+        throw formatError('请先清空该舞台的参演名单或撤回队伍选歌，再更换曲目', 409)
+      }
       updated = { ...existing, songId }
+    } else if (show.lineupStrategy) {
+      if (!existing) throw formatError('请选择已规划的舞台')
+      const team = admin ? context.teamsById.get(entry.teamId) : ownTeam
+      const dropInactive = admin && mode === 'selection' && remove === true &&
+        lineupTeamIds(show, existing, context).includes(entry.teamId)
+      if (!team?.players.length && !dropInactive) throw formatError('请选择已有队员的本轮队伍')
+      if (mode === 'selection') {
+        if (show.lineupStrategy.type === 'shared') throw formatError('赛前秀由各队共演管理员指定的歌曲')
+        updated = selectStage(show, existing, team ?? { id: entry.teamId, players: [] }, context, remove === true, formatError)
+      } else {
+        updated = castStage(show, existing, team, context, remove === true ? [] : entry.playerIds, formatError)
+      }
     } else {
+      if (mode === 'selection') throw formatError('该环节未配置队伍选歌')
+      if (!admin && ['x_show', 'pk_show'].includes(kind) && (!existing?.teamId || !existing.songId)) {
+        throw formatError('请等待舞台统一分配后再安排参演选手', 409)
+      }
       if (!existing && show.stageCount !== undefined) throw formatError('请使用预先准备中配置的舞台', 409)
       const ownPlayers = new Set(ownTeam?.players.map(player => player.id) ?? [])
       const mayManage = admin || !existing?.teamId || existing.teamId === ownTeam.id
@@ -447,7 +506,7 @@ function createPerformanceFormatRouter(resolveRound) {
         if (!Array.isArray(entry.playerIds) || entry.playerIds.length > 200) throw formatError('请提供有效的参演名单')
         const allowed = admin ? new Set(context.teams.flatMap(team => team.players.map(player => player.id))) : ownPlayers
         if (entry.playerIds.some(id => !allowed.has(id))) throw formatError('请安排有权限选择的本轮选手', 403)
-        const metadata = mayManage ? entry : existing
+        const metadata = mayManage && !teamWorkspace ? entry : existing
         const teamId = admin ? entry.teamId : existing?.teamId || ownTeam.id
         if (!context.teamsById.has(teamId)) throw formatError('请选择本轮队伍')
         updated = {
@@ -464,7 +523,7 @@ function createPerformanceFormatRouter(resolveRound) {
     const shows = normalizeShows(format.shows.map(item => item.kind === kind ? { ...show, entries } : item))
     const next = { ...format, shows, revision: format.revision + 1 }
     await collection().replaceOne({ _id: round.id }, next)
-    return lineupView(next, context, round, req.user)
+    return lineupView(next, context, round, req.user, ballot, teamWorkspace)
   })))
 
   router.put('/', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {
@@ -473,6 +532,26 @@ function createPerformanceFormatRouter(resolveRound) {
     requireRevision(format, req.body.revision)
     await requireEditable(round, format, context.season)
     const previousShows = format?.shows && normalizeShows(format.shows)
+    const ballot = await readSongBallot(round)
+    for (const kind of ballot?.kinds ?? []) {
+      const current = previousShows?.find(show => show.kind === kind)
+      const next = shows.find(show => show.kind === kind)
+      if (!next?.enabled || (kind !== 'team_show' && (current?.stageCount !== next.stageCount ||
+          JSON.stringify(current?.lineupStrategy) !== JSON.stringify(next.lineupStrategy) ||
+          JSON.stringify(stageLineup(current?.entries ?? [])) !== JSON.stringify(stageLineup(next.entries))))) {
+        throw formatError('该秀已纳入全员志愿，请保留舞台、曲目与选歌分区', 409)
+      }
+    }
+    for (const show of shows.filter(show => show.enabled && show.lineupStrategy)) {
+      const previous = previousShows?.find(item => item.kind === show.kind)
+      if (previous?.enabled && previous.stageCount === show.stageCount &&
+          JSON.stringify(previous.lineupStrategy) === JSON.stringify(show.lineupStrategy)) continue
+      const problem = planError(show, context.teamCount)
+      if (problem) throw formatError(problem)
+      if (!previous?.lineupStrategy && show.entries.some(entry => entry.teamId || entry.playerIds.length || entry.selectedTeamIds?.length)) {
+        throw formatError('请先清空原有舞台的队伍和参演名单，再启用选歌与派人策略', 409)
+      }
+    }
     const previousSafety = readSafetyRules(format?.safetyRules)
     const safetyRules = normalizeSafetyRules(req.body.safetyRules ?? previousSafety, shows)
     const isMatchup = rule => rule.source === 'matchup'
@@ -505,8 +584,14 @@ function createPerformanceFormatRouter(resolveRound) {
     for (const previous of previousShows ?? []) {
       if (previous.kind === 'team_show') continue
       const updated = shows.find(show => show.kind === previous.kind)
+      const strategyChanged = JSON.stringify(previous.lineupStrategy) !== JSON.stringify(updated.lineupStrategy)
+      if ((previous.lineupStrategy || updated.lineupStrategy) && (strategyChanged || previous.stageCount !== updated.stageCount) &&
+          previous.entries.some(entry => entry.teamId || entry.playerIds.length || entry.selectedTeamIds?.length)) {
+        throw formatError('请先清空该秀的参演名单并撤回选歌，再调整选歌与派人策略或舞台数量', 409)
+      }
       if ((performing || previous.stageCount !== undefined || updated.stageCount !== undefined) &&
-          JSON.stringify(stageLineup(previous.entries)) !== JSON.stringify(stageLineup(updated.entries))) {
+          JSON.stringify(stageLineup(previous.entries.map(entry => updated.lineupStrategy ? { ...entry, allowGuests: false } : entry))) !==
+          JSON.stringify(stageLineup(updated.entries))) {
         throw formatError('请在组队页面安排额外秀人选，在选歌页面分配曲目', 409)
       }
     }
@@ -531,6 +616,7 @@ function createPerformanceFormatRouter(resolveRound) {
     const [format, season] = await Promise.all([findShowFormat(round), Season.findOne({ id: round.seasonId })])
     requireRevision(format, req.body.revision)
     await requireEditable(round, format, season)
+    await assertSongBallotAllows(round, ballotKinds)
     if (!canEditShowRules(format, season, round.index)) throw formatError('本轮赛制已锁定', 409)
     if (format?.stageResults?.length) throw formatError('已有环节结算，请先撤回，再切换赛制', 409)
     await collection().deleteOne({ _id: round.id })
@@ -553,6 +639,7 @@ function createPerformanceFormatRouter(resolveRound) {
     requireRevision(format, req.body.revision)
     const show = format.shows.find(show => show.enabled && show.kind === req.body.kind)
     if (!show) throw formatError('本轮没有这个环节')
+    await assertSongBallotAllows(round, [show.kind], { openOnly: true })
     requireShowActivity(round, context.season, show.kind)
     if (format.result || format.stageResults.some(result => result.kind === show.kind)) {
       return { ...adminState(format, context), locked: Boolean(format.result) }
@@ -572,6 +659,7 @@ function createPerformanceFormatRouter(resolveRound) {
     if (format.result) return { ...adminState(format, context), locked: true }
     requireCurrentPerformance(round, context.season)
     await requireEditable(round, format, context.season)
+    await assertSongBallotAllows(round, ballotKinds, { openOnly: true })
 
     const { scoring, films } = await loadScoringContext(round, format, context)
     const filmResult = addShowFilms(calculateFormat(format.shows, scoring, format.stageResults), format.shows, films)
@@ -681,4 +769,4 @@ function createPerformanceFormatRouter(resolveRound) {
   return router
 }
 
-module.exports = { createPerformanceFormatRouter, restartShowFormat }
+module.exports = { createPerformanceFormatRouter, restartShowFormat, loadContext }

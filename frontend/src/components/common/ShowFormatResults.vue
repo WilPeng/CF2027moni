@@ -99,7 +99,7 @@
               <strong>{{ stageLabel(show, stage) }}</strong>
               <t-tag v-if="show.kind !== 'pk_show' && safeTeamIds.has(stage.teamId)" theme="success" variant="light" size="small">安全团</t-tag>
               <div class="round-inline-note">
-                <template v-if="show.kind !== 'pk_show'">{{ stage.teamName }}<template v-if="stage.songName"> · </template></template>
+                <template v-if="show.kind !== 'pk_show' && stage.teamName">{{ stage.teamName }}<template v-if="stage.songName"> · </template></template>
                 <template v-if="showStageSong(show, stage)">{{ stage.songName }}</template>
               </div>
               <t-button v-if="roundId && canOpenMatrix(show) && hasStageMatrix(show, stage.id)" size="small" variant="outline"
@@ -292,7 +292,7 @@ function matrixLabel(show: ShowResult, matrix: { group: string; stageId?: string
 }
 
 function showStageSong(show: ShowResult, stage: ScoredStage) {
-  return stage.songName && stageLabel(show, stage) !== '《' + stage.songName + '》'
+  return stage.songName && ![stage.songName, '《' + stage.songName + '》'].includes(stageLabel(show, stage))
 }
 
 function showTeamCredits(show: ShowResult) {

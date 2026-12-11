@@ -1,12 +1,10 @@
-﻿<template>
+<template>
   <div class="player-song-group work-view" data-layout="play" data-view="PlayerSongGroupView">
     <StageStatusView :round="currentRound" stage="teaming" title="按歌分组">
       <template #current>
         <div class="team-header">
           <p class="subtitle">选择一首你想演唱的歌曲，选到同一首歌的选手会自动组成一队</p>
         </div>
-        <ShowLineupPanel v-if="currentUser && myTeam?.captainId === currentUser.id && myTeam.members?.some(member => member.playerId === currentUser?.id)"
-          :round-id="'round-' + currentRound" mode="cast" hide-empty />
 
         <!-- 未开放提示 -->
         <div v-if="!songReleased" class="release-locked-banner">
@@ -100,7 +98,6 @@ import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useRoute } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '../../stores/authStore'
-import ShowLineupPanel from '../../components/common/ShowLineupPanel.vue'
 import { useTeamStore } from '../../stores/teamStore'
 import { usePlayerStore } from '../../stores/playerStore'
 import { getConcurrentReleaseStatus, getSongGroupOptions, selectSongForGroup } from '../../services/api'

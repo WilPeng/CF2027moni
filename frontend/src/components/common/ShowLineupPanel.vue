@@ -3,12 +3,12 @@
     <div class="round-panel-head">
       <div>
         <h2>{{ casting ? '额外秀参演名单' : '额外秀选歌' }}</h2>
-        <p v-if="casting && !admin">队长可以认领舞台，也可以在开放跨团报名的舞台安排本队选手。</p>
+        <p v-if="teamWorkspace">舞台确认后，本队成员都可以修改参演名单。</p>
       </div>
       <div class="round-toolbar">
         <slot name="links" />
-        <router-link v-if="casting && !admin" class="round-inline-link"
-          :to="{ name: 'PlayerSongSelection', query: { tab: 'lineup' } }">额外秀选歌</router-link>
+        <router-link v-if="casting && !admin && !teamWorkspace" class="round-inline-link"
+          :to="{ name: 'PlayerTeam', query: { tab: 'chat', section: 'lineup' } }">队内参演名单</router-link>
         <t-button variant="outline" :loading="loading" @click="load">刷新</t-button>
       </div>
     </div>
@@ -16,9 +16,12 @@
     <t-empty v-else-if="board && !board.shows.length" description="本轮未开启额外秀" />
     <template v-else-if="board && show">
       <RoundSections v-model="active" :sections="sections" label="额外秀" />
+      <StrategyShowLineup v-if="show.lineupStrategy" :key="roundId + show.kind" :round-id="roundId" :board="board"
+        :show="show" :mode="mode" :admin="admin" :team-workspace="teamWorkspace" @update="updateBoard" @reload="load" />
+      <template v-else>
       <div class="lineup-actions">
         <span>{{ casting ? '已安排' : '已分配曲目' }} {{ completed }} / {{ show.stageCount ?? show.entries.length }} 个舞台</span>
-        <t-button v-if="canEdit && casting && show.stageCount === undefined" theme="primary" @click="edit()">添加舞台</t-button>
+        <t-button v-if="canEdit && casting && !teamWorkspace && show.stageCount === undefined" theme="primary" @click="edit()">添加舞台</t-button>
         <t-tag v-if="!canEdit" variant="light">{{ show.locked ? '本环节已结算' : casting ? '排人未开放或已锁定' : '选歌未开放或已锁定' }}</t-tag>
       </div>
       <t-empty v-if="!show.entries.length" description="本环节尚无舞台" />
@@ -43,13 +46,14 @@
           </tr></tbody>
         </table>
       </div>
+      </template>
     </template>
     <t-loading v-else-if="loading" text="正在读取舞台…" />
     <t-dialog v-if="draft" :visible="true" :header="casting ? (draft.id ? '安排参演人选' : '添加舞台') : '分配曲目'" width="min(620px, 94vw)"
       :close-btn="!saving" :close-on-overlay-click="false" :close-on-esc-keydown="!saving" @close="draft = null">
       <div class="lineup-fields">
         <template v-if="casting">
-          <template v-if="canManage(draft)">
+          <template v-if="canManage(draft) && !teamWorkspace">
             <label v-if="admin">发起队伍<select v-model="draft.teamId">
               <option value="" disabled>选择队伍</option>
               <option v-for="team in board?.teams" :key="team.id" :value="team.id">{{ team.name }}</option>
@@ -65,7 +69,7 @@
         <p v-if="saveError" role="alert">{{ saveError }}</p>
       </div>
       <template #footer>
-        <t-button v-if="casting && draft.id && originallyAssigned && canManage(draft) && !otherCast.length" variant="text"
+        <t-button v-if="casting && !teamWorkspace && draft.id && originallyAssigned && canManage(draft) && !otherCast.length" variant="text"
           theme="danger" :disabled="saving" @click="remove">{{ removeLabel }}</t-button>
         <t-button variant="outline" :disabled="saving" @click="draft = null">取消</t-button>
         <t-button theme="primary" :disabled="casting && admin && !draft.teamId" :loading="saving" @click="save(false)">保存</t-button>
@@ -82,8 +86,9 @@ import type { ShowKind, ShowLineup, ShowLineupEntry, ShowLineupMode } from '../.
 import { getShowLineup, saveShowLineup } from '../../services/showFormatService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import RoundSections from './RoundSections.vue'
+import StrategyShowLineup from './StrategyShowLineup.vue'
 
-const props = defineProps<{ roundId: string; mode: ShowLineupMode; admin?: boolean; hideEmpty?: boolean }>()
+const props = defineProps<{ roundId: string; mode: Exclude<ShowLineupMode, 'selection'>; admin?: boolean; hideEmpty?: boolean; teamWorkspace?: boolean }>()
 const board = ref<ShowLineup | null>(null)
 const active = ref<ShowKind>('x_show')
 const draft = ref<ShowLineupEntry | null>(null)
@@ -110,6 +115,12 @@ const otherCast = computed(() => props.admin ? [] : show.value?.entries.find(ent
 let draftRevision = 0
 let loadRequest = 0
 
+function updateBoard(updated: ShowLineup) {
+  loadRequest++
+  loading.value = false
+  board.value = updated
+}
+
 function teamName(id: string) { return board.value?.teams.find(team => team.id === id)?.name ?? '队伍' }
 function playerLabel(id: string) {
   const player = byPlayer.value.get(id)
@@ -135,7 +146,7 @@ async function load() {
   loading.value = true
   failure.value = ''
   try {
-    const data = await getShowLineup(roundId)
+    const data = await getShowLineup(roundId, props.teamWorkspace)
     if (request !== loadRequest || roundId !== props.roundId) return
     board.value = data
     if (!data.shows.some(show => show.kind === active.value) && data.shows[0]) active.value = data.shows[0].kind
@@ -151,11 +162,9 @@ async function save(removeStage: boolean) {
   const roundId = props.roundId
   try {
     const updated = await saveShowLineup(roundId, draftRevision, active.value, props.mode,
-      { ...draft.value, songId: draft.value.songId || null }, removeStage)
+      { ...draft.value, songId: draft.value.songId || null }, removeStage, props.teamWorkspace)
     if (roundId === props.roundId) {
-      loadRequest++
-      loading.value = false
-      board.value = updated
+      updateBoard(updated)
       draft.value = null
     }
   } catch (error) {

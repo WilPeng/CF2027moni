@@ -40,6 +40,8 @@ import { useSongStore } from '../../stores/songStore'
 import ShowStageGame from '../../components/common/ShowStageGame.vue'
 import { getPlayerPerformanceStatus, getConcurrentReleaseStatus, getGroupingMode, getTrainingFinishStatus } from '../../services/api'
 import { getPlayerShowFormat } from '../../services/showFormatService'
+import { getSongBallot } from '../../services/songBallotService'
+import type { SongBallot } from '../../services/songBallotService'
 import type { GroupingMode } from '../../services/api'
 import type { ConcurrentReleaseStatusResponse } from '../../types/season'
 import type { PerformanceGenerationMode } from '../../types/performance'
@@ -54,6 +56,7 @@ const gamePrefix = computed(() => `/games/${authStore.currentGameId}`)
 const currentRound = computed(() => parseInt(route.params.round as string, 10) || 1)
 const currentUserId = computed(() => authStore.currentUser?.id || '')
 const preShowStages = ref<Array<ScheduledStage & { gameMode: PerformanceGenerationMode }>>([])
+const songBallot = ref<SongBallot | null>(null)
 
 async function loadPreShow() {
   const round = currentRound.value
@@ -123,13 +126,22 @@ onBeforeUnmount(() => {
 const base = computed(() => gamePrefix.value + '/player/round/' + currentRound.value)
 const tasks = computed(() => {
   const state = releaseStatus.value
+  const ballot = songBallot.value
   const items = [
     { title: groupingTitle.value, detail: groupingDesc.value, to: groupingTeamPath.value, done: hasTeam.value, open: state?.teamReleased || (groupingMode.value === 'song' && state?.songReleased) },
-    { title: '选歌', detail: '查看队伍曲目或开放抢选的歌曲', to: base.value + '/song-selection', done: hasSong.value, open: state?.songReleased },
     { title: '训练', detail: '抽卡提升属性，完成后确认训练', to: base.value + '/training', done: trainingCompleted.value, open: state?.trainingReleased },
     { title: '抽取发挥值', detail: '完成本轮小游戏并保存成绩', to: base.value + '/performance-draw', done: perfValueDrawn.value, open: state?.performanceReleased },
   ]
-  return groupingMode.value === 'song' ? items.filter(item => item.title !== '选歌') : items
+  if (groupingMode.value !== 'song' && !ballot?.kinds.includes('team_show')) {
+    items.splice(1, 0, { title: '团秀曲目', detail: '查看本队确定的曲目', to: base.value + '/song-selection',
+      done: hasSong.value, open: state?.songReleased })
+  }
+  if (ballot) {
+    items.splice(1, 0, { title: '选歌决策', detail: ballot.mode === 'bidding' ? '全队共同分配筹码' : '填写个人志愿',
+      to: `${groupingTeamPath.value}?tab=chat&section=decisions`,
+      done: ballot.status === 'settled' || ballot.ownBallot.length > 0 || !!ballot.ownPlan, open: ballot.canVote })
+  }
+  return items
 })
 const pending = computed(() => tasks.value.filter(task => !task.done && task.open))
 const waiting = computed(() => tasks.value.filter(task => !task.done && !task.open))
@@ -143,7 +155,8 @@ async function refreshProgress() {
   const roundId = 'round-' + currentRound.value
   try {
     await Promise.allSettled([teamStore.fetchTeams(roundId), songStore.fetchTeamSongs(roundId), checkPerfValueDrawn(),
-      getTrainingFinishStatus(roundId).then(result => { trainingCompleted.value = result.finished })])
+      getTrainingFinishStatus(roundId).then(result => { trainingCompleted.value = result.finished }),
+      getSongBallot(roundId).then(result => { if (roundId === 'round-' + currentRound.value) songBallot.value = result.ballot })])
   } finally { fetchingProgress = false }
 }
 

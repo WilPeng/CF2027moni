@@ -2,8 +2,6 @@
   <div class="player-captain-choice work-view" data-layout="play" data-view="PlayerCaptainChoiceView">
     <StageStatusView :round="currentRound" stage="teaming" title="选择意向队长">
       <template #current>
-        <ShowLineupPanel v-if="isCurrentUserCaptain && myTeam?.members?.some(member => member.playerId === authStore.currentUser?.id)"
-          :round-id="'round-' + currentRound" mode="cast" hide-empty />
         <!-- 未开放提示 -->
         <div v-if="!isTeamReleased" class="release-locked-banner">
           <span class="lock-icon">🔒</span>
@@ -105,7 +103,6 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '../../stores/authStore'
-import ShowLineupPanel from '../../components/common/ShowLineupPanel.vue'
 import { useTeamStore } from '../../stores/teamStore'
 import { usePlayerStore } from '../../stores/playerStore'
 import { getConcurrentReleaseStatus, submitCaptainPreference, getMyCaptainPreference } from '../../services/api'

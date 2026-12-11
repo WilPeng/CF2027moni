@@ -8,8 +8,6 @@
     <div v-if="myTeamId" class="my-team-banner">
       你已加入：<strong>{{ myTeamName }}</strong>
     </div>
-    <ShowLineupPanel v-if="authStore.currentUser && isCaptain(myTeamId, authStore.currentUser.id)"
-      :round-id="roundId" mode="cast" hide-empty />
 
     <div class="round-list-control"><t-input v-model="teamSearch" class="round-search" clearable placeholder="搜索队伍或歌曲" aria-label="搜索队伍或歌曲" /><t-checkbox v-model="availableOnly">只看有空位</t-checkbox></div>
     <!-- 按歌曲选择（管理员已为每首歌指定队伍） -->
@@ -111,7 +109,6 @@ import type { SongGroupOption } from '../../services/api'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useAuthStore } from '../../stores/authStore'
 import UserAvatar from '../../components/common/UserAvatar.vue'
-import ShowLineupPanel from '../../components/common/ShowLineupPanel.vue'
 
 const route = useRoute()
 const authStore = useAuthStore()
