@@ -45,38 +45,47 @@
           v-for="c in pagedPoolCards"
           :key="c.index"
           type="button"
-          class="pool-slot"
-          :aria-label="c.pendingChoice ? '为卡牌选择属性' : c.drawn ? `第 ${c.index} 号卡已抽取` : `抽取第 ${c.index} 号卡`"
+          class="pool-slot memphis-playground"
+          :aria-label="c.drawn ? undefined : settlingSlotIndex === c.index ? `第 ${c.index} 号卡结算中` : `抽取第 ${c.index} 号卡`"
           :disabled="poolDrawing || poolLoading || !isTrainingReleased || trainingFinished || (!c.pendingChoice && (isTrainingLocked || c.drawn))"
+          :data-card-type="c.drawn && c.mine ? c.card?.type : undefined"
           :class="{
             mine: c.mine,
             taken: c.drawn && !c.mine,
-            disabled: !c.pendingChoice && (isTrainingLocked || c.drawn),
             settling: settlingSlotIndex === c.index,
             revealed: revealedSlotIndex === c.index
           }"
           @click="handlePoolDraw(c)"
         >
+          <span class="pool-card-number">#{{ c.index }}</span>
           <template v-if="settlingSlotIndex === c.index">
-            <div class="slot-settling">
-              <t-loading size="small" />
-              <span>结算中…</span>
-            </div>
+            <MemphisOrnaments class="pool-card-art" />
+            <span class="pool-card-strip">结算中…</span>
           </template>
           <template v-else-if="c.drawn && c.mine && c.card">
-            <span class="cf-type">{{ getTypeLabel(c.card.type) }}</span>
-            <span class="cf-name">{{ c.card.name }}</span>
-            <span class="cf-desc">{{ c.pendingChoice ? '点击选择属性' : formatEffect(c.delta || c.card.effect) }}</span>
+            <span class="pool-card-result">
+              <span class="pool-card-type">{{ getTypeLabel(c.card.type) }}</span>
+              <strong class="pool-card-name">{{ c.card.name }}</strong>
+              <span v-if="!c.pendingChoice" class="pool-card-effect">{{ formatEffect(c.delta || c.card.effect) }}</span>
+            </span>
+            <span v-if="c.pendingChoice" class="pool-card-strip">选择属性 <span aria-hidden="true">↗</span></span>
           </template>
           <template v-else-if="c.drawn">
-            <span class="taken-text">已被<br/><strong>{{ c.drawnByName }}</strong><br/>抽走</span>
+            <span class="pool-card-result">
+              <strong class="pool-card-name">已抽取</strong>
+              <span v-if="c.drawnByName" class="pool-card-effect">{{ c.drawnByName }}</span>
+            </span>
           </template>
           <template v-else>
-            <span class="cb-icon">🎴</span>
-            <span class="cb-num">{{ c.index }}</span>
+            <MemphisOrnaments class="pool-card-art" />
+            <span class="pool-card-strip">
+              {{ isTrainingLocked ? '暂不可抽取' : '翻牌' }}
+              <span v-if="!isTrainingLocked" aria-hidden="true">↗</span>
+            </span>
           </template>
         </button>
       </div>
+      <p class="pool-announcement" role="status">{{ poolDrawAnnouncement }}</p>
 
     </div>
 <div v-else class="cards-section">
@@ -234,6 +243,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { MAX_TRAINING_DISPLAY_CARDS } from '../../types/training'
 import type { TrainingAttribute, TrainingAttributeChoice, TrainingEffect, TrainingPool, TrainingPoolSlot } from '../../types/training'
 import { attributeLabels, describeAttributeChoice, describeTrainingEffect } from '../../utils/trainingEffects'
+import MemphisOrnaments from '../../components/common/MemphisOrnaments.vue'
 
 const route = useRoute()
 const authStore = useAuthStore()
@@ -385,6 +395,13 @@ const poolSeed = ref(Math.floor(Math.random() * 1e9))
 
 const myDrawnCount = computed(() => pool.value?.myDrawnCount || 0)
 const pagedPoolCards = computed(() => pool.value?.cards || [])
+const poolDrawAnnouncement = computed(() => {
+  if (settlingSlotIndex.value !== null) return `第 ${settlingSlotIndex.value} 号卡结算中`
+  const revealed = pagedPoolCards.value.find(card => card.index === revealedSlotIndex.value)
+  if (!revealed?.card) return ''
+  const detail = revealed.pendingChoice ? '请选择属性' : formatEffect(revealed.delta || revealed.card.effect)
+  return `抽到「${revealed.card.name}」，${detail}`
+})
 
 function validDisplayCount(value: number | undefined): value is number {
   return value !== undefined && Number.isInteger(value) && value >= 1 && value <= MAX_TRAINING_DISPLAY_CARDS
@@ -787,79 +804,6 @@ color: var(--text-primary);
 // ===== 卡牌网格 =====
 .cards-section { margin-bottom: 28px; padding: clamp(16px, 2.4vw, 28px); background: var(--surface); }
 
-.cards-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
-  gap: 8px;
-
-  @media (min-width: 700px) {
-    grid-template-columns: repeat(10, 1fr);
-  }
-}
-
-.card-slot {
-  aspect-ratio: 3/4;
-  perspective: 600px;
-  cursor: pointer;
-  &.disabled { pointer-events: none; }
-
-  .card-inner {
-    position: relative;
-    width: 100%; height: 100%;
-    transition: transform 0.5s ease;
-    transform-style: preserve-3d;
-  }
-
-  &.flipped .card-inner { transform: rotateY(180deg); }
-
-  .card-back, .card-front {
-    position: absolute;
-    inset: 0;
-    backface-visibility: hidden;
-    border: var(--memphis-border);
-    box-shadow: var(--memphis-shadow);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 4px;
-    font-size: 11px;
-    text-align: center;
-  }
-
-  .card-back {
-    background: var(--color-grape);
-    color: #fff;
-    .cb-icon { font-size: 22px; }
-    .cb-num { font-size: 10px; opacity: 0.5; margin-top: 2px; }
-  }
-
-  .card-front {
-    transform: rotateY(180deg);
-    gap: 2px;
-    padding: 6px 4px;
-    color: #000;
-
-    &.vocal { background: var(--color-electric-blue); }
-    &.dance { background: var(--color-honey); }
-    &.charm { background: var(--color-bubblegum); }
-    &.mixed { background: var(--color-mint); }
-    &.event { background: var(--color-coral); }
-    &.self_select { background: var(--color-honey); }
-
-    .cf-type { font-size: 9px; opacity: 0.7; }
-    .cf-name { font-size: 10px; font-weight: 700; line-height: 1.2; }
-    .cf-desc { font-size: 9px; opacity: 0.8; line-height: 1.2; text-align: center; }
-
-    .cf-effects { display: flex; gap: 2px; flex-wrap: wrap; justify-content: center; }
-    .cf-effect {
-      font-size: 10px; padding: 1px 4px; border-radius: 3px;
-      &.up { background: var(--hover-bg); }
-      &.down { background: rgba(0,0,0,0.2); }
-    }
-  }
-}
-
 // ===== 训练记录表格 =====
 .log-section { margin-bottom: 28px; width: 100%; max-width: 700px; }
 
@@ -925,29 +869,141 @@ color: var(--text-primary);
 .pool-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .pool-display-input { width: 108px; }
 .pool-hint { font-size: 12px; color: var(--text-tertiary); }
-.pool-pager { display: flex; justify-content: center; margin-top: 14px; }
-.pool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
-.pool-grid.grid-settling .pool-slot:not(.settling) { opacity: .45; filter: grayscale(0.4); pointer-events: none; }
-.pool-slot { min-height: clamp(94px, 27vw, 146px); border-radius: 10px; border: 1px solid var(--border-color, #333); background: var(--surface); color: var(--ink); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; cursor: pointer; text-align: center; padding: 6px; transition: all .15s; position: relative; }
-.pool-slot.settling { border-color: #00d6a4; box-shadow: 0 0 14px rgba(0,214,164,0.5); pointer-events: none; z-index: 2; }
-.pool-slot .slot-settling { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border-radius: 10px; background: rgba(0,0,0,0.5); color: #00d6a4; font-size: 12px; font-weight: 600; animation: slotPulse 1s ease-in-out infinite; z-index: 3; }
-@keyframes slotPulse { 0%,100% { opacity: .85; } 50% { opacity: 1; } }
-.pool-slot.revealed { animation: cardReveal .6s cubic-bezier(0.2, 1.2, 0.4, 1); }
-@keyframes cardReveal {
-  0% { transform: rotateY(90deg) scale(0.85); opacity: 0; }
-  55% { transform: rotateY(-12deg) scale(1.06); opacity: 1; }
-  100% { transform: rotateY(0) scale(1); opacity: 1; }
+.pool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 118px), 1fr));
+  gap: 16px;
+  padding: 4px 6px 6px 0;
 }
-.pool-slot:hover:not(.disabled) { border-color: #00d6a4; transform: translateY(-2px); }
-.pool-slot.disabled { cursor: not-allowed; opacity: .85; }
-.pool-slot.mine { border-color: #00d6a4; background: rgba(0,214,164,0.12); cursor: default; }
-.pool-slot.taken { background: rgba(255,255,255,0.02); opacity: .5; cursor: not-allowed; }
-.pool-slot .cb-icon { font-size: 26px; }
-.pool-slot .cb-num { font-size: 12px; opacity: .6; }
-.pool-slot .cf-type { font-size: 10px; padding: 1px 6px; border-radius: 6px; background: rgba(0,214,164,0.2); }
-.pool-slot .cf-name { font-size: 12px; font-weight: 600; word-break: break-all; }
-.pool-slot .cf-desc { font-size: 10px; opacity: .75; word-break: break-all; }
-.pool-slot .taken-text { font-size: 12px; opacity: .7; line-height: 1.4; }
+.pool-slot {
+  --card-color: var(--color-electric-blue);
+  --card-hover: var(--color-honey);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 168px;
+  padding: 8px;
+  border: var(--memphis-border);
+  border-radius: 0;
+  background: var(--card-color);
+  color: #000;
+  box-shadow: var(--memphis-shadow);
+  text-align: left;
+  transition: background-color var(--memphis-switch), box-shadow var(--memphis-switch);
+}
+.pool-slot:nth-child(3n + 2) {
+  --card-color: var(--color-honey);
+  --card-hover: var(--color-electric-blue);
+}
+.pool-slot:nth-child(3n) { --card-color: var(--color-bubblegum); }
+.pool-slot:enabled:is(:hover, :focus-visible) {
+  z-index: 1;
+  background: var(--card-hover);
+  box-shadow: var(--memphis-shadow-hover);
+}
+.pool-slot:enabled:active {
+  translate: 6px 6px;
+  box-shadow: none;
+  transition: none;
+}
+.pool-slot:disabled { cursor: default; }
+.pool-grid:not(.grid-settling) .pool-slot:disabled:not(.mine, .taken, .settling),
+.pool-grid.grid-settling .pool-slot:disabled:not(.settling, .mine) {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+.pool-slot.taken {
+  background: var(--surface-muted);
+  color: var(--ink);
+  box-shadow: 3px 3px 0 #000;
+}
+.pool-slot.settling {
+  background: var(--color-honey);
+  box-shadow: var(--memphis-shadow-hover);
+  cursor: wait;
+}
+.pool-slot.mine { --card-color: var(--color-mint); }
+.pool-slot.mine[data-card-type="vocal"] { --card-color: var(--color-electric-blue); }
+.pool-slot.mine[data-card-type="dance"] { --card-color: var(--color-honey); }
+.pool-slot.mine[data-card-type="charm"] { --card-color: var(--color-bubblegum); }
+.pool-slot.mine[data-card-type="event"] { --card-color: var(--color-coral); }
+.pool-slot.mine[data-card-type="self_select"] { --card-color: var(--color-honey); --card-hover: var(--color-electric-blue); }
+.pool-slot.revealed { animation: cardReveal .46s cubic-bezier(.2, .8, .35, 1); }
+@keyframes cardReveal {
+  from { transform: perspective(580px) rotateY(90deg); }
+  to { transform: perspective(580px) rotateY(0); }
+}
+.pool-card-number, .pool-card-type, .pool-card-strip {
+  align-self: flex-start;
+  background: #fdf6e3;
+  color: #000;
+  border: 2px solid #000;
+  line-height: 1.2;
+}
+.pool-card-number {
+  padding: 2px 6px;
+  font-size: 12px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+.pool-card-art {
+  flex: 1;
+  min-height: 64px;
+  --circle-size: 34px;
+  --triangle-size: 33px;
+  --zigzag-size: 33px;
+  --wave-size: 34px;
+}
+.pool-card-art :deep(.memphis-circle) { top: 0; right: 7%; }
+.pool-card-art :deep(.memphis-triangle) { bottom: 3px; left: 9%; }
+.pool-card-art :deep(.memphis-zigzag) { top: 8px; left: 1%; }
+.pool-card-art :deep(.memphis-wave) { bottom: 7px; right: 0; }
+.pool-card-art :deep(.memphis-triangle::after) { inset: 5px 5px 3px; }
+.pool-card-strip {
+  align-self: stretch;
+  display: flex;
+  justify-content: space-between;
+  gap: 2px 5px;
+  padding: 5px;
+  font-size: 12px;
+  font-weight: 900;
+  transition: background-color var(--memphis-switch);
+}
+.pool-slot:enabled:is(:hover, :focus-visible) .pool-card-strip { background: var(--color-bubblegum); }
+.pool-slot.mine .pool-card-strip { background: var(--color-coral); }
+.pool-slot.mine:enabled:is(:hover, :focus-visible) .pool-card-strip { background: var(--color-bubblegum); }
+.pool-slot.settling .pool-card-strip { background: var(--color-mint); }
+.pool-card-result {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-self: stretch;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px;
+  border: 2px solid #000;
+  background: #fdf6e3;
+  color: #000;
+  overflow-wrap: anywhere;
+}
+.pool-card-type {
+  padding: 2px 5px;
+  background: var(--card-color);
+  font-size: 12px;
+  font-weight: 700;
+}
+.pool-card-name { font-size: 15px; line-height: 1.15; font-weight: 900; }
+.pool-card-effect { font-size: 12px; line-height: 1.4; }
+.pool-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 
 .finish-rating-section { margin: 16px 0 24px; padding: 14px 16px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--card-bg); }
 .finish-rating-section .finish-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -1021,7 +1077,9 @@ color: var(--text-primary);
 .pool-locked .pl-desc { font-size: 12px; color: var(--text-tertiary); }
 
 @media (prefers-reduced-motion: reduce) {
-  .card-inner, .attr-fill { transition: none; }
+  .pool-slot, .pool-card-strip, .attr-fill { transition: none; }
+  .pool-slot.revealed { animation: none; }
+  .pool-slot:active { translate: none; }
   .finish-rating-section :is(.rating-box.rolling, .rating-box.rolling .rating-title, .rr-badge, .dice-face, .dice-face.settle) { animation: none; }
 }
 </style>
