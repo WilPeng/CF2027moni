@@ -1,6 +1,6 @@
 <template>
   <div class="song-rating-detail">
-    <div class="srd-tags">
+    <div v-if="!hideSongParameters" class="srd-tags">
       <span class="srd-tag">🎲 难度 {{ difficulty }} 面骰</span>
       <span class="srd-tag">⚠️ 风险值 {{ risk }}</span>
       <span class="srd-tag">🎤 基准V {{ baseVocal }}</span>
@@ -52,6 +52,7 @@ import { mainAttrRatingRanges, computeRatingFaces, pct, type Attrs, type SongLik
 const props = defineProps<{
   song: SongLike | null | undefined
   attributes?: Attrs
+  hideSongParameters?: boolean
 }>()
 
 const attrs = computed<Attrs>(() => props.attributes || { vocal: 0, dance: 0, charm: 0 })

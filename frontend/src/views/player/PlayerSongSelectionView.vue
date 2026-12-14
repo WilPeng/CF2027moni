@@ -3,8 +3,8 @@
     <header class="view-intro">
       <div><h1>本轮选歌</h1><p>第 {{ round }} 公演</p></div>
       <div class="round-toolbar">
-        <router-link class="round-inline-link" :to="{ name: 'PlayerTeam', params: { round }, query: { tab: 'chat', section: 'decisions' } }">进入队内选歌决策</router-link>
-        <router-link class="round-inline-link" :to="{ name: 'PlayerTeam', params: { round }, query: { tab: 'chat', section: 'lineup' } }">查看队内参演名单</router-link>
+        <router-link class="round-inline-link" :to="{ name: 'PlayerTeam', params: { round }, query: { tab: 'decisions' } }">进入队内选歌决策</router-link>
+        <router-link class="round-inline-link" :to="{ name: 'PlayerTeam', params: { round }, query: { tab: 'lineup' } }">查看队内参演名单</router-link>
       </div>
     </header>
     <SongBallotPanel :round-id="roundId" readonly />

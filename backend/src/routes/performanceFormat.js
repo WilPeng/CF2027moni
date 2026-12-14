@@ -161,10 +161,15 @@ function lineupView(format, context, round, actor, ballot, teamWorkspace = false
         }),
         entries: show.entries.map(({ score, ...entry }, index) => {
           const fixed = fixedSeats.filter(seat => seat.stageId === entry.id)
-          const songName = context.songsById.get(entry.songId)?.name
-          if (!lineupStrategy) return { ...entry, songName, selectedTeamIds: entry.teamId ? [entry.teamId] : [] }
-          return { ...entry, selectedTeamIds: [...lineupTeamIds(show, entry, context), ...fixed.map(seat => seat.teamId)],
-            pool: poolNumber(show, index), songName, ...(admin && activeDecision && { removableTeamIds: fixed.filter(seat => seat.assigned).map(seat => seat.teamId) }) }
+          const song = context.songsById.get(entry.songId)
+          const stage = { ...entry, songName: song?.name }
+          if (kind === 'pk_show' && song) {
+            const { id, name, artist, style, difficulty, mainAttribute, baseVocal, baseDance, risk, description } = song
+            stage.song = { id, name, artist, style, difficulty, mainAttribute, baseVocal, baseDance, risk, description, type: kind }
+          }
+          if (!lineupStrategy) return { ...stage, selectedTeamIds: entry.teamId ? [entry.teamId] : [] }
+          return { ...stage, selectedTeamIds: [...lineupTeamIds(show, entry, context), ...fixed.map(seat => seat.teamId)],
+            pool: poolNumber(show, index), ...(admin && activeDecision && { removableTeamIds: fixed.filter(seat => seat.assigned).map(seat => seat.teamId) }) }
         }).filter(entry => !teamWorkspace || admin || (lineupStrategy ? entry.selectedTeamIds?.includes(memberTeam?.id) :
           entry.teamId && (entry.teamId === memberTeam?.id || entry.allowGuests)))
       }

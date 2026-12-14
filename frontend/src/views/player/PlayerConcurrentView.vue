@@ -142,7 +142,7 @@ const tasks = computed(() => {
       .filter(claim => claim.poolId === pool.id && claim.teamId === ballot.ownTeamId).length >= pool.quota)
     items.splice(1, 0, { title: claimMode ? '队长抢选' : '选歌决策',
       detail: claimMode ? '队长抢选曲目，队员可查看进度' : ballot.mode === 'bidding' ? '全队共同分配筹码' : '填写个人志愿',
-      to: claimMode ? base.value + '/song-selection' : `${groupingTeamPath.value}?tab=chat&section=decisions`,
+      to: claimMode ? base.value + '/song-selection' : `${groupingTeamPath.value}?tab=decisions`,
       done: ballot.status === 'settled' || claimComplete || ballot.ownBallot.length > 0 || Boolean(ballot.ownPlan && !ballot.ownPlan.revokedAt),
       open: claimMode ? ballot.status === 'open' : ballot.canVote })
   }

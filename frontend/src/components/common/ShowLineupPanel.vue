@@ -8,7 +8,7 @@
       <div class="round-toolbar">
         <slot name="links" />
         <router-link v-if="casting && !admin && !teamWorkspace" class="round-inline-link"
-          :to="{ name: 'PlayerTeam', query: { tab: 'chat', section: 'lineup' } }">队内参演名单</router-link>
+          :to="{ name: 'PlayerTeam', query: { tab: 'lineup' } }">队内参演名单</router-link>
         <t-button variant="outline" :loading="loading" @click="load">刷新</t-button>
       </div>
     </div>
@@ -35,6 +35,10 @@
               <div v-if="entry.teamId" class="round-inline-note">
                 {{ teamName(entry.teamId) }}发起<template v-if="casting && entry.allowGuests"> · 跨团报名</template>
               </div>
+              <template v-if="casting && entry.song">
+                <div v-if="entry.song.name !== entry.name" class="round-inline-note">{{ entry.song.name }}</div>
+                <LineupSongDetails :song="entry.song" />
+              </template>
             </td>
             <td>{{ entry.group }}</td>
             <td v-if="casting">{{ entry.playerIds.map(playerLabel).join('、') || '待安排' }}</td>
@@ -54,6 +58,10 @@
       :close-btn="!saving" :close-on-overlay-click="false" :close-on-esc-keydown="!saving" @close="draft = null">
       <div class="lineup-fields">
         <template v-if="casting">
+          <div v-if="draftSong">
+            <strong>{{ draftSong.name }}</strong>
+            <LineupSongDetails :song="draftSong" />
+          </div>
           <template v-if="canManage(draft) && !teamWorkspace">
             <label v-if="admin">发起队伍<select v-model="draft.teamId">
               <option value="" disabled>选择队伍</option>
@@ -88,6 +96,7 @@ import { getShowLineup, saveShowLineup } from '../../services/showFormatService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import RoundSections from './RoundSections.vue'
 import StrategyShowLineup from './StrategyShowLineup.vue'
+import LineupSongDetails from './LineupSongDetails.vue'
 
 const props = defineProps<{ roundId: string; mode: Exclude<ShowLineupMode, 'selection'>; admin?: boolean; hideEmpty?: boolean; teamWorkspace?: boolean }>()
 const board = ref<ShowLineup | null>(null)
@@ -100,6 +109,7 @@ const saveError = ref('')
 const casting = computed(() => props.mode === 'cast')
 const sections = computed(() => board.value?.shows.map(show => ({ key: show.kind, label: showLabels[show.kind] })) ?? [])
 const show = computed(() => board.value?.shows.find(show => show.kind === active.value))
+const draftSong = computed(() => show.value?.entries.find(entry => entry.id === draft.value?.id)?.song)
 const canEdit = computed(() => !show.value?.locked && (casting.value ? board.value?.castEditable : board.value?.songsEditable))
 const completed = computed(() => show.value?.entries.filter(entry => casting.value
   ? entry.teamId && entry.playerIds.length : entry.songId).length ?? 0)

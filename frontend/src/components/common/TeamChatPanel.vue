@@ -18,12 +18,7 @@
       <p v-else-if="!error">{{ teamId ? '无法读取这支队伍的聊天室' : '加入队伍后即可开始聊天' }}</p>
     </div>
 
-    <RoundSections v-if="room && !teamId" v-model="activeSection" class="chat-sections" :sections="sections" label="队内工作区" />
-    <div v-if="room && !teamId && activeSection !== 'messages'" class="chat-workspace">
-      <SongBallotPanel v-if="activeSection === 'decisions'" :key="room.id" :round-id="roundId" in-chat />
-      <ShowLineupPanel v-else :key="room.id" :round-id="roundId" mode="cast" team-workspace />
-    </div>
-    <template v-else-if="room">
+    <template v-if="room">
       <div class="chat-history">
         <div ref="transcript" class="chat-transcript" aria-label="聊天记录" tabindex="0" @scroll.passive="updateScrollState">
           <div v-if="before || historyError" class="chat-history-tools">
@@ -78,14 +73,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowRightIcon, ChatIcon, ChevronDownIcon, TimeIcon, UsergroupIcon } from 'tdesign-icons-vue-next'
 import { getTeamChatMessages, sendTeamChatMessage, type TeamChatMessage, type TeamChatRoom } from '../../services/teamChat'
 import { useAuthStore } from '../../stores/authStore'
 import UserAvatar from './UserAvatar.vue'
-import RoundSections from './RoundSections.vue'
-import SongBallotPanel from './SongBallotPanel.vue'
-import ShowLineupPanel from './ShowLineupPanel.vue'
 
 interface MessageGroup {
   senderId: string
@@ -99,11 +91,7 @@ interface MessageDay {
   groups: MessageGroup[]
 }
 
-type Section = 'messages' | 'decisions' | 'lineup'
-const props = defineProps<{ roundId: string; teamId?: string; initialSection?: Section }>()
-const sections = [{ key: 'messages', label: '聊天' }, { key: 'decisions', label: '选歌决策' }, { key: 'lineup', label: '参演名单' }] as const
-const activeSection = ref<Section>('messages')
-watch(() => props.initialSection, section => { activeSection.value = section ?? 'messages' }, { immediate: true })
+const props = defineProps<{ roundId: string; teamId?: string }>()
 const authStore = useAuthStore()
 const room = ref<TeamChatRoom | null>(null)
 const messages = ref<TeamChatMessage[]>([])
@@ -322,9 +310,6 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .chat-history { position: relative; }
-.chat-sections { padding-inline: var(--chat-inset); }
-.chat-workspace { padding: 0 var(--chat-inset) var(--chat-inset); }
-.chat-workspace > :deep(.round-panel) { margin: 0; }
 .chat-transcript {
   height: clamp(13rem, 47vh, 36rem);
   height: clamp(13rem, 47dvh, 36rem);

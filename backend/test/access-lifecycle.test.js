@@ -1223,6 +1223,7 @@ test('guided extra shows confirm songs before casting and preserve balanced PK c
     data.RoundTeamMember.push({ roundId, teamId: id, playerId: id }, { roundId, teamId: id, playerId: id + '2' })
   }
   for (let index = 0; index < 9; index++) data.Song.push({ id: 'song-' + index, name: '曲目 ' + index, difficulty: 3 })
+  Object.assign(data.Song[0], { artist: '演唱者', style: '摇滚', mainAttribute: 'dance', baseVocal: 38, baseDance: 52, risk: 9, description: '编舞要求' })
   const request = launch(t)
   const admin = await login(request, 'fixture-admin')
   const captains = Object.fromEntries(await Promise.all(teamIds.map(async id => [id, await login(request, id)])))
@@ -1329,7 +1330,11 @@ test('guided extra shows confirm songs before casting and preserve balanced PK c
   assert.equal(enabled.status, 200, enabled.json.error)
   revision = enabled.json.data.revision
   const playerLineup = await request(path + '/lineup?roundId=' + roundId + '&workspace=team', { token: captains.a })
-  assert.equal(playerLineup.json.data.shows.find(show => show.kind === 'pk_show').singleStagePerPlayer, true)
+  const playerPk = playerLineup.json.data.shows.find(show => show.kind === 'pk_show')
+  assert.equal(playerPk.singleStagePerPlayer, true)
+  assert.deepEqual(playerPk.entries.map(stage => stage.id), [stages.pk_show[0].id, stages.pk_show[1].id])
+  assert.deepEqual(playerPk.entries[0].song, { id: 'song-0', type: 'pk_show', name: '曲目 0', artist: '演唱者', style: '摇滚',
+    difficulty: 3, mainAttribute: 'dance', baseVocal: 38, baseDance: 52, risk: 9, description: '编舞要求' })
   assert.match((await update('pk_show', 1, 'cast', captains.a, { playerIds: ['a'] }, 409)).error, /只能参加一个/)
   assert.match((await update('pk_show', 0, 'cast', admin, { teamId: 'a', playerIds: ['a2'] }, 409)).error, /只能参加一个/)
   data.Season[0].currentStage = 'performance'

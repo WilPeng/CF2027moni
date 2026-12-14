@@ -32,7 +32,10 @@
               <strong>{{ entry.name || '舞台 ' + (index + 1) }}</strong>
               <span v-if="entry.pool" class="round-inline-note">选歌分区 {{ entry.pool }}</span>
             </td>
-            <td>{{ entry.songName || '待分配' }}</td>
+            <td>
+              {{ entry.songName || '待分配' }}
+              <LineupSongDetails v-if="mode === 'cast' && entry.song" :song="entry.song" />
+            </td>
             <td>
               <span v-if="strategy?.type === 'balanced'" class="round-inline-note">
                 {{ entry.selectedTeamIds?.length ?? 0 }} / {{ show.stageCapacity }} 支队伍
@@ -77,9 +80,15 @@
       <label v-else-if="editor.mode === 'selection'" class="strategy-field">{{ editor.entry.songName || '本舞台' }}的参演队伍
         <t-select v-model="editor.entry.teamId" :options="eligibleTeams(editor.entry)" filterable placeholder="选择队伍" />
       </label>
-      <label v-else class="strategy-field">参演选手（{{ castCount }} 人）
-        <t-select v-model="editor.entry.playerIds" :options="playerOptions" multiple filterable placeholder="选择本队参演选手" />
-      </label>
+      <template v-else>
+        <div v-if="editor.entry.song">
+          <strong>{{ editor.entry.song.name }}</strong>
+          <LineupSongDetails :song="editor.entry.song" />
+        </div>
+        <label class="strategy-field">参演选手（{{ castCount }} 人）
+          <t-select v-model="editor.entry.playerIds" :options="playerOptions" multiple filterable placeholder="选择本队参演选手" />
+        </label>
+      </template>
       <p v-if="error" role="alert" class="strategy-error">{{ error }}</p>
       <template #footer>
         <t-button v-if="editor.mode === 'cast' && ownCast(editor.entry).length" theme="danger" variant="text"
@@ -97,6 +106,7 @@
 import { computed, ref, watch } from 'vue'
 import type { ShowLineup, ShowLineupMode, ShowLineupShow, ShowLineupStage } from '../../types/showFormat'
 import { saveShowLineup } from '../../services/showFormatService'
+import LineupSongDetails from './LineupSongDetails.vue'
 
 const props = defineProps<{
   roundId: string

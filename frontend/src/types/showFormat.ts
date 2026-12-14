@@ -1,4 +1,5 @@
 import type { PerformanceGenerationMode } from './performance'
+import type { Song } from './song'
 
 export const showLabels = {
   pre_show: '赛前秀',
@@ -109,6 +110,7 @@ export interface ShowLineupStage extends ShowLineupEntry {
   id: string
   pool?: number
   songName?: string
+  song?: Song
   removableTeamIds?: string[]
 }
 

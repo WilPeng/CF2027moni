@@ -1,28 +1,51 @@
 <template>
   <div class="team-workspace work-view" data-layout="play">
-    <RoundSections v-model="section" :sections="sections" label="组队界面" />
-    <TeamChatPanel v-if="section === 'chat'" :key="`${authStore.currentUser?.id}:${round}`" :round-id="'round-' + round" :initial-section="chatSection" />
-    <router-view v-else />
+    <RoundSections :model-value="section" :sections="sections" label="队伍工作区" @update:model-value="selectSection" />
+    <router-view v-if="section === 'grouping'" />
+    <TeamChatPanel v-if="chatVisited" v-show="section === 'chat'" :key="workspaceKey" :round-id="roundId" />
+    <SongBallotPanel v-if="section === 'decisions'" :key="workspaceKey" :round-id="roundId" in-chat />
+    <ShowLineupPanel v-else-if="section === 'lineup'" :key="workspaceKey" :round-id="roundId" mode="cast" team-workspace />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import RoundSections from '../../components/common/RoundSections.vue'
 import TeamChatPanel from '../../components/common/TeamChatPanel.vue'
+import SongBallotPanel from '../../components/common/SongBallotPanel.vue'
+import ShowLineupPanel from '../../components/common/ShowLineupPanel.vue'
 import { useAuthStore } from '../../stores/authStore'
 
 const route = useRoute()
+const router = useRouter()
 const authStore = useAuthStore()
 const round = computed(() => Number(route.params.round) || 1)
+const roundId = computed(() => 'round-' + round.value)
+const workspaceKey = computed(() => `${authStore.currentUser?.id}:${round.value}`)
 const sections = [
   { key: 'grouping', label: '组队' },
-  { key: 'chat', label: '队内聊天室' }
+  { key: 'chat', label: '队内聊天室' },
+  { key: 'decisions', label: '选歌决策' },
+  { key: 'lineup', label: '参演名单' }
 ] as const
-const section = ref<(typeof sections)[number]['key']>('grouping')
-watch(() => route.query.tab, tab => { section.value = tab === 'chat' ? 'chat' : 'grouping' }, { immediate: true })
-const chatSection = computed(() => route.query.section === 'decisions' || route.query.section === 'lineup' ? route.query.section : 'messages')
+type Section = (typeof sections)[number]['key']
+const section = computed<Section>(() => {
+  const { tab, section: oldSection } = route.query
+  if (tab === 'chat' && (oldSection === 'decisions' || oldSection === 'lineup')) return oldSection
+  return tab === 'chat' || tab === 'decisions' || tab === 'lineup' ? tab : 'grouping'
+})
+const chatVisited = ref(false)
+watch(workspaceKey, () => { chatVisited.value = section.value === 'chat' })
+watch(section, value => { if (value === 'chat') chatVisited.value = true }, { immediate: true })
+
+function selectSection(value: Section) {
+  const query = { ...route.query }
+  delete query.section
+  if (value === 'grouping') delete query.tab
+  else query.tab = value
+  void router.replace({ query })
+}
 </script>
 
 <style scoped>
