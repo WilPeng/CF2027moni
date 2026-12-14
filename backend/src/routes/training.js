@@ -484,6 +484,32 @@ router.put('/round-quota', auth, requireAdmin, mutateTraining(async (req, res) =
   }
 }))
 
+const DEFAULT_CARD_DISPLAY = { mode: 'fixed', cardCount: 10 }
+const MAX_DISPLAY_CARD_COUNT = 50
+
+function validDisplayCardCount(value) {
+  return Number.isInteger(value) && value >= 1 && value <= MAX_DISPLAY_CARD_COUNT
+}
+
+router.put('/card-display', auth, requireAdmin, mutateTraining(async (req, res) => {
+  try {
+    const { roundId, mode, cardCount } = req.body || {}
+    if (!['fixed', 'player'].includes(mode) || !validDisplayCardCount(cardCount)) {
+      return res.status(400).json({
+        success: false, error: '请选择展示方式，并填写 1–50 之间的整数', code: 'INVALID_CARD_DISPLAY'
+      })
+    }
+    const round = await getRound(roundId)
+    if (!(round instanceof Round)) return res.status(404).json({ success: false, error: '轮次不存在', code: 'ROUND_NOT_FOUND' })
+    const display = { mode, cardCount }
+    await getCollection('Round').updateOne({ id: round.id }, { $set: { trainingCardDisplay: display } })
+    res.json({ success: true, data: display })
+  } catch (error) {
+    console.error('Training card display error:', error)
+    res.status(500).json({ success: false, error: '保存卡牌展示设置失败', code: 'SERVER_ERROR' })
+  }
+}))
+
 // ===== 每轮有限卡池 =====
 router.post('/pool/setup', auth, requireAdmin, mutateTraining(async (req, res) => {
   try {
@@ -580,7 +606,12 @@ router.get('/pool', auth, mutateTraining(async (req, res) => {
     const scope = roundScope(round, roundId)
     const page = Math.max(1, parseInt(req.query.page) || 1)
     const pageSize = Math.max(0, parseInt(req.query.pageSize) || 0)
-    const sample = Math.max(0, parseInt(req.query.sample) || 0)
+    const display = round.trainingCardDisplay ?? DEFAULT_CARD_DISPLAY
+    const requestedSample = Number(req.query.sample)
+    const isAdmin = req.user.role === 'admin'
+    const sample = isAdmin
+      ? Math.max(0, parseInt(req.query.sample) || 0)
+      : (display.mode === 'player' && validDisplayCardCount(requestedSample) ? requestedSample : display.cardCount)
     const playerId = req.user.userId
     const [cards, records, season] = await Promise.all([
       TrainingCardPool.find({ roundId: { $in: scope } }),
@@ -590,11 +621,15 @@ router.get('/pool', auth, mutateTraining(async (req, res) => {
     cards.sort((a, b) => a.index - b.index)
     const unopened = cards.filter(card => !card.drawnBy)
     const mine = cards.filter(card => card.drawnBy === playerId)
+    const perPersonDrawCount = roundDrawLimit(round, cards[0], season)
     const matching = req.query.filter === 'unopened' ? unopened : cards
     let visible
     if (sample > 0) {
       shuffle(unopened, samplingRandom(parseInt(req.query.seed) || 0))
-      visible = [...mine, ...unopened.slice(0, Math.max(0, sample - mine.length))]
+      // 即使展示上限低于已抽张数，也为仍可训练的选手保留一个可抽卡位。
+      const needsUnopenedSlot = unopened.length > 0 && records.length < perPersonDrawCount
+      const ownVisible = mine.slice(0, needsUnopenedSlot ? sample - 1 : sample)
+      visible = [...ownVisible, ...unopened.slice(0, sample - ownVisible.length)]
     } else {
       visible = pageSize ? matching.slice((page - 1) * pageSize, page * pageSize) : matching
     }
@@ -611,13 +646,13 @@ router.get('/pool', auth, mutateTraining(async (req, res) => {
         recordId: record?.id || null,
         pendingSelfSelect: !!pendingChoice,
         pendingChoice,
-        card: ownCard || req.user.role === 'admin' ? poolCardDetails(card) : null
+        card: ownCard || isAdmin ? poolCardDetails(card) : null
       }
     })
     res.json({
       success: true,
       data: {
-        roundId: round.id, totalCards: cards.length, perPersonDrawCount: roundDrawLimit(round, cards[0], season),
+        roundId: round.id, totalCards: cards.length, perPersonDrawCount, display,
         myDrawnCount: records.length, totalFiltered: sample > 0 ? unopened.length : matching.length,
         page, pageSize, cards: list
       }

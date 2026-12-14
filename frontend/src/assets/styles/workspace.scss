@@ -244,11 +244,17 @@
 .masthead-task {
   width: min(280px, 28vw);
   padding: 17px;
-  border: 1px solid #a6c3ff44;
+  border: 1px solid rgb(255 255 255 / 28%);
   border-radius: 12px;
-  background: #101d387c;
-  backdrop-filter: blur(12px);
+  background: #1b2b50e8;
 }
+@supports (backdrop-filter: blur(16px)) {
+  .masthead-task {
+    background: linear-gradient(rgb(255 255 255 / 15%), rgb(255 255 255 / 15%)), #101d388c;
+    backdrop-filter: blur(16px);
+  }
+}
+.masthead-button:focus-visible { outline-color: #b6d0ff; }
 .masthead-task h2 { margin: 0; font-size: 1rem; }
 .masthead-task p { margin: 6px 0 13px; font-size: .875rem; line-height: 1.5; color: #e1ecff; }
 .dashboard-metrics { margin: 0 0 22px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 9px; }
@@ -262,6 +268,39 @@
 .work-main .admin-dashboard .dashboard-main .timeline-item { margin-bottom: 7px; padding: 8px 11px; }
 .work-main .player-home .grid-container { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin-bottom: 18px; }
 .work-main .player-home .info-card { min-width: 0; margin: 0; border: 1px solid var(--line); background: var(--surface); }
+.player-home [data-pointer-tilt] { display: grid; min-width: 0; perspective: 800px; }
+.stage-masthead [data-pointer-magnet] { display: grid; width: max-content; max-width: 100%; }
+
+@media (any-hover: hover) and (any-pointer: fine) and (prefers-reduced-motion: no-preference) {
+  [data-pointer-light]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(310px circle at var(--pointer-x, 50%) var(--pointer-y, 50%), #b3c9ff49, #8ca1ff15 45%, transparent 100%);
+    opacity: 0;
+    transition: opacity .32s ease;
+  }
+  [data-pointer-light][data-pointer-active]::after { opacity: 1; }
+  .player-home [data-pointer-tilt] > .info-card {
+    transform: rotateX(0deg) rotateY(0deg);
+    transition: transform .4s ease, box-shadow .4s ease;
+  }
+  .player-home [data-pointer-tilt][data-pointer-active] > .info-card {
+    transform: rotateX(var(--tilt-x)) rotateY(var(--tilt-y));
+    box-shadow: 0 9px 22px #4e62ad26;
+    transition-duration: .12s;
+  }
+  .stage-masthead [data-pointer-magnet] > .masthead-button {
+    translate: 0 0;
+    transition: translate .55s cubic-bezier(.27, 1.65, .49, .85);
+  }
+  .stage-masthead [data-pointer-magnet][data-pointer-active] > .masthead-button:not(:focus-visible) {
+    translate: var(--magnet-x) var(--magnet-y);
+    transition: translate .18s ease-out;
+  }
+}
 .work-main .player-home .card-icon { background: var(--accent-soft); color: var(--accent); }
 .work-main .player-home .section-row { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr); gap: 15px; }
 .work-main .player-home .section-row > .card { min-width: 0; margin: 0; }

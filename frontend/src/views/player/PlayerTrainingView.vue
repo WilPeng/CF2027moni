@@ -30,7 +30,14 @@
         <div class="pool-controls">
           <t-tag v-if="trainingFinished" theme="success" variant="light">训练已确认结束</t-tag>
           <t-tag v-else variant="light">剩 {{ remainingDraws }} 次 · 已抽 {{ myDrawnCount }} / {{ pool.perPersonDrawCount }}</t-tag>
-          <t-button variant="outline" size="small" :loading="poolLoading" :disabled="poolDrawing" @click="handleRefreshPool">换一批</t-button>
+          <form v-if="pool.display.mode === 'player'" class="pool-controls" @submit.prevent="handleApplyDisplayCount">
+            <label for="player-training-display-count">每批展示张数</label>
+            <t-input-number id="player-training-display-count" v-model="displayCountDraft" aria-label="每批展示张数"
+              size="small" :min="1" :max="MAX_TRAINING_DISPLAY_CARDS" :disabled="poolDrawing || poolLoading" class="pool-display-input" />
+            <t-button type="submit" variant="outline" size="small" :disabled="poolDrawing || poolLoading">应用</t-button>
+          </form>
+          <span v-else class="pool-hint">每批最多 {{ pool.display.cardCount }} 张</span>
+          <t-button variant="outline" size="small" :loading="poolLoading" :disabled="poolDrawing || poolLoading" @click="handleRefreshPool">换一批</t-button>
         </div>
       </div>
       <div class="pool-grid" :class="{ 'grid-settling': settlingSlotIndex !== null }">
@@ -40,7 +47,7 @@
           type="button"
           class="pool-slot"
           :aria-label="c.pendingChoice ? '为卡牌选择属性' : c.drawn ? `第 ${c.index} 号卡已抽取` : `抽取第 ${c.index} 号卡`"
-          :disabled="poolDrawing || !isTrainingReleased || trainingFinished || (!c.pendingChoice && (isTrainingLocked || c.drawn))"
+          :disabled="poolDrawing || poolLoading || !isTrainingReleased || trainingFinished || (!c.pendingChoice && (isTrainingLocked || c.drawn))"
           :class="{
             mine: c.mine,
             taken: c.drawn && !c.mine,
@@ -224,6 +231,7 @@ import { getConcurrentReleaseStatus, getTrainingPool, drawFromPool, getMyRatingI
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import type { ConcurrentReleaseStatusResponse } from '../../types/season'
 import { MessagePlugin } from 'tdesign-vue-next'
+import { MAX_TRAINING_DISPLAY_CARDS } from '../../types/training'
 import type { TrainingAttribute, TrainingAttributeChoice, TrainingEffect, TrainingPool, TrainingPoolSlot } from '../../types/training'
 import { attributeLabels, describeAttributeChoice, describeTrainingEffect } from '../../utils/trainingEffects'
 
@@ -367,19 +375,50 @@ function flashReveal(index: number) {
   revealedSlotIndex.value = index
   window.setTimeout(() => { if (revealedSlotIndex.value === index) revealedSlotIndex.value = null }, 700)
 }
-// 随机抽样模式：每次只加载 10 张，点击哪张抽哪张，「换一批」重新随机
-const poolSample = ref(10)
+const personalCardCount = ref<number>()
+const displayCountDraft = ref<number>()
+const displayPreferenceKey = computed(() => authStore.gameKey(`training_card_display_${currentUser.value?.id}`))
 const poolLoading = ref(false)
+let poolRequestSequence = 0
 // 抽样种子：同一 seed 结果稳定（websocket 刷新不乱跳），「换一批」时更换
 const poolSeed = ref(Math.floor(Math.random() * 1e9))
 
 const myDrawnCount = computed(() => pool.value?.myDrawnCount || 0)
 const pagedPoolCards = computed(() => pool.value?.cards || [])
 
-async function handleRefreshPool() {
-  poolSeed.value = Math.floor(Math.random() * 1e9)
+function validDisplayCount(value: number | undefined): value is number {
+  return value !== undefined && Number.isInteger(value) && value >= 1 && value <= MAX_TRAINING_DISPLAY_CARDS
+}
+
+watch([personalCardCount, () => pool.value?.display.cardCount, () => pool.value?.display.mode], () => {
+  displayCountDraft.value = personalCardCount.value ?? pool.value?.display.cardCount
+})
+
+async function refreshPool() {
+  const sequence = viewSequence
   poolLoading.value = true
-  try { await loadPool() } finally { poolLoading.value = false }
+  try {
+    await loadPool(true)
+  } finally {
+    if (sequence === viewSequence) poolLoading.value = false
+  }
+}
+
+function handleRefreshPool() {
+  poolSeed.value = Math.floor(Math.random() * 1e9)
+  void refreshPool()
+}
+
+function handleApplyDisplayCount() {
+  if (pool.value?.display.mode !== 'player' || poolDrawing.value || poolLoading.value) return
+  const count = displayCountDraft.value
+  if (!validDisplayCount(count)) {
+    MessagePlugin.warning(`请输入 1–${MAX_TRAINING_DISPLAY_CARDS} 之间的整数`)
+    return
+  }
+  personalCardCount.value = count
+  try { localStorage.setItem(displayPreferenceKey.value, String(count)) } catch { /* 当前页面仍可使用 */ }
+  void refreshPool()
 }
 
 function formatEffect(effect?: TrainingEffect | null): string {
@@ -395,14 +434,15 @@ function syncFromPool() {
   remainingDraws.value = Math.max(0, (pool.value.perPersonDrawCount || 0) - myDrawnCount.value)
 }
 
-async function loadPool() {
+async function loadPool(showError = false) {
   const sequence = viewSequence
+  const request = ++poolRequestSequence
   try {
     const res = await getTrainingPool(`round-${currentRound.value}`, {
-      sample: poolSample.value,
+      sample: personalCardCount.value,
       seed: poolSeed.value
     })
-    if (sequence !== viewSequence) return
+    if (sequence !== viewSequence || request !== poolRequestSequence) return
     roundDrawQuota.value = res.perPersonDrawCount
     pool.value = res.totalCards > 0 ? res : null
     if (pool.value) syncFromPool()
@@ -410,7 +450,9 @@ async function loadPool() {
       trainingCount.value = res.myDrawnCount ?? changeLog.length
       remainingDraws.value = Math.max(0, res.perPersonDrawCount - trainingCount.value)
     }
-  } catch { if (sequence === viewSequence) pool.value = null }
+  } catch {
+    if (showError && sequence === viewSequence && request === poolRequestSequence) MessagePlugin.error('刷新卡池失败')
+  }
 }
 
 // 重建「训练记录」表格（管理端撤销/补抽后实时同步，含卡牌序号）
@@ -577,6 +619,8 @@ async function loadReleaseStatus() {
 async function loadTrainingPage() {
   const sequence = ++viewSequence
   pool.value = null
+  poolLoading.value = false
+  personalCardCount.value = undefined
   roundDrawQuota.value = null
   choiceDialog.value = null
   choiceSaving.value = false
@@ -591,6 +635,10 @@ async function loadTrainingPage() {
   remainingDraws.value = 0
   attrsLoaded.value = false
   if (!currentUser.value) return
+  try {
+    const savedCount = Number(localStorage.getItem(displayPreferenceKey.value))
+    if (validDisplayCount(savedCount)) personalCardCount.value = savedCount
+  } catch { /* 使用本轮默认张数 */ }
   try {
     const uid = currentUser.value.id
 
@@ -885,6 +933,7 @@ color: var(--text-primary);
 
 .pool-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .pool-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.pool-display-input { width: 108px; }
 .pool-hint { font-size: 12px; color: var(--text-tertiary); }
 .pool-pager { display: flex; justify-content: center; margin-top: 14px; }
 .pool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }

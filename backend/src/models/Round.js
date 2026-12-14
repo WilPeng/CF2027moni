@@ -20,6 +20,7 @@ class Round extends BaseModel {
     this.songPoolIds = []
     this.trainingTimesAllowed = 5
     this.trainingDrawsPerPlayer = null
+    this.trainingCardDisplay = null
     this.eliminationCount = 5
     this.dangerLineRatio = 0.2
     // 分组模式: captain(现有: 队长选举+申请/邀请) | song(选手选歌同歌成组) | captain_choice(选手选意向队长匹配)

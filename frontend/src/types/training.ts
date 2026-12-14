@@ -49,12 +49,20 @@ export interface TrainingPoolSlot {
   card: Pick<TrainingCard, 'id' | 'name' | 'type' | 'effect'> | null
 }
 
+export const MAX_TRAINING_DISPLAY_CARDS = 50
+
+export interface TrainingCardDisplay {
+  mode: 'fixed' | 'player'
+  cardCount: number
+}
+
 export interface TrainingPool {
   roundId: string
   totalCards: number
   perPersonDrawCount: number
   myDrawnCount: number
   totalFiltered: number
+  display: TrainingCardDisplay
   cards: TrainingPoolSlot[]
 }
 

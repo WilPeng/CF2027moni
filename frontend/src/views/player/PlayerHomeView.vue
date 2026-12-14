@@ -1,6 +1,6 @@
 <template>
-  <div class="player-home work-view" data-layout="overview" data-view="PlayerHomeView">
-    <section class="stage-masthead player-masthead" aria-labelledby="home-title">
+  <div ref="pointerSurface" class="player-home work-view" data-layout="overview" data-view="PlayerHomeView">
+    <section class="stage-masthead player-masthead" data-pointer-light aria-labelledby="home-title">
       <div class="masthead-title">
         <p class="masthead-kicker">第 {{ seasonStore.currentRoundNumber }} 公演</p>
         <h1 id="home-title">{{ currentUser?.name || "选手工作台" }}</h1>
@@ -9,35 +9,42 @@
       <div class="masthead-task">
         <h2>当前任务</h2>
         <p>{{ currentTask }}</p>
-        <button v-if="taskLink" type="button" class="masthead-button" @click="goToTask">前往{{ seasonStore.stageName }}</button>
+        <div v-if="taskLink" data-pointer-magnet>
+          <button type="button" class="masthead-button" @click="goToTask">前往{{ seasonStore.stageName }}</button>
+        </div>
       </div>
     </section>
 
-    <!-- 4 个状态卡片 -->
     <div class="grid-container">
-      <div class="info-card team-card">
-        <div class="card-icon">👥</div>
-        <div class="card-content">
-          <h3>我的队伍</h3>
-          <span class="team-name">{{ currentTeam?.name || '尚未组队' }}</span>
-          <span class="team-role">{{ isCaptain ? '队长' : '队员' }}</span>
+      <div data-pointer-tilt>
+        <div class="info-card team-card">
+          <div class="card-icon">👥</div>
+          <div class="card-content">
+            <h3>我的队伍</h3>
+            <span class="team-name">{{ currentTeam?.name || '尚未组队' }}</span>
+            <span class="team-role">{{ isCaptain ? '队长' : '队员' }}</span>
+          </div>
         </div>
       </div>
 
-      <div class="info-card status-card" :class="currentUser?.status">
-        <div class="card-icon">🛡️</div>
-        <div class="card-content">
-          <h3>当前状态</h3>
-          <span class="status-text" :class="currentUser?.status">{{ statusText }}</span>
+      <div data-pointer-tilt>
+        <div class="info-card status-card" :class="currentUser?.status">
+          <div class="card-icon">🛡️</div>
+          <div class="card-content">
+            <h3>当前状态</h3>
+            <span class="status-text" :class="currentUser?.status">{{ statusText }}</span>
+          </div>
         </div>
       </div>
 
-      <div class="info-card training-card">
-        <div class="card-icon">💪</div>
-        <div class="card-content">
-          <h3>剩余训练次数</h3>
-          <span class="training-count">{{ remainingTraining }}</span>
-          <span class="training-hint">本轮已训练 {{ trainingCount }} 次</span>
+      <div data-pointer-tilt>
+        <div class="info-card training-card">
+          <div class="card-icon">💪</div>
+          <div class="card-content">
+            <h3>剩余训练次数</h3>
+            <span class="training-count">{{ remainingTraining }}</span>
+            <span class="training-hint">本轮已训练 {{ trainingCount }} 次</span>
+          </div>
         </div>
       </div>
     </div>
@@ -112,13 +119,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/authStore'
 import { useSeasonStore } from '../../stores/seasonStore'
 import { useTeamStore } from '../../stores/teamStore'
 import { useLogStore } from '../../stores/logStore'
 import { playerStagePath } from '../../router/playerStage'
+import { usePointerEffects } from '../../composables/usePointerEffects'
+
+const pointerSurface = ref<HTMLElement | null>(null)
+usePointerEffects(pointerSurface)
 
 const authStore = useAuthStore()
 const seasonStore = useSeasonStore()
@@ -248,13 +259,6 @@ color: var(--text-primary);
   border: 1px solid var(--card-border);
   border-left: 4px solid transparent;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
-  transition: all 0.25s;
-
-  &:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 18px rgba(108, 92, 231, 0.12);
-  }
-
   &.stage-card { border-left-color: #88a6fa; }
   &.team-card { border-left-color: #4ecdc4; }
   &.status-card {

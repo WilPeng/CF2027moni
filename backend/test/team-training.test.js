@@ -126,13 +126,28 @@ test('training routes enforce ownership and count repeated slot and choice submi
 
   const router = require('../src/routes/training')
   async function request(path, actor, body, role = 'player') {
-    const handler = router.stack.find(layer => layer.route?.path === path).route.stack.at(-1).handle
+    const stack = router.stack.find(layer => layer.route?.path === path).route.stack
     const response = { statusCode: 200, status(code) { this.statusCode = code; return this }, json(result) { this.result = result } }
-    await handler({ body, query: body, user: { userId: actor, role } }, response)
+    const req = { body, query: body, user: { userId: actor, role } }
+    if (path === '/card-display') {
+      let allowed = false
+      stack.at(-2).handle(req, response, () => { allowed = true })
+      if (!allowed) return response
+    }
+    await stack.at(-1).handle(req, response)
     return response
   }
 
   const data = { roundId: round.id, slotIndex: 1 }
+  const defaultPool = (await request('/pool', 'p1', data)).result.data
+  assert.deepEqual(defaultPool.display, { mode: 'fixed', cardCount: 10 })
+  const fixedDisplay = { mode: 'fixed', cardCount: 1 }
+  assert.equal((await request('/card-display', 'p1', { ...data, ...fixedDisplay })).statusCode, 403)
+  assert.equal((await request('/card-display', 'admin', { ...data, ...fixedDisplay, cardCount: 51 }, 'admin')).statusCode, 400)
+  assert.deepEqual((await request('/card-display', 'admin', { ...data, ...fixedDisplay }, 'admin')).result.data, fixedDisplay)
+  assert.equal((await request('/pool', 'p1', { ...data, sample: '2' })).result.data.cards.length, 1)
+  assert.equal((await request('/pool', 'admin', data, 'admin')).result.data.cards.length, 2)
+
   assert.equal((await request('/pool/draw', 'p2', { ...data, playerId: 'p1' })).statusCode, 403)
   const [draw, retry] = await Promise.all([request('/pool/draw', 'p1', data), request('/pool/draw', 'p1', data)])
   assert.equal(draw.result.data.recordId, retry.result.data.recordId)
@@ -156,12 +171,21 @@ test('training routes enforce ownership and count repeated slot and choice submi
   const quota = { roundId: round.id, drawsPerPlayer: 2 }
   assert.equal((await request('/round-quota', 'admin', { ...quota, drawsPerPlayer: 3 }, 'admin')).result.code, 'QUOTA_EXCEEDS_POOL')
   assert.equal((await request('/round-quota', 'admin', quota, 'admin')).result.data.drawsPerPlayer, 2)
-  assert.equal((await request('/pool', 'p1', data)).result.data.perPersonDrawCount, 2)
+  const fixedPool = (await request('/pool', 'p1', data)).result.data
+  assert.equal(fixedPool.perPersonDrawCount, 2)
+  assert.deepEqual(fixedPool.cards.map(card => card.index), [2])
+  assert.equal(fixedPool.cards[0].card, null)
+
+  const personalDisplay = { mode: 'player', cardCount: 1 }
+  assert.deepEqual((await request('/card-display', 'admin', { ...data, ...personalDisplay }, 'admin')).result.data, personalDisplay)
+  const personalPool = (await request('/pool', 'p1', { ...data, sample: '2' })).result.data
+  assert.deepEqual(personalPool.cards.map(card => card.index), [1, 2])
+  assert.deepEqual((await request('/pool', 'p1', { ...data, sample: '-1' })).result.data.cards.map(card => card.index), [2])
   const focus = { mode: 'focus', value: 3, attributes: ['vocal', 'charm'] }
   secondSlot.effect = { dance: 1, attributeChoice: focus }
   const newDraw = await request('/pool/draw', 'p1', { ...data, slotIndex: 2 })
   assert.deepEqual(newDraw.result.data.pendingChoice, focus)
-  assert.deepEqual((await request('/pool', 'p1', data)).result.data.cards[1].pendingChoice, focus)
+  assert.deepEqual((await request('/pool', 'p1', { ...data, sample: '2' })).result.data.cards[1].pendingChoice, focus)
   assert.deepEqual(attrs, { vocal: 30, dance: 35, charm: 30 })
   assert.equal((await request('/finish', 'p1', data)).result.code, 'PENDING_SELF_SELECT')
   const focusChoice = { recordId: newDraw.result.data.recordId, selectedAttr: 'dance' }
@@ -170,7 +194,7 @@ test('training routes enforce ownership and count repeated slot and choice submi
   assert.deepEqual(selected.result.data.attrDelta, { vocal: -3, dance: -2, charm: 6 })
   assert.deepEqual(attrs, { vocal: 27, dance: 33, charm: 36 })
   assert.equal((await request('/round-quota', 'admin', { ...quota, drawsPerPlayer: 1 }, 'admin')).result.code, 'QUOTA_BELOW_USED')
-  assert.equal((await request('/pool', 'p1', data)).result.data.cards[1].pendingChoice, null)
+  assert.equal((await request('/pool', 'p1', { ...data, sample: '2' })).result.data.cards[1].pendingChoice, null)
 })
 
 test('round limits retain existing pool and season defaults, and selected multipliers affect one attribute', () => {

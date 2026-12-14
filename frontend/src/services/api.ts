@@ -6,7 +6,7 @@ import type {
 import type { Season, StageType, StageStatus, MatrixCell, MenuItem, ResetSeasonResult, SeasonProgressResponse, RoundUpdateParams, ConcurrentStatusResponse, ConcurrentActionType, ConcurrentReleaseStatusResponse } from '../types/season'
 import type { Team, TeamInvite, TeamApplication } from '../types/team'
 import type { Song, SongStats, SongAssignment, RoundSong, AddRoundSongRequest, UpdateScoringMethodRequest } from '../types/song'
-import type { TrainingCard, TrainingRecord, TrainingConfig, TrainingStats, TrainingDrawResult, AutoCompleteResult, TrainingRecordListResponse, TrainingRecordQuery, TrainingEffect, TrainingPool, TrainingPoolDrawResult } from '../types/training'
+import type { TrainingCard, TrainingRecord, TrainingConfig, TrainingStats, TrainingDrawResult, AutoCompleteResult, TrainingRecordListResponse, TrainingRecordQuery, TrainingEffect, TrainingPool, TrainingPoolDrawResult, TrainingCardDisplay } from '../types/training'
 import type { SafeTeamMark, SafeTeamMarkRequest } from '../types/performance'
 import type {
   TeamResult,
@@ -1805,6 +1805,9 @@ export async function setupTrainingPool(data: { roundId?: string | number; round
 }
 export async function saveTrainingRoundQuota(roundId: string, drawsPerPlayer: number): Promise<{ roundId: string; drawsPerPlayer: number }> {
   return doRequest('/training/round-quota', { method: 'PUT', body: JSON.stringify({ roundId, drawsPerPlayer }) })
+}
+export async function saveTrainingCardDisplay(roundId: string, display: TrainingCardDisplay): Promise<TrainingCardDisplay> {
+  return doRequest('/training/card-display', { method: 'PUT', body: JSON.stringify({ roundId, ...display }) })
 }
 export async function getTrainingPool(roundId?: string | number, opts?: { page?: number; pageSize?: number; filter?: 'all' | 'unopened'; sample?: number; seed?: number }): Promise<TrainingPool> {
   const params = new URLSearchParams()

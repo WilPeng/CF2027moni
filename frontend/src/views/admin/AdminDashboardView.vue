@@ -1,12 +1,14 @@
 <template>
-  <div class="admin-dashboard work-view" data-layout="overview" data-view="AdminDashboardView">
-    <section class="stage-masthead admin-masthead" aria-labelledby="dashboard-title">
+  <div ref="pointerSurface" class="admin-dashboard work-view" data-layout="overview" data-view="AdminDashboardView">
+    <section class="stage-masthead admin-masthead" data-pointer-light aria-labelledby="dashboard-title">
       <div class="masthead-title">
         <p class="masthead-kicker">第 {{ seasonStore.currentRoundNumber }} 公演</p>
         <h1 id="dashboard-title">赛事总览</h1>
         <p class="masthead-current">当前阶段 · {{ currentStageName }}</p>
       </div>
-      <router-link class="masthead-button" :to="'/games/' + authStore.currentGameId + '/admin/stage'">打开赛程矩阵</router-link>
+      <div data-pointer-magnet>
+        <router-link class="masthead-button" :to="'/games/' + authStore.currentGameId + '/admin/stage'">打开赛程矩阵</router-link>
+      </div>
     </section>
     <dl class="dashboard-metrics" aria-label="赛事统计">
       <div class="dashboard-metric">
@@ -138,7 +140,7 @@
 
 <script setup lang="ts">
 import { CalendarIcon, CheckCircleIcon, FlagIcon, LayersIcon, UserCircleIcon, UsergroupIcon } from 'tdesign-icons-vue-next'
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { usePlayerStore } from '../../stores/playerStore'
 import { useTeamStore } from '../../stores/teamStore'
@@ -147,6 +149,10 @@ import { useLogStore } from '../../stores/logStore'
 import { usePerformanceStore } from '../../stores/performanceStore'
 import { useAuthStore } from '../../stores/authStore'
 import type { User } from '../../types/user'
+import { usePointerEffects } from '../../composables/usePointerEffects'
+
+const pointerSurface = ref<HTMLElement | null>(null)
+usePointerEffects(pointerSurface)
 
 const router = useRouter()
 const route = useRoute()

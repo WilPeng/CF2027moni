@@ -25,6 +25,22 @@
           <t-button theme="primary" variant="outline" :loading="quotaSaving" :disabled="poolSaving" @click="handleSaveQuota">保存本轮上限</t-button>
           <span class="pool-hint">当前生效 {{ expectedTrainingCount }} 张 / 人</span>
         </t-space>
+        <form v-if="displayDraft" class="pool-display-settings" @submit.prevent="handleSaveCardDisplay">
+          <h3>选手端卡牌展示</h3>
+          <t-radio-group v-model="displayDraft.mode" aria-label="卡牌展示方式" :disabled="displaySaving">
+            <t-radio value="fixed">管理员统一设置</t-radio>
+            <t-radio value="player">选手自行调整</t-radio>
+          </t-radio-group>
+          <div class="pool-display-actions">
+            <label for="training-display-count">{{ displayDraft.mode === 'player' ? '默认每批张数' : '每批展示张数' }}</label>
+            <t-input-number id="training-display-count" v-model="displayDraft.cardCount"
+              :aria-label="displayDraft.mode === 'player' ? '默认每批张数' : '每批展示张数'" :min="1"
+              :max="MAX_TRAINING_DISPLAY_CARDS" :disabled="displaySaving" style="width: 120px;" />
+            <t-button type="submit" theme="primary" variant="outline" :loading="displaySaving" :disabled="!displayDirty">
+              保存展示设置
+            </t-button>
+          </div>
+        </form>
         <t-space class="pool-allocation-toolbar" align="center" :size="12" style="flex-wrap: wrap;">
           <span>卡池目标总张数</span>
           <t-input-number v-model="poolTargetTotal" :min="1" :max="99999" style="width: 140px;" />
@@ -618,8 +634,9 @@ import { useRoute } from 'vue-router'
 import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next'
 import { useTrainingCardStore } from '../../stores/trainingCardStore'
 import { useSeasonStore } from '../../stores/seasonStore'
-import { getUsers, doRequest, getTrainingRecords, deleteTrainingRecord, batchDeleteTrainingRecords, setupTrainingPool, getTrainingPool, saveTrainingRoundQuota, getAllTrainingFinishStatus, setTrainingFinishStatus } from '../../services/api'
-import type { TrainingCard, AutoCompleteResult, TrainingPool, TrainingRecord, TrainingRecordListResponse } from '../../types/training'
+import { getUsers, doRequest, getTrainingRecords, deleteTrainingRecord, batchDeleteTrainingRecords, setupTrainingPool, getTrainingPool, saveTrainingRoundQuota, saveTrainingCardDisplay, getAllTrainingFinishStatus, setTrainingFinishStatus } from '../../services/api'
+import { MAX_TRAINING_DISPLAY_CARDS } from '../../types/training'
+import type { TrainingCard, AutoCompleteResult, TrainingPool, TrainingRecord, TrainingRecordListResponse, TrainingCardDisplay } from '../../types/training'
 import type { User } from '../../types/user'
 
 const route = useRoute()
@@ -691,6 +708,11 @@ const poolTargetTotal = ref(100)
 const poolCounts = reactive<Record<string, number>>({})
 const poolSaving = ref(false)
 const quotaSaving = ref(false)
+const savedDisplay = ref<TrainingCardDisplay | null>(null)
+const displayDraft = ref<TrainingCardDisplay | null>(null)
+const displaySaving = ref(false)
+const displayDirty = computed(() => displayDraft.value?.mode !== savedDisplay.value?.mode ||
+  displayDraft.value?.cardCount !== savedDisplay.value?.cardCount)
 const poolInfo = ref<(TrainingPool & { drawnCount: number }) | null>(null)
 const poolRemaining = computed(() => Math.max(0, (poolInfo.value?.totalCards || 0) - (poolInfo.value?.drawnCount || 0)))
 const poolBreakdown = computed(() => {
@@ -735,6 +757,8 @@ async function loadPoolInfo(syncDraft = true) {
   try {
     const res = await getTrainingPool(`round-${round}`)
     if (round !== currentRound.value) return
+    if (!displayDirty.value) displayDraft.value = { ...res.display }
+    savedDisplay.value = res.display
     expectedTrainingCount.value = res.perPersonDrawCount
     if (syncDraft) poolPer.value = expectedTrainingCount.value
     if (res.totalCards > 0) {
@@ -756,6 +780,34 @@ async function loadPoolInfo(syncDraft = true) {
     }
   } catch { if (round === currentRound.value) poolInfo.value = null }
 }
+
+async function handleSaveCardDisplay() {
+  if (!displayDraft.value || !displayDirty.value || displaySaving.value) return
+  const { mode, cardCount } = displayDraft.value
+  if (!Number.isInteger(cardCount) || cardCount < 1 || cardCount > MAX_TRAINING_DISPLAY_CARDS) {
+    MessagePlugin.warning(`请输入 1–${MAX_TRAINING_DISPLAY_CARDS} 之间的整数`)
+    return
+  }
+  const round = currentRound.value
+  displaySaving.value = true
+  try {
+    const display = await saveTrainingCardDisplay(`round-${round}`, { mode, cardCount })
+    if (round !== currentRound.value) return
+    savedDisplay.value = display
+    displayDraft.value = { ...display }
+    MessagePlugin.success('本轮卡牌展示设置已保存')
+  } catch (e: any) {
+    MessagePlugin.error(e.message || '保存卡牌展示设置失败')
+  } finally {
+    displaySaving.value = false
+  }
+}
+
+watch(currentRound, () => {
+  savedDisplay.value = null
+  displayDraft.value = null
+  void loadPoolInfo()
+})
 
 async function handleSaveQuota() {
   const round = currentRound.value
@@ -2237,6 +2289,9 @@ onMounted(async () => {
 .pool-setup-section .section-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .pool-setup-section h2 { margin: 0; font-size: 16px; }
 .pool-allocation-toolbar { margin-top: 14px; }
+.pool-display-settings { display: grid; justify-items: start; gap: 10px; margin-top: 16px; }
+.pool-display-settings h3 { margin: 0; }
+.pool-display-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .pool-hint { font-size: 13px; color: #00a870; }
 .pool-hint.invalid { color: #d54941; font-weight: 600; }
 .pool-tip { margin: 10px 0 0; font-size: 12px; color: #888; }
