@@ -4,7 +4,7 @@ const { findShowFormat, withRoundMutation } = require('../services/performanceMu
 const { formatError } = require('../services/performanceFormat')
 const { normalizeBallot } = require('../services/songBallotAllocation')
 const {
-  assertSongBallotAllows, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot, openSongBallot, previewSongPools,
+  assertSongBallotAllows, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, claimSongStage, closeSongBallot, openSongBallot, previewSongPools,
   readSongBallot, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, settleSongBallot, songPoolsWithDetails, submissionId
 } = require('../services/songBallot')
 
@@ -30,6 +30,7 @@ function ballotView(ballot, context, actor) {
   const admin = actor.role === 'admin'
   const teams = ballotRoster(context)
   const ownTeam = teams.find(team => team.players.some(player => player.id === actor.userId))
+  const accepting = !admin && ballot.teamIds.includes(ownTeam?.id) && status === 'open' && !closedEarlyAt && deadline.getTime() > Date.now()
   const ownBallot = ballots.find(vote => vote.playerId === actor.userId)?.choices ?? []
   const revokedVote = !ownBallot.length && ballot.voteRevocations?.find(vote => vote.playerId === actor.userId)
   const progress = teams.filter(team => admin || team === ownTeam).map(team => {
@@ -57,7 +58,10 @@ function ballotView(ballot, context, actor) {
     deadline, closedEarlyAt, status, mode, pools: songPoolsWithDetails(pools, context), kinds, settledAt, ownBallot, progress,
     ...(revokedVote && { voteRevokedAt: revokedVote.revokedAt, reopenToken: revokedVote.submissionId }),
     sessionId: ballot.sessionId, diceCount: ballot.diceCount, dice, budget: dice?.total ?? ballot.budget, ownPlan: ownPlan && describePlan(ownPlan),
-    canVote: !admin && ballot.teamIds.includes(ownTeam?.id) && status === 'open' && !closedEarlyAt && deadline.getTime() > Date.now(),
+    canVote: mode !== 'claim' && accepting,
+    ...(mode === 'claim' && { ownTeamId: ownTeam?.id,
+      canClaim: accepting && ownTeam?.captainId === actor.userId && canOpenBallot({ index: context.roundIndex }, context),
+      claims: ballot.claims.map(claim => ({ ...claim, teamName: context.teamsById.get(claim.teamId)?.name ?? claim.teamId })) }),
     ...(admin && { error, votes, teamPlans: teamPlans.map(describePlan), diceRolls: ballot.diceRolls?.map(describeDice) }),
     ...(status === 'settled' && { results: results.map(({ teamId, rank, points, ...result }) => ({ ...result, teamId,
       teamName: context.teamsById.get(teamId)?.name ?? teamId, ...(admin || teamId === ownTeam?.id ? { rank, points } : {}) })) })
@@ -108,6 +112,12 @@ function createSongBallotRouter(resolveRound, loadContext) {
     const team = ballotRoster(context).find(team => team.players.some(player => player.id === req.user.userId))
     const choices = normalizeBallot(ballot.pools, req.body?.choices, formatError)
     const saved = await saveSongBallot(ballot, team, req.user.userId, choices, req.body?.reopenToken)
+    return { ballot: ballotView(saved, context, req.user) }
+  })))
+
+  router.post('/claim', auth, endpoint((round, req) => withRoundMutation(round, async () => {
+    const [context, ballot, format] = await Promise.all([loadContext(round), readSongBallot(round), findShowFormat(round)])
+    const saved = await claimSongStage(round, ballot, format, context, req.user.userId, req.body ?? {})
     return { ballot: ballotView(saved, context, req.user) }
   })))
 

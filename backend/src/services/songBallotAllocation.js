@@ -52,16 +52,22 @@ function normalizeBids(pools, bids, budget, fail) {
   })
 }
 
-function allocateBallot(pools, teams, ballots, seed, trySeat, teamPlans = null) {
+function allocateBallot(pools, teams, ballots, seed, trySeat, { teamPlans, claims = [] } = {}) {
   const results = []
   for (const pool of pools) {
     const orders = teams.map(team => ({ teamId: team.id, rank: rankStages(pool, ballots, team.id, seed),
       remaining: pool.quota, draw: lottery(seed, pool.id, team.id) }))
       .sort((a, b) => a.draw.localeCompare(b.draw))
     function assign(order, stageId, rank) {
-      if (!trySeat(pool, stageId, order.teamId)) return
+      if (!trySeat(pool, stageId, order.teamId)) return false
       results.push({ poolId: pool.id, stageId, teamId: order.teamId, rank })
       order.remaining--
+      return true
+    }
+    for (const claim of claims.filter(claim => claim.poolId === pool.id)) {
+      const order = orders.find(item => item.teamId === claim.teamId)
+      if (!order?.remaining || !assign(order, claim.stageId, null)) throw new Error('已抢选的席位无法保留')
+      results.at(-1).claimed = true
     }
     if (teamPlans) {
       const bids = orders.flatMap(order => {

@@ -1,7 +1,7 @@
 import { doRequest } from './api'
 
 export type BallotKind = 'team_show' | 'x_show' | 'pk_show'
-export type BallotMode = 'ranked' | 'bidding'
+export type BallotMode = 'ranked' | 'bidding' | 'claim'
 
 export interface BallotStage {
   id: string
@@ -22,6 +22,7 @@ export interface BallotPool {
   kind: BallotKind
   number: number
   quota: number
+  stageCapacity?: number
   limit: number
   stages: BallotStage[]
 }
@@ -65,7 +66,15 @@ export interface PlayerBallot {
   submissionId: string
 }
 
-export type RevokedSubmission = { playerId: string; submissionId: string } | { teamId: string; revision: number }
+export type RevokedSubmission = { playerId: string; submissionId: string } | { teamId: string; revision: number } | { claimId: string }
+
+export interface StageClaim {
+  id: string
+  poolId: string
+  stageId: string
+  teamId: string
+  teamName: string
+}
 
 export interface SongBallot {
   deadline: string
@@ -83,11 +92,14 @@ export interface SongBallot {
   kinds: BallotKind[]
   pools: BallotPool[]
   canVote: boolean
+  canClaim?: boolean
+  ownTeamId?: string
+  claims?: StageClaim[]
   ownBallot: BallotChoice[]
   voteRevokedAt?: string
   reopenToken?: string
   progress: { teamId: string; name: string; total: number; submitted: number }[]
-  results?: { poolId: string; stageId: string; teamId: string; teamName: string; rank?: number | null; points?: number }[]
+  results?: { poolId: string; stageId: string; teamId: string; teamName: string; rank?: number | null; points?: number; claimed?: boolean }[]
   error?: string
 }
 
@@ -132,6 +144,10 @@ export function revokeSongSubmission(roundId: string, sessionId: string | undefi
   return writeBallot('revoke', { roundId, sessionId, ...target })
 }
 
-function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan' | 'roll' | 'revoke', body: object) {
+export function claimSongStage(roundId: string, sessionId: string, poolId: string, stageId: string) {
+  return writeBallot('claim', { roundId, sessionId, poolId, stageId })
+}
+
+function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan' | 'roll' | 'revoke' | 'claim', body: object) {
   return doRequest<BallotPage>(path + '/' + action, { method: 'POST', body: JSON.stringify(body) })
 }
