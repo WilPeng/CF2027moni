@@ -19,6 +19,7 @@
       <StrategyShowLineup v-if="show.lineupStrategy || (admin && !casting && show.assignmentEditable)" :key="roundId + show.kind" :round-id="roundId" :board="board"
         :show="show" :mode="mode" :admin="admin" :team-workspace="teamWorkspace" @update="updateBoard" @reload="load" />
       <template v-else>
+      <p v-if="show.singleStagePerPlayer" class="round-inline-note">每位选手仅可参加一个 PK 秀舞台。</p>
       <div class="lineup-actions">
         <span>{{ casting ? '已安排' : '已分配曲目' }} {{ completed }} / {{ show.stageCount ?? show.entries.length }} 个舞台</span>
         <t-button v-if="canEdit && casting && !teamWorkspace && show.stageCount === undefined" theme="primary" @click="edit()">添加舞台</t-button>
@@ -108,8 +109,13 @@ const songNames = computed(() => new Map(board.value?.songs.map(song => [song.id
 const songOptions = computed(() => board.value?.songs.map(song => ({ value: song.id, label: song.name })) ?? [])
 const players = computed(() => board.value?.teams.flatMap(team => team.players.map(player => ({ ...player, team }))) ?? [])
 const byPlayer = computed(() => new Map(players.value.map(player => [player.id, player])))
+const playersOnOtherStages = computed(() => new Set(show.value?.singleStagePerPlayer
+  ? show.value.entries.filter(stage => stage.id !== draft.value?.id).flatMap(stage => stage.playerIds) : []))
 const playerOptions = computed(() => players.value.filter(player => props.admin || player.team.id === board.value?.captainTeamId)
-  .map(({ id, name, team }) => ({ value: id, label: name + ' · ' + team.name })))
+  .map(({ id, name, team }) => {
+    const taken = playersOnOtherStages.value.has(id)
+    return { value: id, label: `${name} · ${team.name}${taken ? '（已参加其他 PK 秀舞台）' : ''}`, disabled: taken }
+  }))
 const otherCast = computed(() => props.admin ? [] : show.value?.entries.find(entry => entry.id === draft.value?.id)?.playerIds
   .filter(id => byPlayer.value.get(id)?.team.id !== board.value?.captainTeamId) ?? [])
 let draftRevision = 0

@@ -1313,6 +1313,25 @@ test('guided extra shows confirm songs before casting and preserve balanced PK c
   for (const [index, id] of [[0, 'a'], [1, 'a'], [0, 'b'], [2, 'b'], [1, 'c'], [3, 'c'], [2, 'd'], [3, 'd']]) {
     await update('pk_show', index, 'cast', captains[id], { playerIds: [id] })
   }
+  const enablePkLimit = async () => {
+    const current = await request(path + '?roundId=' + roundId, { token: admin })
+    assert.equal(current.json.data.pkParticipationEditable, true)
+    return write('', { revision, shows: current.json.data.shows.map(show => show.kind === 'pk_show'
+      ? { ...show, singleStagePerPlayer: true } : show) }, admin, 'PUT')
+  }
+  const duplicateLineup = await enablePkLimit()
+  assert.equal(duplicateLineup.status, 409)
+  assert.match(duplicateLineup.json.error, /重复参演名单/)
+  for (const [index, id] of [[1, 'a'], [2, 'b'], [3, 'c'], [3, 'd']]) {
+    await update('pk_show', index, 'cast', captains[id], { playerIds: [id + '2'] })
+  }
+  const enabled = await enablePkLimit()
+  assert.equal(enabled.status, 200, enabled.json.error)
+  revision = enabled.json.data.revision
+  const playerLineup = await request(path + '/lineup?roundId=' + roundId + '&workspace=team', { token: captains.a })
+  assert.equal(playerLineup.json.data.shows.find(show => show.kind === 'pk_show').singleStagePerPlayer, true)
+  assert.match((await update('pk_show', 1, 'cast', captains.a, { playerIds: ['a'] }, 409)).error, /只能参加一个/)
+  assert.match((await update('pk_show', 0, 'cast', admin, { teamId: 'a', playerIds: ['a2'] }, 409)).error, /只能参加一个/)
   data.Season[0].currentStage = 'performance'
   const result = await write('/settle', { revision })
   assert.equal(result.status, 200, result.json.error)
@@ -1321,6 +1340,7 @@ test('guided extra shows confirm songs before casting and preserve balanced PK c
   assert.equal(x.stages.length, 8)
   assert.ok(x.stages.every(stage => stage.members.length === 2 && stage.members.every(member => member.teamId === stage.teamId)))
   assert.ok(pk.stages.every(stage => stage.teamId === '' && stage.members.length === 2 && stage.credits.length === 2))
+  assert.equal(new Set(pk.stages.flatMap(stage => stage.members.map(member => member.playerId))).size, 8)
 })
 
 test('pre-performance lineup settings stay editable after scoring locks and protect allocated songs', async t => {

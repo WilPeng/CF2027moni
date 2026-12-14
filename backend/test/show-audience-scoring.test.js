@@ -134,6 +134,8 @@ test('PK stages in the same group get independent 1000-seat ballots', () => {
     { id: 'two', teamId: 'a', group: '决赛', playerIds: ['A1', 'C1'] }
   ]
   const { show, context } = setup({ kind: 'pk_show', entries, abstainRange: { min: 0.1, max: 0.2 } })
+  assert.throws(() => calculateShow({ ...show, singleStagePerPlayer: true,
+    entries: show.entries.map((entry, index) => ({ ...entry, group: `第 ${index + 1} 组` })) }, context), /只能参加一个 PK 秀舞台/)
   context.teamsById.get('c').players = [player('C1', 175)]
   for (const scoreSource of ['choice', 'stage_choice']) {
     const config = { ...show, scoreSource }

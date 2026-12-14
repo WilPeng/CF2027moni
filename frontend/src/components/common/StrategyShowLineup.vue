@@ -11,6 +11,7 @@
       </span>
       <span v-else-if="strategy?.type === 'balanced'">每队选 {{ show.planError ? '待定' : show.stageQuota }} 场，每场由 {{ show.stageCapacity }} 支队伍各派 1 人。</span>
     </div>
+    <p v-if="show.singleStagePerPlayer" class="round-inline-note">每位选手仅可参加一个 PK 秀舞台。</p>
     <p v-if="show.ballotManaged" class="round-inline-note">本秀舞台由选歌决策统一确认。</p>
     <p v-if="show.planError" role="alert">{{ show.planError }}</p>
     <p v-else-if="show.locked" class="round-inline-note">本环节已结算。</p>
@@ -120,7 +121,12 @@ const teamOptions = computed(() => [...new Set([
 ])].map(id => ({ value: id, label: teamLabel(id) })))
 const players = computed(() => activeTeams.value.find(team => team.id === teamId.value)?.players ?? [])
 const ownPlayerIds = computed(() => new Set(players.value.map(player => player.id)))
-const playerOptions = computed(() => players.value.map(player => ({ value: player.id, label: player.name })))
+const playersOnOtherStages = computed(() => new Set(props.show.singleStagePerPlayer
+  ? props.show.entries.filter(stage => stage.id !== editor.value?.entry.id).flatMap(stage => stage.playerIds) : []))
+const playerOptions = computed(() => players.value.map(player => {
+  const taken = playersOnOtherStages.value.has(player.id)
+  return { value: player.id, label: taken ? `${player.name}（已参加其他 PK 秀舞台）` : player.name, disabled: taken }
+}))
 const playerLabels = computed(() => new Map(activeTeams.value.flatMap(team =>
   team.players.map(player => [player.id, player.name + ' · ' + team.name]))))
 const songOptions = computed(() => props.board.songs.map(song => ({ value: song.id, label: song.name })))

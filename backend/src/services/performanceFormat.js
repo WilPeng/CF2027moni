@@ -3,7 +3,7 @@ const { calcPlayerScore, rollPlayerRating } = require('./playerPerformanceScorin
 const { calcTeamRating } = require('./teamRating')
 const { AUDIENCE_MODES, readGame, contestantInputs, voteForStages, showAbstainRange } = require('./showAudienceScoring')
 const { SHOW_GAME_MODES } = require('./showStageGameConfig')
-const { normalizeLineupStrategy, validateLineup } = require('./showLineupStrategy')
+const { normalizeLineupStrategy, assertPkSingleStage, validateLineup } = require('./showLineupStrategy')
 
 const SHOW_LABELS = {
   team_show: '团秀',
@@ -63,6 +63,9 @@ function normalizeShows(input) {
     const rankBonuses = (show.rankBonuses ?? (winnerBonus > 0 ? [winnerBonus] : []))
       .map((points, index) => readPoints(points, `${label}第 ${index + 1} 名加分`))
     const lineupStrategy = normalizeLineupStrategy(show.kind, show.lineupStrategy, formatError)
+    if (show.singleStagePerPlayer !== undefined && (show.kind !== 'pk_show' || typeof show.singleStagePerPlayer !== 'boolean')) {
+      throw formatError('PK 秀单场参演限制无效')
+    }
     const stageCount = lineupStrategy?.type === 'shared' && show.enabled ? 1 :
       show.kind === 'team_show' ? undefined : show.stageCount
     if (stageCount !== undefined && (!Number.isInteger(stageCount) || stageCount < 1 || stageCount > 200)) {
@@ -101,6 +104,7 @@ function normalizeShows(input) {
       tieAward: show.tieAward, entries, abstainRange: { min, max },
       ...(stageCount !== undefined && { stageCount }),
       ...(lineupStrategy && { lineupStrategy }),
+      ...(show.singleStagePerPlayer === true && { singleStagePerPlayer: true }),
       gameMode: AUDIENCE_MODES.includes(show.scoreSource) ? gameMode : null,
       filmEnabled, teamRankBy, rankBonuses
     }
@@ -295,6 +299,7 @@ function scoreCompetitionGroup(show, context, group, stages) {
 function calculateShow(show, context) {
   const label = SHOW_LABELS[show.kind]
   const entries = showEntries(show, context)
+  assertPkSingleStage(show, entries, formatError)
   if (show.lineupStrategy) validateLineup(show, entries, context, formatError)
   if (!entries.length) throw formatError(`请为${label}安排舞台`, 409)
 

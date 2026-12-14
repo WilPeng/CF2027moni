@@ -122,6 +122,7 @@ export interface ShowLineupShow {
   castEditable?: boolean
   songsEditable?: boolean
   assignmentEditable?: boolean
+  singleStagePerPlayer?: boolean
   ballotManaged?: boolean
   stageQuota?: number
   stageCapacity?: number
@@ -141,6 +142,7 @@ export interface ShowLineup {
 
 export interface ShowConfig {
   kind: ShowKind
+  singleStagePerPlayer?: boolean
   enabled: boolean
   scoreSource: ShowScoreSource
   includeScore: boolean
@@ -339,6 +341,7 @@ export interface AdminShowFormatState {
   locked: boolean
   rulesLocked: boolean
   lineupPlansEditable: boolean
+  pkParticipationEditable: boolean
   lineupPlanLocks: Partial<Record<ShowKind, string>>
   xShowCastSizeLock: string
   matchupsEditable: boolean
@@ -367,7 +370,8 @@ export function defaultShows(): ShowConfig[] {
   return (Object.keys(showLabels) as ShowKind[]).map(kind => ({
     kind, enabled: kind === 'team_show', scoreSource: kind === 'pk_show' ? 'choice' : 'approval',
     includeScore: kind === 'team_show', winnerBonus: 0, rankBonuses: [], abstainRange: { min: 0.05, max: 0.05 }, gameMode: 'none',
-    filmEnabled: true, teamRankBy: 'best', tieAward: 'all', entries: [], lineupStrategy: defaultLineupStrategy(kind)
+    filmEnabled: true, teamRankBy: 'best', tieAward: 'all', entries: [], lineupStrategy: defaultLineupStrategy(kind),
+    ...(kind === 'pk_show' && { singleStagePerPlayer: true })
   }))
 }
 

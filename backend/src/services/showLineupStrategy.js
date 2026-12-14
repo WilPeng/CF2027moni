@@ -49,6 +49,31 @@ function stageQuota(show, teamCount) {
   return teamCount ? show.stageCount * policy.playersPerStage / teamCount : 0
 }
 
+function pkRosterError(show, context) {
+  if (!show.singleStagePerPlayer || show.lineupStrategy?.type !== 'balanced') return ''
+  if (planError(show, context.teamCount)) return ''
+  const quota = stageQuota(show, context.teamCount)
+  const team = context.teams.find(team => team.players.length > 0 && team.players.length < quota)
+  return team ? `「${team.name}」需派出 ${quota} 位不同的选手，当前只有 ${team.players.length} 人` : ''
+}
+
+function assertPkSingleStage(show, entries, fail, updatedStage) {
+  if (show.kind !== 'pk_show' || !show.singleStagePerPlayer) return
+  if (updatedStage) {
+    const otherPlayers = new Set(entries.filter(stage => stage.id !== updatedStage.id).flatMap(stage => stage.playerIds))
+    const previousPlayers = new Set(entries.find(stage => stage.id === updatedStage.id)?.playerIds)
+    if (updatedStage.playerIds.some(id => otherPlayers.has(id) && !previousPlayers.has(id))) {
+      throw fail('每位选手只能参加一个 PK 秀舞台，请选择其他选手', 409)
+    }
+    return
+  }
+  const assigned = new Set()
+  for (const stage of entries) {
+    if (stage.playerIds.some(id => assigned.has(id))) throw fail('每位选手只能参加一个 PK 秀舞台，请先调整重复参演名单', 409)
+    for (const id of stage.playerIds) assigned.add(id)
+  }
+}
+
 function chosenStages(show, teamId, context) {
   return show.entries.filter(entry => lineupTeamIds(show, entry, context).includes(teamId))
 }
@@ -125,6 +150,7 @@ function selectStage(show, entry, team, context, remove, fail) {
   if (!entry.songId || !context.songsById.has(entry.songId)) throw fail('请等待管理员配置舞台曲目', 409)
   if (owners.includes(team.id)) return entry
   if (chosen.length >= stageQuota(show, teamCount)) throw fail('本队的选歌配额已用完', 409)
+  if (show.singleStagePerPlayer && chosen.length >= team.players.length) throw fail('本队没有足够的不同选手参加更多 PK 秀舞台', 409)
 
   if (policy.type === 'team') {
     if (owners.length) throw fail('这个 X 秀舞台已被其他队伍选走', 409)
@@ -189,5 +215,6 @@ function validateLineup(show, entries, context, fail) {
 }
 
 module.exports = {
-  normalizeLineupStrategy, planError, poolNumber, lineupTeamIds, stageQuota, teamSongsReady, selectStage, castStage, validateLineup
+  normalizeLineupStrategy, planError, poolNumber, lineupTeamIds, stageQuota, pkRosterError, assertPkSingleStage,
+  teamSongsReady, selectStage, castStage, validateLineup
 }

@@ -124,6 +124,9 @@
               每场参演人数
               <input v-model.number="show.lineupStrategy.playersPerStage" type="number" min="2" :max="configuredTeams || 200" step="1" :disabled="!canEditLineup(show.kind)" />
             </label>
+            <label v-if="show.kind === 'pk_show'" class="inline-field">
+              <input v-model="show.singleStagePerPlayer" type="checkbox" :disabled="!canEditPkParticipation" /> 每位选手仅可参加一个 PK 秀舞台
+            </label>
           </div>
           <p v-if="state.lineupPlanLocks[show.kind]" class="round-inline-note">{{ state.lineupPlanLocks[show.kind] }}。</p>
           <p v-if="show.kind === 'x_show' && show.lineupStrategy?.type === 'team' && state.xShowCastSizeLock &&
@@ -328,8 +331,10 @@ const invalidAbstainRange = computed(() => props.planMode && !props.state.rulesL
   show.enabled && singleChoice(show) && !validAbstainRange(show.abstainRange)))
 const canSaveChanges = computed(() => !props.state.locked && (props.planMode ? !props.state.rulesLocked : Boolean(props.state.shows)))
 const canEditXCastSize = computed(() => !props.state.locked && props.state.lineupPlansEditable && !props.state.xShowCastSizeLock)
+const canEditPkParticipation = computed(() => !props.state.locked && props.state.pkParticipationEditable)
 const canSaveLineupPlans = computed(() => props.planMode && draft.value.some(show => show.enabled && show.kind !== 'team_show' &&
-  ((defaultLineupStrategy(show.kind) && canEditLineup(show.kind)) || (show.lineupStrategy?.type === 'team' && canEditXCastSize.value))))
+  ((defaultLineupStrategy(show.kind) && canEditLineup(show.kind)) || (show.lineupStrategy?.type === 'team' && canEditXCastSize.value) ||
+    (show.kind === 'pk_show' && canEditPkParticipation.value))))
 const canEditPk = computed(() => canSaveChanges.value && props.state.matchupsEditable)
 const activeSources = computed(() => safetySources(draft.value))
 const lockedMatchupSources = computed<SafetySource[]>(() => props.state.result

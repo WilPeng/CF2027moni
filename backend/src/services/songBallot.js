@@ -5,7 +5,7 @@ const RoundSong = require('../models/RoundSong')
 const { findShowFormat, replaceRoundData, roundIds, withRoundMutation } = require('./performanceMutation')
 const { formatError } = require('./performanceFormat')
 const { resolveSongType } = require('./roundSongTypes')
-const { lineupTeamIds, planError, poolNumber, selectStage, stageQuota } = require('./showLineupStrategy')
+const { lineupTeamIds, planError, pkRosterError, poolNumber, selectStage, stageQuota } = require('./showLineupStrategy')
 const { allocateBallot, normalizeBids } = require('./songBallotAllocation')
 
 const ballotKinds = ['team_show', 'x_show', 'pk_show']
@@ -103,7 +103,7 @@ async function ballotOptions(round, context, format) {
       return { kind, pools: [pool], reason: '' }
     }
     if (!show?.lineupStrategy) return unavailable('请先配置该秀的选歌与派人策略')
-    const problem = planError(show, teams.length)
+    const problem = planError(show, teams.length) || pkRosterError(show, context)
     if (problem) return unavailable(problem)
     if (show.entries.length !== show.stageCount || show.entries.some(entry => {
       const song = context.songsById.get(entry.songId)
