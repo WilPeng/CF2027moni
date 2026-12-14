@@ -20,7 +20,7 @@ const { roundIds, findShowFormat, canEditShowRules, showTeamRatingRules, withRou
 const { ensureRoundAudience, generateAudienceVoteForRound } = require('../services/audienceVoteService')
 const { SHOW_LABELS, formatError, normalizeShows, showEntries, calculateShow, calculateFormat, rankBy, rankShowTeamsByGroup } = require('../services/performanceFormat')
 const { planError, poolNumber, lineupTeamIds, stageQuota, teamSongsReady, selectStage, castStage } = require('../services/showLineupStrategy')
-const { assertSongBallotAllows, ballotKinds, readSongBallot } = require('../services/songBallot')
+const { assertSongBallotAllows, ballotKinds, fixedSongSeats, readSongBallot, reserveSongSeat } = require('../services/songBallot')
 const { createSongBallotRouter } = require('./songBallot')
 const {
   settledShows, adminShowView, adminFormatResult, matrixGroups, playerMatrixGroups, selectMatrixBallot, matrixPage, visibleFormatResults,
@@ -127,8 +127,7 @@ function lineupView(format, context, round, actor, ballot, teamWorkspace = false
   if (!admin && !captain && (!teamWorkspace || !memberTeam)) throw formatError('请先加入本轮队伍', 403)
   const season = context.season
   const current = season?.currentRound === round.index
-  const adminEditable = admin && (season?.currentRound < round.index ||
-    (current && ['preparation', 'captain_vote', 'concurrent', 'teaming', 'song_select'].includes(season?.currentStage)))
+  const adminEditable = admin && canEditLineupPlans(format, context)
   const castOpen = current && ['concurrent', 'teaming'].includes(season?.currentStage) &&
     (round.teamReleased || (round.groupingMode === 'song' && round.songReleased))
   const songsOpen = current && ['concurrent', 'song_select'].includes(season?.currentStage) && round.songReleased
@@ -143,22 +142,29 @@ function lineupView(format, context, round, actor, ballot, teamWorkspace = false
       const { kind, scoreSource, stageCount, lineupStrategy } = show
       const locked = Boolean(format.result || settled.has(kind))
       const ballotManaged = Boolean(ballot?.kinds.includes(kind))
+      const activeDecision = ballotManaged && ballot.status !== 'settled'
+      const fixedSeats = admin && activeDecision ? fixedSongSeats(ballot).filter(seat => ballot.pools.some(pool => pool.id === seat.poolId && pool.kind === kind)) : []
+      const assignmentEditable = admin && !locked && canEditLineupPlans(format, context) &&
+        (lineupStrategy ? lineupStrategy.type !== 'shared' : ['x_show', 'pk_show', 'captain_show'].includes(kind)) &&
+        (!activeDecision || (ballot.status === 'open' && !ballot.closedEarlyAt && ballot.deadline.getTime() > Date.now()))
       const songsConfirmed = ballotManaged && ballot.status === 'settled' && current &&
         ['concurrent', 'teaming', 'song_select'].includes(season?.currentStage)
       return {
-        kind, scoreSource, stageCount, locked,
+        kind, scoreSource, stageCount, locked, assignmentEditable, songsEditable: Boolean(!locked && !ballotManaged && adminEditable),
         ...(lineupStrategy && {
           lineupStrategy, ballotManaged, planError: planError(show, context.teamCount), stageQuota: stageQuota(show, context.teamCount),
           castEditable: Boolean(!locked && (adminEditable || (!admin && (strategyCastOpen || songsConfirmed)))),
-          songsEditable: Boolean(!locked && !ballotManaged && adminEditable),
           readyTeams: availableTeams.filter(team => teamSongsReady(show, team.id, context)).map(team => team.id),
           stageCapacity: lineupStrategy.type === 'shared' ? context.teamCount :
             lineupStrategy.type === 'balanced' ? lineupStrategy.playersPerStage : 1
         }),
-        entries: show.entries.map(({ score, ...entry }, index) => lineupStrategy ? {
-          ...entry, selectedTeamIds: lineupTeamIds(show, entry, context), pool: poolNumber(show, index),
-          songName: context.songsById.get(entry.songId)?.name
-        } : entry).filter(entry => !teamWorkspace || admin || (lineupStrategy ? entry.selectedTeamIds?.includes(memberTeam?.id) :
+        entries: show.entries.map(({ score, ...entry }, index) => {
+          const fixed = fixedSeats.filter(seat => seat.stageId === entry.id)
+          const songName = context.songsById.get(entry.songId)?.name
+          if (!lineupStrategy) return { ...entry, songName, selectedTeamIds: entry.teamId ? [entry.teamId] : [] }
+          return { ...entry, selectedTeamIds: [...lineupTeamIds(show, entry, context), ...fixed.map(seat => seat.teamId)],
+            pool: poolNumber(show, index), songName, ...(admin && activeDecision && { removableTeamIds: fixed.filter(seat => seat.assigned).map(seat => seat.teamId) }) }
+        }).filter(entry => !teamWorkspace || admin || (lineupStrategy ? entry.selectedTeamIds?.includes(memberTeam?.id) :
           entry.teamId && (entry.teamId === memberTeam?.id || entry.allowGuests)))
       }
     }),
@@ -479,7 +485,8 @@ function createPerformanceFormatRouter(resolveRound) {
     if (!['cast', 'songs', 'selection'].includes(mode)) throw formatError('请选择排人或选歌')
     const teamWorkspace = req.body.workspace === 'team'
     const board = lineupView(format, context, round, req.user, ballot, teamWorkspace)
-    if (mode !== 'cast' && ballot?.kinds.includes(kind)) throw formatError('该秀的曲目由本轮全员志愿分配', 409)
+    const ballotManaged = ballot?.kinds.includes(kind)
+    if (mode === 'songs' && ballotManaged) throw formatError('该秀已纳入本轮选歌决策，请保留当前曲库', 409)
     const show = format?.shows.find(show => show.enabled && show.kind !== 'team_show' && show.kind === kind)
     const showBoard = board.shows.find(show => show.kind === kind)
     const admin = req.user.role === 'admin'
@@ -489,8 +496,10 @@ function createPerformanceFormatRouter(resolveRound) {
     }
     if (teamWorkspace && (mode !== 'cast' || remove === true)) throw formatError('这里只能编辑本队的参演名单', 403)
     const permissions = show?.lineupStrategy ? showBoard : board
-    if (!format || !(mode === 'cast' ? permissions?.castEditable : permissions?.songsEditable)) {
-      throw formatError(mode === 'cast' ? '请在组队开放后安排额外秀参演人选' : '请在选歌开放后分配额外秀曲目', 409)
+    const editable = mode === 'selection' ? showBoard?.assignmentEditable : mode === 'cast' ? permissions?.castEditable : permissions?.songsEditable
+    if (!format || !editable) {
+      throw formatError(mode === 'selection' ? '当前阶段无法直接分配该秀的曲目' :
+        mode === 'cast' ? '请在组队开放后安排额外秀参演人选' : '请在选歌开放后分配额外秀曲目', 409)
     }
     requireRevision(format, req.body.revision)
     if (!show || showBoard.locked) throw formatError('该环节已锁定或尚未开启', 409)
@@ -515,20 +524,35 @@ function createPerformanceFormatRouter(resolveRound) {
         throw formatError('请先清空该舞台的参演名单或撤回队伍选歌，再更换曲目', 409)
       }
       updated = { ...existing, songId }
+    } else if (mode === 'selection') {
+      if (!existing) throw formatError('请选择已规划的舞台')
+      const team = context.teamsById.get(entry.teamId)
+      const owners = show.lineupStrategy ? lineupTeamIds(show, existing, context) : [existing.teamId]
+      if (!team?.players.length && !(remove === true && owners.includes(entry.teamId))) throw formatError('请选择已有队员的本轮队伍')
+      if (ballotManaged && ballot.status !== 'settled') {
+        const nextBallot = await reserveSongSeat(ballot, format, context, kind, existing.id, entry.teamId, remove === true)
+        return lineupView(format, context, round, req.user, nextBallot, teamWorkspace)
+      }
+      if (show.lineupStrategy) {
+        updated = selectStage(show, existing, team ?? { id: entry.teamId, players: [] }, context, remove === true, formatError)
+      } else {
+        if (existing.playerIds.length) throw formatError('请先清空该舞台参演名单', 409)
+        if (remove === true) {
+          if (existing.teamId !== entry.teamId || show.stageCount === undefined) throw formatError('请从队伍管理调整该舞台的归属', 409)
+          updated = { ...existing, teamId: '' }
+        } else {
+          const song = context.songsById.get(existing.songId)
+          if (!song || song.enabled === false) throw formatError('请先指定可用的舞台曲目', 409)
+          if (existing.teamId && existing.teamId !== team.id) throw formatError('请先撤销该舞台的现有分配', 409)
+          updated = { ...existing, teamId: team.id }
+        }
+      }
     } else if (show.lineupStrategy) {
       if (!existing) throw formatError('请选择已规划的舞台')
       const team = admin ? context.teamsById.get(entry.teamId) : ownTeam
-      const dropInactive = admin && mode === 'selection' && remove === true &&
-        lineupTeamIds(show, existing, context).includes(entry.teamId)
-      if (!team?.players.length && !dropInactive) throw formatError('请选择已有队员的本轮队伍')
-      if (mode === 'selection') {
-        if (show.lineupStrategy.type === 'shared') throw formatError('赛前秀由各队共演管理员指定的歌曲')
-        updated = selectStage(show, existing, team ?? { id: entry.teamId, players: [] }, context, remove === true, formatError)
-      } else {
-        updated = castStage(show, existing, team, context, remove === true ? [] : entry.playerIds, formatError)
-      }
+      if (!team?.players.length) throw formatError('请选择已有队员的本轮队伍')
+      updated = castStage(show, existing, team, context, remove === true ? [] : entry.playerIds, formatError)
     } else {
-      if (mode === 'selection') throw formatError('该环节未配置队伍选歌')
       if (!admin && ['x_show', 'pk_show'].includes(kind) && (!existing?.teamId || !existing.songId)) {
         throw formatError('请等待舞台统一分配后再安排参演选手', 409)
       }
@@ -563,8 +587,25 @@ function createPerformanceFormatRouter(resolveRound) {
       : show.entries.filter(stage => stage.id !== existing.id)
     const shows = normalizeShows(format.shows.map(item => item.kind === kind ? { ...show, entries } : item))
     const next = { ...format, shows, revision: format.revision + 1 }
-    await collection().replaceOne({ _id: round.id }, next)
-    return lineupView(next, context, round, req.user, ballot, teamWorkspace)
+    let nextBallot = ballot
+    if (mode === 'selection' && ballotManaged) {
+      const pool = ballot.pools.find(pool => pool.kind === kind && pool.stages.some(stage => stage.id === existing.id))
+      if (pool) {
+        const matches = result => result.poolId === pool.id && result.stageId === existing.id && result.teamId === entry.teamId
+        const results = remove === true ? ballot.results.filter(result => !matches(result)) : ballot.results.some(matches) ? ballot.results :
+          [...ballot.results, { poolId: pool.id, stageId: existing.id, teamId: entry.teamId, assigned: true }]
+        await replaceRoundData(round, ['RoundShowFormat', 'RoundSongBallot'], async () => {
+          await collection().replaceOne({ _id: round.id }, next)
+          await getCollection('RoundSongBallot').updateOne({ _id: round.id }, { $set: { results } })
+        })
+        nextBallot = { ...ballot, results }
+      } else {
+        throw formatError('该舞台不在已结算的选歌曲库中', 409)
+      }
+    } else {
+      await collection().replaceOne({ _id: round.id }, next)
+    }
+    return lineupView(next, context, round, req.user, nextBallot, teamWorkspace)
   })))
 
   router.put('/', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {

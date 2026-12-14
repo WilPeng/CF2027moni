@@ -67,7 +67,8 @@ function allocateBallot(pools, teams, ballots, seed, trySeat, { teamPlans, claim
     for (const claim of claims.filter(claim => claim.poolId === pool.id)) {
       const order = orders.find(item => item.teamId === claim.teamId)
       if (!order?.remaining || !assign(order, claim.stageId, null)) throw new Error('已抢选的席位无法保留')
-      results.at(-1).claimed = true
+      if (claim.assigned) results.at(-1).assigned = true
+      else results.at(-1).claimed = true
     }
     if (teamPlans) {
       const bids = orders.flatMap(order => {

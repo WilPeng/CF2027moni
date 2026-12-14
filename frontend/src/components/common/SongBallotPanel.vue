@@ -14,6 +14,12 @@
         <li v-for="team in ballot.progress" :key="team.teamId">{{ team.name }} {{ team.submitted }}/{{ team.total }} 人已提交</li>
       </ul>
       <p v-if="ballot.error" role="alert">{{ ballot.error }}</p>
+      <details v-if="ballot.mode !== 'claim' && ballot.reservedSeats?.length" open>
+        <summary>管理员已分配的席位</summary>
+        <ul class="ballot-results">
+          <li v-for="seat in ballot.reservedSeats" :key="seat.id">{{ seat.teamName }} · {{ poolName(getPool(seat.poolId)) }} · {{ stageName(getPool(seat.poolId), seat.stageId) }}</li>
+        </ul>
+      </details>
       <p v-if="!admin && ballot.status === 'open' && !deadlineReached && (ballot.voteRevokedAt || ballot.ownPlan?.revokedAt)" role="status">
         管理员已撤销{{ ballot.mode === 'bidding' ? '本队筹码方案' : '你的志愿' }}。可以在截止前重新提交。
       </p>
@@ -64,6 +70,7 @@
             <li v-for="result in ballot.results?.filter(row => row.poolId === pool.id)" :key="result.teamId + ':' + result.stageId">
               <strong>{{ result.teamName }}</strong> · {{ stageName(pool, result.stageId) }}
               <span v-if="result.points != null" class="round-inline-note"> · {{ result.points }} 筹码</span>
+              <span v-else-if="result.assigned" class="round-inline-note"> · 管理员分配</span>
               <span v-else-if="result.claimed" class="round-inline-note"> · 抢选成功</span>
               <span v-else-if="result.rank != null" class="round-inline-note"> · 本队第 {{ result.rank }} 志愿</span>
               <span v-else-if="result.rank === null" class="round-inline-note"> · 系统补位</span>
@@ -77,14 +84,14 @@
           <template #stage-action="{ stage }">
             <div class="review-actions">
               <span v-if="stageClaims(pool.id, stage.id).length" class="round-inline-note">
-                {{ stageClaims(pool.id, stage.id).map(claim => claim.teamName).join('、') }}已抢选
+                {{ stageClaims(pool.id, stage.id).map(claim => claim.teamName + (claim.assigned ? '（管理员分配）' : '（已抢选）')).join('、') }}
               </span>
-              <t-tag v-if="stageClaims(pool.id, stage.id).some(claim => claim.teamId === ballot.ownTeamId)" theme="success" variant="light">本队已抢到</t-tag>
+              <t-tag v-if="stageClaims(pool.id, stage.id).some(claim => claim.teamId === ballot?.ownTeamId)" theme="success" variant="light">本队已获席位</t-tag>
               <t-button v-else-if="ballot.canClaim && !deadlineReached && canClaimStage(pool, stage.id)"
                 type="button" size="small" theme="primary" :disabled="saving"
                 :aria-label="`抢选${stage.songName}`" @click="claim(pool.id, stage.id)">抢选</t-button>
               <template v-if="canRevoke">
-                <t-button v-for="picked in stageClaims(pool.id, stage.id)" :key="picked.id" type="button" size="small" theme="danger"
+                <t-button v-for="picked in stageClaims(pool.id, stage.id).filter(claim => !claim.assigned)" :key="picked.id" type="button" size="small" theme="danger"
                   variant="outline" :disabled="saving"
                   @click="confirmRevoke({ claimId: picked.id }, picked.teamName)">撤销 {{ picked.teamName }} 的席位</t-button>
               </template>

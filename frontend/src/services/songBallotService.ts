@@ -74,6 +74,7 @@ export interface StageClaim {
   stageId: string
   teamId: string
   teamName: string
+  assigned?: boolean
 }
 
 export interface SongBallot {
@@ -95,11 +96,12 @@ export interface SongBallot {
   canClaim?: boolean
   ownTeamId?: string
   claims?: StageClaim[]
+  reservedSeats?: StageClaim[]
   ownBallot: BallotChoice[]
   voteRevokedAt?: string
   reopenToken?: string
   progress: { teamId: string; name: string; total: number; submitted: number }[]
-  results?: { poolId: string; stageId: string; teamId: string; teamName: string; rank?: number | null; points?: number; claimed?: boolean }[]
+  results?: { poolId: string; stageId: string; teamId: string; teamName: string; rank?: number | null; points?: number; claimed?: boolean; assigned?: boolean }[]
   error?: string
 }
 

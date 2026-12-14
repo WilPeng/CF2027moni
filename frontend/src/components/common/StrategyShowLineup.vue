@@ -1,7 +1,7 @@
 <template>
   <div class="strategy-lineup">
     <div class="round-toolbar">
-      <label v-if="admin" class="round-toolbar">
+      <label v-if="admin && mode === 'cast'" class="round-toolbar">
         操作队伍
         <t-select v-model="adminTeamId" :options="teamOptions" clearable filterable placeholder="选择本轮队伍" />
       </label>
@@ -9,9 +9,9 @@
       <span v-else-if="strategy?.type === 'team'">
         每队选 {{ show.stageQuota }} 首，每场派 {{ strategy.playersPerStage }} 人。{{ strategy.selection === 'grouped' ? '每个分区选一首。' : '每场舞台分给一支队伍。' }}
       </span>
-      <span v-else>每队选 {{ show.planError ? '待定' : show.stageQuota }} 场，每场由 {{ show.stageCapacity }} 支队伍各派 1 人。</span>
+      <span v-else-if="strategy?.type === 'balanced'">每队选 {{ show.planError ? '待定' : show.stageQuota }} 场，每场由 {{ show.stageCapacity }} 支队伍各派 1 人。</span>
     </div>
-    <p v-if="show.ballotManaged" class="round-inline-note">本秀舞台由全员志愿分配。</p>
+    <p v-if="show.ballotManaged" class="round-inline-note">本秀舞台由选歌决策统一确认。</p>
     <p v-if="show.planError" role="alert">{{ show.planError }}</p>
     <p v-else-if="show.locked" class="round-inline-note">本环节已结算。</p>
     <p v-else-if="teamId && show.stageQuota" class="round-inline-note">
@@ -50,11 +50,13 @@
                   :disabled="saving || songLocked(entry)" @click="edit(entry, 'songs')">
                   {{ entry.songId ? '更换曲目' : '指定曲目' }}
                 </t-button>
-                <template v-if="teamId && strategy?.type !== 'shared' && show.songsEditable && (!admin || mode === 'songs')">
-                  <t-button v-if="selected(entry)" variant="text" :disabled="saving || hasCast"
-                    @click="save('selection', entry, true)">撤回选歌</t-button>
-                  <t-button v-else-if="entry.songId" variant="outline" :disabled="saving || !canSelect(entry)"
-                    @click="save('selection', entry)">选择舞台</t-button>
+                <template v-if="admin && mode === 'songs' && show.assignmentEditable && entry.songId">
+                  <t-button v-if="eligibleTeams(entry).length" size="small" variant="outline" :disabled="saving"
+                    @click="edit(entry, 'selection')">分配给队伍</t-button>
+                  <t-button v-for="id in removableTeams(entry)" :key="id" size="small" variant="text"
+                    :disabled="saving || hasTeamCast(id)" @click="save('selection', { ...entry, teamId: id }, true)">
+                    撤销 {{ teamLabel(id) }} 的分配
+                  </t-button>
                 </template>
                 <t-button v-if="selected(entry) && show.castEditable && (ready || ownCast(entry).length) && (!admin || mode === 'cast')"
                   variant="text" :disabled="saving" @click="edit(entry, 'cast')">安排本队人选</t-button>
@@ -65,11 +67,14 @@
       </table>
     </div>
 
-    <t-dialog v-if="editor" :visible="true" :header="editor.mode === 'songs' ? '指定舞台曲目' : '安排本队人选'"
+    <t-dialog v-if="editor" :visible="true" :header="editor.mode === 'selection' ? '分配给队伍' : editor.mode === 'songs' ? '指定舞台曲目' : '安排本队人选'"
       width="min(560px, 94vw)" :close-btn="!saving" :close-on-overlay-click="false"
       :close-on-esc-keydown="!saving" @close="editor = null">
       <label v-if="editor.mode === 'songs'" class="strategy-field">歌曲
         <t-select v-model="editor.entry.songId" :options="songOptions" clearable filterable placeholder="选择歌曲" />
+      </label>
+      <label v-else-if="editor.mode === 'selection'" class="strategy-field">{{ editor.entry.songName || '本舞台' }}的参演队伍
+        <t-select v-model="editor.entry.teamId" :options="eligibleTeams(editor.entry)" filterable placeholder="选择队伍" />
       </label>
       <label v-else class="strategy-field">参演选手（{{ castCount }} 人）
         <t-select v-model="editor.entry.playerIds" :options="playerOptions" multiple filterable placeholder="选择本队参演选手" />
@@ -80,7 +85,7 @@
           :disabled="saving" @click="save('cast', editor.entry, true)">清空本队名单</t-button>
         <t-button variant="outline" :disabled="saving" @click="editor = null">取消</t-button>
         <t-button theme="primary" :loading="saving"
-          :disabled="editor.mode === 'cast' && (!ready || editor.entry.playerIds.length !== castCount)"
+          :disabled="(editor.mode === 'selection' && !editor.entry.teamId) || (editor.mode === 'cast' && (!ready || editor.entry.playerIds.length !== castCount))"
           @click="save(editor.mode, editor.entry)">保存</t-button>
       </template>
     </t-dialog>
@@ -102,7 +107,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ update: [ShowLineup]; reload: [] }>()
 const adminTeamId = ref<string | null>(null)
-const editor = ref<{ mode: 'songs' | 'cast'; entry: ShowLineupStage; revision: number } | null>(null)
+const editor = ref<{ mode: ShowLineupMode; entry: ShowLineupStage; revision: number } | null>(null)
 const saving = ref(false)
 const error = ref('')
 const strategy = computed(() => props.show.lineupStrategy)
@@ -123,7 +128,6 @@ const chosen = computed(() => props.show.entries.filter(selected))
 const confirmed = computed(() => chosen.value.filter(entry => entry.songName))
 const ready = computed(() => Boolean(teamId.value && props.show.readyTeams?.includes(teamId.value)))
 const castCount = computed(() => strategy.value?.type === 'team' ? strategy.value.playersPerStage : 1)
-const hasCast = computed(() => props.show.entries.some(entry => selected(entry) && ownCast(entry).length > 0))
 
 function teamLabel(id: string) {
   return teamNames.value.get(id) ?? '已移除队伍（' + id + '）'
@@ -137,19 +141,32 @@ function ownCast(entry: ShowLineupStage) {
   return props.show.entries.find(stage => stage.id === entry.id)?.playerIds.filter(id => ownPlayerIds.value.has(id)) ?? []
 }
 
-function canSelect(entry: ShowLineupStage) {
-  return players.value.length > 0 && !props.show.planError && chosen.value.length < (props.show.stageQuota ?? 0) &&
-    (entry.selectedTeamIds?.length ?? 0) < (props.show.stageCapacity ?? 0) &&
-    (!entry.pool || !chosen.value.some(picked => picked.pool === entry.pool))
+function eligibleTeams(entry: ShowLineupStage) {
+  const { entries, stageQuota = Infinity, planError, stageCapacity = 1 } = props.show
+  if (planError || (entry.selectedTeamIds?.length ?? 0) >= stageCapacity) return []
+  return activeTeams.value.filter(team => {
+    const assigned = entries.filter(stage => stage.selectedTeamIds?.includes(team.id))
+    return assigned.length < stageQuota && !assigned.some(stage => stage.id === entry.id || (entry.pool && stage.pool === entry.pool))
+  }).map(team => ({ value: team.id, label: team.name }))
+}
+
+function removableTeams(entry: ShowLineupStage) {
+  if (!strategy.value && props.show.stageCount === undefined) return []
+  return entry.removableTeamIds ?? entry.selectedTeamIds ?? []
+}
+
+function hasTeamCast(id: string) {
+  const teamPlayers = new Set(activeTeams.value.find(team => team.id === id)?.players.map(player => player.id))
+  return props.show.entries.some(entry => entry.selectedTeamIds?.includes(id) && entry.playerIds.some(player => teamPlayers.has(player)))
 }
 
 function songLocked(entry: ShowLineupStage) {
   return entry.playerIds.length > 0 || (strategy.value?.type !== 'shared' && Boolean(entry.selectedTeamIds?.length))
 }
 
-function edit(entry: ShowLineupStage, mode: 'songs' | 'cast') {
+function edit(entry: ShowLineupStage, mode: ShowLineupMode) {
   error.value = ''
-  editor.value = { mode, entry: { ...entry, playerIds: ownCast(entry) }, revision: props.board.revision }
+  editor.value = { mode, entry: { ...entry, ...(mode === 'selection' && { teamId: '' }), playerIds: ownCast(entry) }, revision: props.board.revision }
 }
 
 async function save(mode: ShowLineupMode, entry: ShowLineupStage, remove = false) {
@@ -159,7 +176,8 @@ async function save(mode: ShowLineupMode, entry: ShowLineupStage, remove = false
   const { roundId, show, board } = props
   try {
     const updated = await saveShowLineup(roundId, editor.value?.revision ?? board.revision, show.kind, mode,
-      { ...entry, teamId: teamId.value ?? '', songId: entry.songId || null, playerIds: remove && props.teamWorkspace ? [] : entry.playerIds },
+      { ...entry, teamId: mode === 'selection' ? entry.teamId : teamId.value ?? '', songId: entry.songId || null,
+        playerIds: remove && props.teamWorkspace ? [] : entry.playerIds },
       remove && !props.teamWorkspace, props.teamWorkspace)
     if (roundId === props.roundId) {
       editor.value = null

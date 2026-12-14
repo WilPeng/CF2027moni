@@ -109,6 +109,7 @@ export interface ShowLineupStage extends ShowLineupEntry {
   id: string
   pool?: number
   songName?: string
+  removableTeamIds?: string[]
 }
 
 export interface ShowLineupShow {
@@ -120,6 +121,7 @@ export interface ShowLineupShow {
   lineupStrategy?: ShowLineupStrategy
   castEditable?: boolean
   songsEditable?: boolean
+  assignmentEditable?: boolean
   ballotManaged?: boolean
   stageQuota?: number
   stageCapacity?: number

@@ -16,7 +16,7 @@ async function assertSongBallotAllows(round, kinds, options = {}) {
   if (!round) return
   const ballot = await readSongBallot(round)
   if (ballot?.kinds.some(kind => kinds.includes(kind)) && (!options.openOnly || ballot.status !== 'settled')) {
-    throw formatError('该秀的曲目由本轮全员志愿分配', 409)
+    throw formatError('该秀已纳入本轮选歌决策，请在选歌管理操作', 409)
   }
 }
 
@@ -284,8 +284,43 @@ function stagePicker(format, context) {
   }
 }
 
+function fixedSongSeats(ballot) {
+  return [...(ballot?.reservedSeats ?? []), ...(ballot?.claims ?? [])]
+}
+
+function pickAvailableSeat(ballot, format, context, pool, stageId, teamId) {
+  const pick = stagePicker(format, context)
+  const seats = fixedSongSeats(ballot)
+  if (seats.filter(seat => seat.poolId === pool.id && seat.teamId === teamId).length >= pool.quota) {
+    throw formatError('这支队伍在此曲库的选歌配额已用完', 409)
+  }
+  for (const seat of seats) {
+    const assignedPool = ballot.pools.find(item => item.id === seat.poolId)
+    if (assignedPool?.kind === pool.kind) pick(assignedPool, seat.stageId, seat.teamId)
+  }
+  pick(pool, stageId, teamId)
+}
+
+async function reserveSongSeat(ballot, format, context, kind, stageId, teamId, remove) {
+  const pool = ballot.pools.find(pool => pool.kind === kind && pool.stages.some(stage => stage.id === stageId))
+  if (!pool || !ballot.teamIds.includes(teamId)) throw formatError('请选择本轮选歌范围内的舞台和队伍', 409)
+  const reservedSeats = ballot.reservedSeats ?? []
+  const matches = seat => seat.poolId === pool.id && seat.stageId === stageId && seat.teamId === teamId
+  if (remove && !reservedSeats.some(matches)) throw formatError('该席位没有管理员分配记录', 409)
+  if (!remove && reservedSeats.some(matches)) return ballot
+  if (!remove) pickAvailableSeat(ballot, format, context, pool, stageId, teamId)
+  const next = remove ? reservedSeats.filter(seat => !matches(seat)) :
+    [...reservedSeats, { id: randomUUID(), poolId: pool.id, stageId, teamId, assigned: true }]
+  const updated = await collection().updateOne({ ...submissionFilter(ballot),
+    seatsRevision: ballot.seatsRevision ?? { $exists: false }, claimsRevision: ballot.claimsRevision ?? { $exists: false } },
+  { $set: { reservedSeats: next }, $inc: { seatsRevision: 1 } })
+  if (!updated.modifiedCount) throw formatError('可分配席位已更新，请刷新后重试', 409)
+  return { ...ballot, reservedSeats: next }
+}
+
 async function saveClaims(ballot, claims) {
-  const updated = await collection().updateOne({ ...submissionFilter(ballot), claimsRevision: ballot.claimsRevision },
+  const updated = await collection().updateOne({ ...submissionFilter(ballot), claimsRevision: ballot.claimsRevision,
+    seatsRevision: ballot.seatsRevision ?? { $exists: false } },
     { $set: { claims }, $inc: { claimsRevision: 1 } })
   if (!updated.modifiedCount) throw formatError('抢选状态已更新，请刷新后重试', 409)
   return { ...ballot, claims }
@@ -302,16 +337,8 @@ async function claimSongStage(round, ballot, format, context, actorId, { session
   if (!team) throw formatError('只有本轮队长可以抢选', 403)
   const pool = ballot.pools.find(pool => pool.id === poolId && pool.stages.some(stage => stage.id === stageId))
   if (!pool) throw formatError('请选择本轮开放抢选的曲目', 400)
-  const own = ballot.claims.filter(claim => claim.poolId === poolId && claim.teamId === team.id)
-  if (own.some(claim => claim.stageId === stageId)) return ballot
-  if (own.length >= pool.quota) throw formatError('本队在此曲库的抢选配额已用完', 409)
-  const pick = stagePicker(format, context)
-  for (const claim of ballot.claims) {
-    if (claim.poolId === poolId || (pool.kind !== 'team_show' && ballot.pools.some(item => item.id === claim.poolId && item.kind === pool.kind))) {
-      pick(ballot.pools.find(item => item.id === claim.poolId), claim.stageId, claim.teamId)
-    }
-  }
-  pick(pool, stageId, team.id)
+  if (fixedSongSeats(ballot).some(seat => seat.poolId === poolId && seat.stageId === stageId && seat.teamId === team.id)) return ballot
+  pickAvailableSeat(ballot, format, context, pool, stageId, team.id)
   return saveClaims(ballot, [...ballot.claims, { id: randomUUID(), poolId, stageId, teamId: team.id }])
 }
 
@@ -327,7 +354,7 @@ function planAssignments(ballot, teams, format, context) {
       if (error.status !== 409) throw error
       return false
     }
-  }, { teamPlans: ballot.mode === 'bidding' ? ballot.teamPlans : undefined, claims: ballot.claims })
+  }, { teamPlans: ballot.mode === 'bidding' ? ballot.teamPlans : undefined, claims: fixedSongSeats(ballot) })
 }
 
 async function applyAssignments(round, ballot, format) {
@@ -419,6 +446,6 @@ function scheduleSongBallots(server, loadContext) {
 
 module.exports = {
   assertSongBallotAllows, ballotKinds, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot,
-  claimSongStage, openSongBallot, previewSongPools, readSongBallot, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, scheduleSongBallots,
+  claimSongStage, fixedSongSeats, openSongBallot, previewSongPools, readSongBallot, reserveSongSeat, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, scheduleSongBallots,
   settleSongBallot, songPoolsWithDetails, submissionId
 }

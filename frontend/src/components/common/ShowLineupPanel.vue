@@ -16,7 +16,7 @@
     <t-empty v-else-if="board && !board.shows.length" description="本轮未开启额外秀" />
     <template v-else-if="board && show">
       <RoundSections v-model="active" :sections="sections" label="额外秀" />
-      <StrategyShowLineup v-if="show.lineupStrategy" :key="roundId + show.kind" :round-id="roundId" :board="board"
+      <StrategyShowLineup v-if="show.lineupStrategy || (admin && !casting && show.assignmentEditable)" :key="roundId + show.kind" :round-id="roundId" :board="board"
         :show="show" :mode="mode" :admin="admin" :team-workspace="teamWorkspace" @update="updateBoard" @reload="load" />
       <template v-else>
       <div class="lineup-actions">

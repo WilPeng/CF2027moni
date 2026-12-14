@@ -4,7 +4,7 @@ const { findShowFormat, withRoundMutation } = require('../services/performanceMu
 const { formatError } = require('../services/performanceFormat')
 const { normalizeBallot } = require('../services/songBallotAllocation')
 const {
-  assertSongBallotAllows, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, claimSongStage, closeSongBallot, openSongBallot, previewSongPools,
+  assertSongBallotAllows, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, claimSongStage, closeSongBallot, fixedSongSeats, openSongBallot, previewSongPools,
   readSongBallot, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, settleSongBallot, songPoolsWithDetails, submissionId
 } = require('../services/songBallot')
 
@@ -54,14 +54,16 @@ function ballotView(ballot, context, actor) {
     return { ...vote, submissionId: submissionId(vote), teamName: team?.name ?? vote.teamId,
       playerName: team?.players.find(player => player.id === vote.playerId)?.name ?? vote.playerId }
   }) : undefined
+  const describeSeat = seat => ({ ...seat, teamName: context.teamsById.get(seat.teamId)?.name ?? seat.teamId })
   return {
     deadline, closedEarlyAt, status, mode, pools: songPoolsWithDetails(pools, context), kinds, settledAt, ownBallot, progress,
     ...(revokedVote && { voteRevokedAt: revokedVote.revokedAt, reopenToken: revokedVote.submissionId }),
     sessionId: ballot.sessionId, diceCount: ballot.diceCount, dice, budget: dice?.total ?? ballot.budget, ownPlan: ownPlan && describePlan(ownPlan),
     canVote: mode !== 'claim' && accepting,
+    ...(status !== 'settled' && ballot.reservedSeats?.length ? { reservedSeats: ballot.reservedSeats.map(describeSeat) } : {}),
     ...(mode === 'claim' && { ownTeamId: ownTeam?.id,
       canClaim: accepting && ownTeam?.captainId === actor.userId && canOpenBallot({ index: context.roundIndex }, context),
-      claims: ballot.claims.map(claim => ({ ...claim, teamName: context.teamsById.get(claim.teamId)?.name ?? claim.teamId })) }),
+      claims: fixedSongSeats(ballot).map(describeSeat) }),
     ...(admin && { error, votes, teamPlans: teamPlans.map(describePlan), diceRolls: ballot.diceRolls?.map(describeDice) }),
     ...(status === 'settled' && { results: results.map(({ teamId, rank, points, ...result }) => ({ ...result, teamId,
       teamName: context.teamsById.get(teamId)?.name ?? teamId, ...(admin || teamId === ownTeam?.id ? { rank, points } : {}) })) })
