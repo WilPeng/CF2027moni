@@ -1,14 +1,13 @@
 <template>
-  <div ref="pointerSurface" class="admin-dashboard work-view" data-layout="overview" data-view="AdminDashboardView">
-    <section class="stage-masthead admin-masthead" data-pointer-light aria-labelledby="dashboard-title">
+  <div class="admin-dashboard work-view" data-layout="overview" data-view="AdminDashboardView">
+    <section class="stage-masthead admin-masthead memphis-playground" aria-labelledby="dashboard-title">
       <div class="masthead-title">
         <p class="masthead-kicker">第 {{ seasonStore.currentRoundNumber }} 公演</p>
         <h1 id="dashboard-title">赛事总览</h1>
         <p class="masthead-current">当前阶段 · {{ currentStageName }}</p>
       </div>
-      <div data-pointer-magnet>
-        <router-link class="masthead-button" :to="'/games/' + authStore.currentGameId + '/admin/stage'">打开赛程矩阵</router-link>
-      </div>
+      <MemphisOrnaments class="memphis-stage-art" />
+      <router-link class="masthead-button" :to="'/games/' + authStore.currentGameId + '/admin/stage'">打开赛程矩阵 <span aria-hidden="true">↗</span></router-link>
     </section>
     <dl class="dashboard-metrics" aria-label="赛事统计">
       <div class="dashboard-metric">
@@ -140,7 +139,7 @@
 
 <script setup lang="ts">
 import { CalendarIcon, CheckCircleIcon, FlagIcon, LayersIcon, UserCircleIcon, UsergroupIcon } from 'tdesign-icons-vue-next'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { usePlayerStore } from '../../stores/playerStore'
 import { useTeamStore } from '../../stores/teamStore'
@@ -149,10 +148,7 @@ import { useLogStore } from '../../stores/logStore'
 import { usePerformanceStore } from '../../stores/performanceStore'
 import { useAuthStore } from '../../stores/authStore'
 import type { User } from '../../types/user'
-import { usePointerEffects } from '../../composables/usePointerEffects'
-
-const pointerSurface = ref<HTMLElement | null>(null)
-usePointerEffects(pointerSurface)
+import MemphisOrnaments from '../../components/common/MemphisOrnaments.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -313,50 +309,34 @@ onMounted(async () => {
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
-  border-radius: 8px;
+  border: 2px solid #000;
+  border-radius: 0;
   background: var(--hover-bg);
-  transition: all 0.3s;
 
   &.completed {
-    background: rgba(46, 204, 113, 0.08);
+    background: var(--surface-muted);
 
     .timeline-dot {
-      background: #2ecc71;
+      background: var(--color-mint);
     }
   }
 
   &.active {
-    background: rgba(0, 82, 217, 0.08);
-    border: 1px solid rgba(0, 82, 217, 0.2);
+    background: var(--accent-soft);
 
     .timeline-dot {
-      background: #0052d9;
-      animation: pulse 2s infinite;
+      background: var(--color-electric-blue);
     }
   }
 
-  &.pending {
-    opacity: 0.6;
-
-    .timeline-dot {
-      background: #bdc3c7;
-    }
-  }
-}
-
-@keyframes pulse {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(0, 82, 217, 0.4);
-  }
-  50% {
-    box-shadow: 0 0 0 8px rgba(0, 82, 217, 0);
-  }
+  &.pending .timeline-dot { background: var(--surface); }
 }
 
 .timeline-dot {
   width: 12px;
   height: 12px;
   border-radius: 50%;
+  border: 2px solid #000;
   flex-shrink: 0;
 }
 

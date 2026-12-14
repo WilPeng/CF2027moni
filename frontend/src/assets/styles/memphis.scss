@@ -1,0 +1,429 @@
+/* Shared shapes use a single drawing, arranged independently for each surface. */
+.memphis-playground { position: relative; }
+.memphis-ornaments { display: block; position: relative; pointer-events: none; }
+.memphis-ornaments > i {
+  position: absolute;
+  display: block;
+  rotate: var(--rest-angle, 0deg);
+}
+.memphis-circle {
+  width: var(--circle-size, 68px);
+  aspect-ratio: 1;
+  background: var(--color-bubblegum);
+  border: var(--memphis-border);
+  border-radius: 50%;
+  --shift: -8px 8px;
+  --rest-angle: -10deg;
+  --hover-angle: 8deg;
+}
+.memphis-circle::after {
+  content: "";
+  position: absolute;
+  inset: 30%;
+  border: 3px solid #000;
+  border-radius: 50%;
+  background: var(--color-honey);
+}
+.memphis-triangle {
+  width: var(--triangle-size, 72px);
+  aspect-ratio: 1.12;
+  clip-path: polygon(51% 0, 100% 100%, 0 100%);
+  background: #000;
+  --shift: 8px -8px;
+  --rest-angle: 17deg;
+  --hover-angle: 0deg;
+}
+.memphis-triangle::after {
+  content: "";
+  position: absolute;
+  inset: 8px 7px 4px;
+  background: var(--color-mint);
+  clip-path: inherit;
+}
+.memphis-zigzag {
+  width: var(--zigzag-size, 80px);
+  aspect-ratio: 3;
+  background: var(--zigzag-color, var(--color-grape));
+  clip-path: polygon(0 57%, 17% 5%, 34% 55%, 50% 5%, 66% 55%, 83% 5%, 100% 57%, 100% 89%, 83% 38%, 66% 89%, 50% 39%, 34% 89%, 17% 38%, 0 89%);
+  --shift: -7px -6px;
+  --rest-angle: -14deg;
+  --hover-angle: -26deg;
+}
+.memphis-wave {
+  width: var(--wave-size, 78px);
+  aspect-ratio: 2.2;
+  background: var(--wave-color, #000);
+  clip-path: shape(from 0 73%, curve to 25% 19% with 9% 12% / 15% 0, curve to 52% 43% with 38% 30% / 42% 76%, curve to 76% 21% with 60% 19% / 66% 5%, curve to 100% 66% with 88% 40% / 93% 78%, line to 100% 91%, curve to 76% 43% with 89% 102% / 84% 55%, curve to 52% 67% with 66% 22% / 58% 64%, curve to 25% 43% with 41% 101% / 33% 53%, curve to 0 95% with 16% 28% / 8% 52%, close);
+  --shift: 9px 7px;
+  --rest-angle: 10deg;
+  --hover-angle: 25deg;
+}
+@supports not (clip-path: shape(from 0 0, line to 100% 100%, close)) {
+  .memphis-wave { clip-path: polygon(0 75%, 10% 27%, 20% 12%, 30% 26%, 43% 58%, 54% 26%, 69% 12%, 83% 27%, 94% 63%, 100% 62%, 100% 88%, 91% 87%, 79% 49%, 69% 37%, 58% 47%, 44% 88%, 27% 49%, 20% 37%, 13% 51%, 0 100%); }
+}
+.memphis-poster-art { position: absolute; inset: 0; --circle-size: 96px; --triangle-size: 96px; --zigzag-size: 96px; --wave-size: 94px; }
+.memphis-poster-art .memphis-circle { top: 10%; right: 12%; }
+.memphis-poster-art .memphis-triangle { bottom: 10%; right: 10%; }
+.memphis-poster-art .memphis-zigzag { top: 11%; left: 12%; }
+.memphis-poster-art .memphis-wave { bottom: 12%; left: 15%; }
+.memphis-card-art, .memphis-status-art {
+  position: absolute;
+  z-index: 1;
+  top: -17px;
+  right: 12px;
+  width: 105px;
+  height: 34px;
+  --circle-size: 25px;
+  --triangle-size: 25px;
+  --zigzag-size: 28px;
+  --wave-size: 26px;
+}
+.memphis-card-art .memphis-circle, .memphis-status-art .memphis-circle { right: 0; top: 2px; }
+.memphis-card-art .memphis-triangle, .memphis-status-art .memphis-triangle { right: 43px; top: 4px; }
+.memphis-card-art .memphis-zigzag, .memphis-status-art .memphis-zigzag { left: 0; top: 11px; }
+.memphis-card-art .memphis-wave, .memphis-status-art .memphis-wave { right: 17px; top: 25px; }
+:is(.memphis-card-art, .memphis-status-art) .memphis-circle::after { display: none; }
+:is(.memphis-card-art, .memphis-status-art) .memphis-triangle::after { inset: 4px 4px 3px; }
+.memphis-stage-art {
+  width: min(100%, 178px);
+  min-height: 120px;
+  place-self: center;
+  --circle-size: clamp(42px, 5vw, 68px);
+  --triangle-size: clamp(44px, 5vw, 72px);
+  --zigzag-size: clamp(38px, 5vw, 75px);
+  --wave-size: clamp(34px, 4vw, 58px);
+}
+.memphis-stage-art .memphis-circle { top: 2%; right: 7%; }
+.memphis-stage-art .memphis-triangle { bottom: 0; left: 8%; }
+.memphis-stage-art .memphis-zigzag { top: 10%; left: -1%; }
+.memphis-stage-art .memphis-wave { bottom: 13%; right: -2%; }
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .memphis-ornaments > i { transition: translate 150ms ease-out, rotate 150ms ease-out; }
+  .memphis-playground:hover > .memphis-ornaments > i { translate: var(--shift); rotate: var(--hover-angle); }
+  .memphis-playground:focus-within > .memphis-ornaments > i { translate: var(--shift); rotate: var(--hover-angle); }
+}
+
+:is(.login-heading h2, .login-poster h1 span, .masthead-title h1, .hero-title h1, .card-content h3, .t-card__title) {
+  transition: color var(--memphis-switch), background-color var(--memphis-switch);
+}
+:is(.login-card, .stage-masthead, .info-card, .t-card, .result-hero):is(:hover, :focus-within)
+  :is(.login-heading h2, .masthead-title h1, .hero-title h1, .card-content h3, .t-card__title) {
+  color: #000;
+  background: var(--color-electric-blue);
+}
+.masthead-title h1, .hero-title h1 { width: fit-content; max-width: 100%; }
+
+@mixin panel {
+  border: var(--memphis-border);
+  border-radius: 0;
+  box-shadow: var(--memphis-shadow);
+}
+@mixin pop {
+  border: var(--memphis-border);
+  border-radius: 0;
+  box-shadow: var(--memphis-shadow);
+  font-weight: 700;
+  letter-spacing: .06em;
+  transition: color var(--memphis-switch), background-color var(--memphis-switch), box-shadow var(--memphis-switch);
+
+  &:not(:disabled, .t-is-disabled, .t-is-loading):is(:hover, :focus-visible) {
+    border-color: #000;
+    background: var(--color-honey);
+    color: #000;
+    box-shadow: var(--memphis-shadow-hover);
+  }
+
+  &:not(:disabled, .t-is-disabled, .t-is-loading):active {
+    translate: 6px 6px;
+    box-shadow: none;
+    transition: none;
+  }
+
+  &:is(:disabled, .t-is-disabled, .t-is-loading) {
+    background: var(--surface-muted);
+    color: var(--ink-faint);
+    box-shadow: none;
+  }
+}
+:root .t-button:is(.t-button--variant-base, .t-button--variant-outline, .t-button--variant-dashed):not(.t-button--shape-circle, .t-input-number__decrease, .t-input-number__increase),
+:root :is(.masthead-button, .result-action) {
+  @include pop;
+  background: var(--surface);
+  color: var(--ink);
+  height: auto;
+  min-height: 40px;
+  padding: 6px 12px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+}
+:root .t-button.t-button--variant-base.t-button--theme-primary,
+:root :is(.masthead-button, .result-action) {
+  background: var(--color-coral);
+  color: #000;
+  padding: 10px 20px;
+}
+:root .t-button.t-button--variant-base.t-button--theme-danger:not(:disabled, .t-is-loading, .t-is-disabled) {
+  background: var(--color-coral);
+  color: #000;
+}
+:root .t-button.t-button--variant-base.t-button--theme-success:not(:disabled, .t-is-loading, .t-is-disabled) {
+  background: var(--color-mint);
+  color: #000;
+}
+:root .t-button.t-button--variant-base.t-button--theme-warning:not(:disabled, .t-is-loading, .t-is-disabled) {
+  background: var(--color-honey);
+  color: #000;
+}
+:root .t-button.t-button--size-s:not(.t-input-number__decrease, .t-input-number__increase),
+:root .t-table .t-button { min-height: 32px; padding: 3px 8px; }
+:root .t-input-number :is(.t-input-number__decrease, .t-input-number__increase) {
+  min-height: 0;
+  padding: 0;
+  border: 2px solid #000;
+  border-radius: 0;
+  background: var(--color-honey);
+  color: #000;
+
+  .t-icon { flex-shrink: 0; color: inherit; }
+  &:not(.t-is-disabled, :disabled):hover { background: var(--color-electric-blue); }
+}
+:root .t-button.t-button--variant-text {
+  border: 0;
+  border-radius: 0;
+  font-weight: 700;
+
+  &:not(:disabled, .t-is-disabled, .t-is-loading):is(:hover, :focus-visible) {
+    color: #000;
+    background: var(--color-electric-blue);
+  }
+}
+:root .t-button .t-button__text { overflow-wrap: anywhere; }
+:root .login-btn.t-button { justify-content: space-between; }
+.login-btn .t-button__text { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+
+:root :is(.t-input, .t-textarea__inner, .switch-search-input):not(.t-input--borderless) {
+  border: var(--memphis-border);
+  border-radius: 0;
+  background-color: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-weight: 700;
+  transition: border-color var(--memphis-switch), box-shadow var(--memphis-switch);
+
+  &:is(:focus-within, .t-input--focused, :focus) {
+    border-color: var(--color-electric-blue);
+    outline: none;
+    box-shadow: 4px 4px 0 var(--color-honey);
+  }
+
+  &:is(.t-is-disabled, :disabled) {
+    background-color: var(--surface-muted);
+    color: var(--ink-faint);
+    box-shadow: none;
+  }
+}
+:root :is(.t-input__inner, .t-textarea__inner)::placeholder { color: var(--ink-faint); }
+:root .t-input__inner { color: var(--ink); }
+:root :is(.t-input--error, .t-textarea__inner.t-is-error):not(:focus-within) { border-color: var(--danger); }
+:root :is(.t-checkbox__input, .t-radio__input) { border: 2px solid #000; }
+:root .t-checkbox__input { border-radius: 0; }
+:root :is(.t-checkbox, .t-radio).t-is-checked .t-checkbox__input { background: var(--color-electric-blue); }
+:root .t-checkbox.t-is-checked .t-checkbox__input::after { border-color: #000; }
+:root :is(.t-checkbox__label, .t-radio__label, .t-form__label, .t-tabs__nav-item, .t-select-option) { font-weight: 700; }
+:root :is(.t-checkbox, .t-radio):has(input:focus-visible) :is(.t-checkbox__input, .t-radio__input) { outline: 3px solid var(--accent); outline-offset: 3px; }
+:root :is(.t-tabs__bar, .t-tabs__nav-item.t-is-active) { color: var(--accent); }
+:root .t-tabs__bar { background: var(--color-grape); }
+:root .t-tag { border-radius: 0; font-weight: 700; }
+:root .t-alert { border: var(--memphis-border); border-radius: 0; }
+:root .t-alert--error { background: #ffd1d1; color: #531122; }
+:root .t-alert--success { background: #b7f4df; color: #024936; }
+:root :is(.t-alert--error, .t-alert--success) .t-alert__message { color: inherit; }
+
+:root :is(.t-dialog, .t-popup__content, .switch-modal) {
+  @include panel;
+  background: var(--surface);
+  color: var(--ink);
+}
+:root .t-dialog__header { padding-bottom: 12px; border-bottom: var(--memphis-border); }
+:root .t-dialog__header-content { font-weight: 900; }
+:root .t-dialog__footer { gap: 12px; }
+:root .t-popup__content { padding: 6px; }
+:root .switch-modal-header { border-bottom: var(--memphis-border); }
+
+.work-shell { --bar-height: 68px; --rail-width: 212px; }
+.work-shell .work-topbar { border-bottom: var(--memphis-border); background: var(--surface); }
+.work-brand { font-size: 20px; font-weight: 900; letter-spacing: -.02em; }
+.work-brand:hover { color: var(--accent); }
+.work-mark { border: var(--memphis-border); border-radius: 0; background: var(--color-coral); color: #000; padding: 5px; rotate: -4deg; }
+.work-mark i { border-radius: 0; }
+.work-role { padding-left: 12px; border-left: var(--memphis-border); font-weight: 700; }
+.work-shell .work-live { border: var(--memphis-border); border-radius: 0; background: var(--color-mint); color: #000; }
+.work-shell :is(.work-icon-button, .work-menu, .work-account summary) {
+  border: var(--memphis-border);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 #000;
+  background: var(--surface);
+  color: var(--ink);
+}
+.work-shell :is(.work-icon-button, .work-menu, .work-account summary):is(:hover,:focus-visible),
+.work-shell .work-account[open] summary { border-color: #000; background: var(--color-electric-blue); color: #000; }
+.work-shell :is(.work-icon-button, .work-menu, .work-account summary):active { translate: 3px 3px; box-shadow: none; }
+.work-shell .work-account-menu { @include panel; }
+.work-shell .work-account-menu button { border: var(--memphis-border); border-radius: 0; }
+.work-shell .work-avatar { background: var(--color-honey); color: #000; }
+.work-shell .eliminated-banner { border-bottom: var(--memphis-border); background: var(--color-coral); color: #000; }
+
+.work-shell .work-rail { border-right: var(--memphis-border); scrollbar-color: #000 var(--rail); }
+.work-rail .nav-section:first-child { padding-bottom: 14px; border-bottom: var(--memphis-border); }
+.work-rail :is(.nav-item, .nav-section-header, .nav-section-title) {
+  border-radius: 0;
+  border: 2px solid transparent;
+  font-weight: 700;
+  transition: background-color var(--memphis-switch), color var(--memphis-switch);
+}
+.work-rail :is(button.current, .nav-item.active, button.nav-section-title[aria-expanded="true"]) {
+  border-color: #000;
+  background: var(--rail-active);
+  color: #000;
+}
+.work-rail .nav-item.active { box-shadow: 3px 3px 0 #000; }
+.work-rail :is(.nav-item:not(.disabled), button.nav-section-title, button.nav-section-header):is(:hover, :focus-visible) {
+  border-color: #000;
+  background: var(--color-bubblegum);
+  color: #000;
+}
+.work-rail div.nav-section-title, .work-rail .current > :is(.section-status, .round-status, .stage-badge, .item-badge),
+.work-rail .completed > :is(.section-status, .round-status, .stage-badge, .item-badge),
+.work-rail :is(.round-status, .section-status).current { color: #000; }
+.work-rail .collapse-inner { border-left: 2px solid #000; }
+.work-rail .nav-item.disabled { color: #3a3020; opacity: .78; }
+
+.work-main > .work-view[data-layout] { max-width: var(--page-max-width); padding-right: 6px; padding-bottom: 12px; }
+.work-main :is(.work-view:not([data-layout="overview"]), .player-profile) > :is(.page-header, .page-head, .history-header, .header-section, .profile-header, .view-intro, .management-heading) {
+  @include panel;
+  position: relative;
+  min-height: 100px;
+  margin-bottom: clamp(28px, 4vw, 44px);
+  padding: 20px 24px 24px;
+  background: var(--color-honey);
+  color: #000;
+
+  &::before {
+    content: "";
+    position: absolute;
+    top: -15px;
+    right: 24px;
+    z-index: 1;
+    width: 27px;
+    aspect-ratio: 1;
+    border: var(--memphis-border);
+    border-radius: 50%;
+    background: var(--color-bubblegum);
+    pointer-events: none;
+  }
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: auto 16px -16px;
+    width: auto;
+    height: 16px;
+    background: var(--color-coral);
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 97.5% 33%, 95% 100%, 92.5% 33%, 90% 100%, 87.5% 33%, 85% 100%, 82.5% 33%, 80% 100%, 77.5% 33%, 75% 100%, 72.5% 33%, 70% 100%, 67.5% 33%, 65% 100%, 62.5% 33%, 60% 100%, 57.5% 33%, 55% 100%, 52.5% 33%, 50% 100%, 47.5% 33%, 45% 100%, 42.5% 33%, 40% 100%, 37.5% 33%, 35% 100%, 32.5% 33%, 30% 100%, 27.5% 33%, 25% 100%, 22.5% 33%, 20% 100%, 17.5% 33%, 15% 100%, 12.5% 33%, 10% 100%, 7.5% 33%, 5% 100%, 2.5% 33%, 0 100%);
+    pointer-events: none;
+  }
+
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    &::before, &::after { transition: translate 150ms ease-out; }
+    &:hover::before { translate: 8px -6px; }
+    &:hover::after { translate: -6px 3px; }
+  }
+}
+.work-main .work-view > :is(.page-header, .page-head, .history-header, .header-section, .profile-header, .view-intro, .management-heading) :is(h1, h2) {
+  color: #000;
+  background: none;
+  font-size: clamp(28px, 4vw, 44px);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -.02em;
+  -webkit-text-fill-color: currentColor;
+  transition: background-color var(--memphis-switch);
+}
+.work-main .work-view > :is(.page-header, .page-head, .history-header, .header-section, .profile-header, .view-intro, .management-heading):hover :is(h1, h2) { background: var(--color-electric-blue); }
+.work-main .work-view > :is(.page-header, .page-head, .history-header, .header-section, .profile-header, .view-intro) :is(p, .subtitle) { color: #241c0b; }
+
+.work-main .work-view :is(.t-card, .round-panel, .round-disclosure, .section-card, .info-card, .card, .overview-section, .stat-card, .team-card, .song-card, .rank-seg, .table-section, .teams-section, .pool-setup-section, .training-records-section, .training-logs-section, .cards-section, .finish-rating-section, .log-section, .progress-section, .locked-panel, .result-state) { @include panel; }
+.work-main .work-view :is(.t-card, .round-panel, .info-card, .card, .section-card) { color: var(--ink); background: var(--surface); }
+.work-main .work-view .t-card__header { border-bottom: var(--memphis-border); background: var(--color-honey); }
+.work-main .work-view .t-card__title { color: #000; font-size: 18px; font-weight: 900; }
+.work-main .work-view .t-card__title > * { min-width: 0; }
+.work-main .work-view :is(.t-card__body, .round-panel) { padding: clamp(16px, 2.4vw, 28px); }
+.work-main .work-view .round-panel h2 { font-size: 18px; line-height: 1.1; font-weight: 900; }
+.work-main .work-view :is(.round-stack, .round-desk, .dashboard-main, .section-row) { gap: clamp(16px, 3vw, 28px); }
+.work-main .work-view :is(.round-nav, .matrix-container, .round-metrics > div, .filter-card, .history-card, .rank-card) { border: var(--memphis-border); border-radius: 0; }
+.work-main .work-view :is(.overview-grid, .attr-panel) :is(.overview-item, .attr-item) { @include panel; }
+.work-main .work-view .round-nav button { border-radius: 0; font-weight: 700; }
+.work-main .work-view :is(.round-nav button[aria-pressed="true"], .round-inline-link) { border-color: #000; background: var(--color-electric-blue); color: #000; }
+.work-main .work-view .round-inline-link { border-radius: 0; }
+.work-main .work-view :is(.t-table thead th, .round-table thead th, .table-frame thead th) { background: var(--color-honey); color: #000; border-bottom: var(--memphis-border); }
+.work-main .work-view .t-table { --td-table-bg-color: var(--surface); --td-bg-color-container: var(--surface); --td-bg-color-container-hover: var(--surface-muted); }
+.work-main .work-view :is(.table-frame, .tools-menu) { @include panel; }
+.work-main .work-view .management-tools summary { border: var(--memphis-border); border-radius: 0; }
+.work-main .work-view .management-tools summary:hover { background: var(--color-electric-blue); color: #000; }
+
+.work-main > .work-view[data-layout="chat"] { @include panel; }
+.work-main .chat-room .chat-header { background: var(--color-honey); border-bottom: var(--memphis-border); }
+.work-main .chat-room .chat-title { color: #000; font-weight: 900; }
+.work-main .chat-room .message-item .message-text { border: var(--memphis-border); border-radius: 0; box-shadow: 3px 3px 0 #000; }
+.work-main .chat-room .message-item.is-mine .message-text { color: #000; background: var(--color-electric-blue); }
+
+.stage-masthead { @include panel; }
+.stage-masthead .masthead-button { gap: 8px; }
+.admin-masthead .masthead-button { background: var(--color-electric-blue); align-self: end; }
+.player-masthead .masthead-button { background: var(--color-honey); }
+.work-main .work-view .masthead-task { border: var(--memphis-border); background: var(--surface); color: var(--ink); box-shadow: 4px 4px 0 #000; }
+.work-main .work-view .masthead-task p { color: var(--ink-muted); }
+.work-main .work-view .masthead-task .masthead-button:hover { background: var(--color-electric-blue); }
+.work-main .player-home .grid-container { gap: clamp(14px, 2vw, 22px); margin-block: 0 clamp(28px, 4vw, 48px); grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr) minmax(0, 1fr); }
+.work-main .player-home .info-card { padding: clamp(16px, 2vw, 26px); }
+.work-main .player-home .card-icon { border: var(--memphis-border); border-radius: 0; background: var(--color-electric-blue); color: #000; }
+.work-main .player-home .status-card .card-icon { background: var(--color-mint); }
+.work-main .player-home .training-card .card-icon { background: var(--color-coral); }
+.work-main .player-home .info-card .card-content h3 { font-size: 14px; color: var(--ink); width: fit-content; }
+.work-main .player-home .info-card:is(:hover, :focus-within) .card-content h3 { color: #000; }
+.work-main .player-home .attr-bar { border-radius: 0; }
+.work-main .player-home .attr-bar.vocal { background: var(--color-coral); }
+.work-main .player-home .attr-bar.dance { background: var(--color-electric-blue); }
+.work-main .player-home .attr-bar.charm { background: var(--color-grape); }
+
+@media (max-width: 950px) {
+  .work-shell { --bar-height: 64px; }
+  .work-shell .work-rail { box-shadow: 8px 0 #000; }
+  .work-shell .mobile-tab-bar { border-top: var(--memphis-border); gap: 4px; padding-top: 4px; padding-bottom: max(4px, env(safe-area-inset-bottom)); }
+  .work-shell .tab-item.active { color: #000; background: var(--color-electric-blue); box-shadow: inset 0 0 0 3px #000; }
+}
+@media (max-width: 770px) {
+  .memphis-poster-art { --circle-size: 64px; --triangle-size: 54px; --zigzag-size: 53px; --wave-size: 49px; }
+  .memphis-poster-art .memphis-circle { top: 12%; right: 12%; }
+  .memphis-poster-art .memphis-triangle { bottom: 15%; right: 6%; }
+  .memphis-poster-art .memphis-zigzag { top: 6%; left: 56%; }
+  .memphis-poster-art .memphis-wave { bottom: 49%; left: auto; right: 11%; }
+}
+@media (max-width: 650px) {
+  .work-main .player-home .grid-container { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .work-main .player-home .info-card { min-height: 88px; }
+  .work-main :is(.work-view:not([data-layout="overview"]), .player-profile) > :is(.page-header, .page-head, .history-header, .header-section, .profile-header, .view-intro, .management-heading) { padding: 16px; }
+  .work-main .work-view :is(.t-card__body, .round-panel) { padding: 14px; }
+  .work-shell .work-brand { font-size: 17px; }
+  .work-shell .work-brand .work-mark { padding: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .memphis-ornaments > i,
+  .memphis-ornaments,
+  .memphis-playground *,
+  :root :is(.t-button, .t-input, .t-textarea__inner) { transition: none; }
+  :root :is(.t-dialog, .t-dialog__mask) { animation-duration: 1ms; }
+}
+

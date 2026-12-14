@@ -1,50 +1,46 @@
 <template>
-  <div ref="pointerSurface" class="player-home work-view" data-layout="overview" data-view="PlayerHomeView">
-    <section class="stage-masthead player-masthead" data-pointer-light aria-labelledby="home-title">
+  <div class="player-home work-view" data-layout="overview" data-view="PlayerHomeView">
+    <section class="stage-masthead player-masthead memphis-playground" aria-labelledby="home-title">
       <div class="masthead-title">
         <p class="masthead-kicker">第 {{ seasonStore.currentRoundNumber }} 公演</p>
         <h1 id="home-title">{{ currentUser?.name || "选手工作台" }}</h1>
         <p class="masthead-current">{{ seasonStore.stageName }}<span v-if="currentTeam"> · {{ currentTeam.name }}</span></p>
       </div>
+      <MemphisOrnaments class="memphis-stage-art" />
       <div class="masthead-task">
         <h2>当前任务</h2>
         <p>{{ currentTask }}</p>
-        <div v-if="taskLink" data-pointer-magnet>
-          <button type="button" class="masthead-button" @click="goToTask">前往{{ seasonStore.stageName }}</button>
-        </div>
+        <button v-if="taskLink" type="button" class="masthead-button" @click="goToTask">前往{{ seasonStore.stageName }}</button>
       </div>
     </section>
 
     <div class="grid-container">
-      <div data-pointer-tilt>
-        <div class="info-card team-card">
-          <div class="card-icon">👥</div>
-          <div class="card-content">
-            <h3>我的队伍</h3>
-            <span class="team-name">{{ currentTeam?.name || '尚未组队' }}</span>
-            <span class="team-role">{{ isCaptain ? '队长' : '队员' }}</span>
-          </div>
+      <div class="info-card team-card memphis-playground">
+        <MemphisOrnaments class="memphis-status-art" />
+        <div class="card-icon"><UsergroupIcon aria-hidden="true" /></div>
+        <div class="card-content">
+          <h3>我的队伍</h3>
+          <span class="team-name">{{ currentTeam?.name || '尚未组队' }}</span>
+          <span class="team-role">{{ isCaptain ? '队长' : '队员' }}</span>
         </div>
       </div>
 
-      <div data-pointer-tilt>
-        <div class="info-card status-card" :class="currentUser?.status">
-          <div class="card-icon">🛡️</div>
-          <div class="card-content">
-            <h3>当前状态</h3>
-            <span class="status-text" :class="currentUser?.status">{{ statusText }}</span>
-          </div>
+      <div class="info-card status-card memphis-playground" :class="currentUser?.status">
+        <MemphisOrnaments class="memphis-status-art" />
+        <div class="card-icon"><CheckCircleIcon aria-hidden="true" /></div>
+        <div class="card-content">
+          <h3>当前状态</h3>
+          <span class="status-text" :class="currentUser?.status">{{ statusText }}</span>
         </div>
       </div>
 
-      <div data-pointer-tilt>
-        <div class="info-card training-card">
-          <div class="card-icon">💪</div>
-          <div class="card-content">
-            <h3>剩余训练次数</h3>
-            <span class="training-count">{{ remainingTraining }}</span>
-            <span class="training-hint">本轮已训练 {{ trainingCount }} 次</span>
-          </div>
+      <div class="info-card training-card memphis-playground">
+        <MemphisOrnaments class="memphis-status-art" />
+        <div class="card-icon"><LayersIcon aria-hidden="true" /></div>
+        <div class="card-content">
+          <h3>剩余训练次数</h3>
+          <span class="training-count">{{ remainingTraining }}</span>
+          <span class="training-hint">本轮已训练 {{ trainingCount }} 次</span>
         </div>
       </div>
     </div>
@@ -119,17 +115,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted } from 'vue'
+import { CheckCircleIcon, LayersIcon, UsergroupIcon } from 'tdesign-icons-vue-next'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/authStore'
 import { useSeasonStore } from '../../stores/seasonStore'
 import { useTeamStore } from '../../stores/teamStore'
 import { useLogStore } from '../../stores/logStore'
 import { playerStagePath } from '../../router/playerStage'
-import { usePointerEffects } from '../../composables/usePointerEffects'
-
-const pointerSurface = ref<HTMLElement | null>(null)
-usePointerEffects(pointerSurface)
+import MemphisOrnaments from '../../components/common/MemphisOrnaments.vue'
 
 const authStore = useAuthStore()
 const seasonStore = useSeasonStore()
@@ -256,17 +250,6 @@ color: var(--text-primary);
   display: flex;
   align-items: center;
   gap: 14px;
-  border: 1px solid var(--card-border);
-  border-left: 4px solid transparent;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
-  &.stage-card { border-left-color: #88a6fa; }
-  &.team-card { border-left-color: #4ecdc4; }
-  &.status-card {
-    &.active { border-left-color: #27ae60; }
-    &.danger { border-left-color: #f39c12; }
-    &.eliminated { border-left-color: #e74c3c; }
-  }
-  &.training-card { border-left-color: #ff6b6b; }
 }
 
 .card-icon {
@@ -322,21 +305,20 @@ color: var(--text-primary);
 }
 
 .team-role {
-  display: inline-block;
+  width: fit-content;
   padding: 2px 6px;
-  background: var(--progress-bg);
-  border-radius: 6px;
-  font-size: 10px;
-  color: var(--text-secondary);
+  border: 2px solid #000;
+  background: var(--color-honey);
+  font-size: 12px;
+  color: #000;
 }
 
 .status-text {
   color: var(--text-primary);
   font-weight: 600;
   font-size: 14px;
-  &.active { color: #2ecc71; }
-  &.danger { color: #f39c12; }
-  &.eliminated { color: #e74c3c; }
+  &.active { color: var(--good); }
+  &.danger, &.eliminated { color: var(--danger); }
 }
 
 .training-count {

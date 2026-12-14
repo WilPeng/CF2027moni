@@ -74,11 +74,10 @@ function groupTitle(ranks: number[]) {
 
 .audience-group {
   padding: 14px 16px;
-  border: 1px solid var(--td-component-stroke, #dce1ea);
-  border-inline-start: 4px solid #ffd682;
-  border-radius: 8px;
-  background: linear-gradient(110deg, #121c30, #263d62);
-  color: #f7f9ff;
+  border: var(--memphis-border);
+  background: var(--color-bubblegum);
+  color: #000;
+  box-shadow: var(--memphis-shadow);
   animation: audience-reveal 670ms cubic-bezier(.15, .8, .25, 1) both;
 }
 
@@ -87,12 +86,12 @@ function groupTitle(ranks: number[]) {
 }
 
 .audience-group-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; }
-.dismiss-group { flex: 0 0 30px; width: 30px; height: 30px; padding: 0; border: 1px solid #d5e0f387; border-radius: 6px; background: transparent; color: inherit; font: 1.3rem/1 sans-serif; cursor: pointer; }
-.dismiss-group:hover { background: #d5e0f329; }
+.dismiss-group { flex: 0 0 30px; width: 30px; height: 30px; padding: 0; border: var(--memphis-border); background: var(--color-honey); color: inherit; font: 700 1rem/1 var(--font-sans); cursor: pointer; }
+.dismiss-group:hover { background: var(--color-electric-blue); }
 
 .audience-group p {
   margin-block: 4px 10px;
-  color: #c1d0e9;
+  color: #000;
 }
 
 .audience-group ul {
@@ -104,11 +103,11 @@ function groupTitle(ranks: number[]) {
 }
 
 .audience-group li {
-  border-radius: 6px;
-  background: #e7eefb;
-  color: #1d2c49;
+  border: 2px solid #000;
+  background: var(--color-electric-blue);
+  color: #000;
   padding: 5px 12px;
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .audience-table th, .audience-table td {
@@ -120,12 +119,12 @@ function groupTitle(ranks: number[]) {
 }
 
 .audience-table thead {
-  background: #182743;
-  color: #eef4ff;
+  background: var(--color-honey);
+  color: #000;
 }
 .audience-rank { display: inline-block; font-weight: 750; }
-.audience-leader { background: #ffd68222; }
-.audience-leader .audience-rank { color: #3a2914; padding: .2rem .5rem; border-radius: 5px; background: #ffd682; }
+.audience-leader { background: var(--accent-soft); }
+.audience-leader .audience-rank { color: #000; padding: .2rem .5rem; background: var(--color-honey); }
 .audience-landing {
   display: inline-block;
   animation: audience-reveal 660ms cubic-bezier(.15, .8, .25, 1) both;
@@ -141,7 +140,7 @@ function groupTitle(ranks: number[]) {
 }
 
 @keyframes audience-reveal {
-  from { opacity: 0; transform: translateY(8px) scale(.93); text-shadow: 0 0 14px #f4ba66; }
+  from { opacity: 0; transform: translateY(8px) scale(.93); }
   60% { transform: translateY(0) scale(1.05); }
   to { opacity: 1; transform: translateY(0); }
 }

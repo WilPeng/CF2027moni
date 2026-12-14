@@ -92,7 +92,9 @@
                       </t-popconfirm>
                     </div></td>
                   </tr>
-                  <tr v-if="!pagedPlayers.length && !loading"><td class="empty-row" colspan="7">{{ playerSearch || focusedPlayer ? '没有符合条件的选手' : '暂无参赛选手' }}</td></tr>
+                  <tr v-if="!pagedPlayers.length && !loading">
+                    <td class="empty-row" colspan="7"><span>{{ playerSearch || focusedPlayer ? '没有符合条件的选手' : '暂无参赛选手' }}</span></td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -143,7 +145,9 @@
                       </t-popconfirm>
                     </div></td>
                   </tr>
-                  <tr v-if="!pagedAccounts.length && !loading"><td class="empty-row" colspan="4">{{ accountSearch || focusedAccount ? '没有符合条件的账户' : '暂无登录账户' }}</td></tr>
+                  <tr v-if="!pagedAccounts.length && !loading">
+                    <td class="empty-row" colspan="4"><span>{{ accountSearch || focusedAccount ? '没有符合条件的账户' : '暂无登录账户' }}</span></td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -951,5 +955,8 @@ th[aria-sort='ascending'] .sort-indicator, th[aria-sort='descending'] .sort-indi
   .toolbar-actions { margin-inline-start: 0; }
   .table-toolbar > .t-input__wrap { width: 100%; }
   .tools-menu { left: 0; right: auto; }
+  .attribute-editors { grid-template-columns: minmax(0, 1fr); }
+  .empty-row { text-align: left; }
+  .empty-row span { position: sticky; left: 12px; }
 }
 </style>

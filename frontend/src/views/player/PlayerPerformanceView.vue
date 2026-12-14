@@ -1,11 +1,12 @@
 <template>
   <div class="perf-page work-view" data-layout="results" data-view="PlayerPerformanceView">
-    <header class="result-hero">
+    <header class="result-hero memphis-playground">
       <div class="hero-title">
         <p>第 {{ currentRound }} 公演</p>
         <h1>公演结果</h1>
         <span class="hero-status" :class="{ 'is-live': resultStatus.live }" role="status">{{ resultStatus.label }}</span>
       </div>
+      <MemphisOrnaments class="memphis-stage-art" />
       <dl v-if="myShowStanding?.rank != null || myShowSafety || myAudienceRanking" class="hero-figures">
         <div v-if="myShowStanding?.rank != null">
           <dt>我的队伍</dt>
@@ -145,6 +146,7 @@
 
 <script setup lang="ts">
 import RoundSections from '../../components/common/RoundSections.vue'
+import MemphisOrnaments from '../../components/common/MemphisOrnaments.vue'
 import ShowFormatResults from '../../components/common/ShowFormatResults.vue'
 import ShowOverallBoard from '../../components/common/ShowOverallBoard.vue'
 import { useRevealRefresh } from '../../composables/useRevealRefresh'
@@ -551,8 +553,6 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .perf-page {
-  --result-navy: #0c1930;
-  --result-gold: #ffd88e;
   --result-gap: clamp(14px, 2.2vw, 25px);
   display: grid;
   align-content: start;
@@ -563,28 +563,27 @@ onBeforeUnmount(() => {
 
 .result-hero {
   isolation: isolate;
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(86px, .42fr) minmax(0, .9fr);
+  align-items: center;
   gap: 24px;
   min-height: clamp(190px, 24vw, 300px);
   padding: clamp(23px, 4vw, 48px);
-  border-radius: 18px;
-  color: #fff;
-  background: linear-gradient(90deg, #0c1930 0%, #0c1930e6 34%, #0c19306b 68%, #0c19304d),
-    linear-gradient(0deg, #0c1930cc, transparent 70%), var(--result-navy) url('/stage-cover.jpg') center 53% / cover;
+  border: var(--memphis-border);
+  box-shadow: var(--memphis-shadow);
+  color: #000;
+  background: var(--color-bubblegum);
 }
-.hero-title > p { margin: 0 0 7px; color: var(--result-gold); font-size: .9rem; font-weight: 720; letter-spacing: .12em; }
-.hero-title h1 { margin: 0 0 14px; color: #fff; font-size: clamp(2.15rem, 5vw, 4.65rem); line-height: 1.08; letter-spacing: -.055em; }
-.hero-status { display: inline-flex; align-items: center; gap: .42rem; color: #e9f1ff; font-weight: 650; font-size: .85rem; }
-.hero-status::before { content: ''; width: 7px; aspect-ratio: 1; border-radius: 50%; background: #b7c9e6; }
-.hero-status.is-live::before { background: #6bedca; box-shadow: 0 0 0 4px #6bedca29; }
+.hero-title > p { display: inline-block; margin: 0 0 12px; padding: 3px 8px; border: var(--memphis-border); background: var(--color-honey); font-size: 14px; letter-spacing: .06em; }
+.hero-title h1 { margin: 0 0 14px; color: #000; font-size: clamp(32px, 5vw, 60px); line-height: 1; font-weight: 900; letter-spacing: -.02em; }
+.hero-status { display: inline-flex; align-items: center; gap: .42rem; color: #000; font-size: 14px; }
+.hero-status::before { content: ''; width: 10px; aspect-ratio: 1; border: 2px solid #000; border-radius: 50%; background: var(--color-honey); }
+.hero-status.is-live::before { background: var(--color-mint); }
 .hero-figures { display: flex; flex-wrap: wrap; gap: 12px; margin: 0; }
-.hero-figures > div { min-width: 102px; padding: 10px 12px 9px; border-left: 1px solid #cfe0ff70; background: #0c1930a6; }
-.hero-figures dt, .hero-figures small { color: #d7e3f7; font-size: .78rem; }
-.hero-figures dd { color: #fff; margin: 2px 0; font-size: clamp(1.05rem, 2.25vw, 1.5rem); font-weight: 760; font-variant-numeric: tabular-nums; }
-.hero-figures dd small { display: block; margin-top: 2px; font-weight: 500; }
+.hero-figures > div { min-width: 88px; padding: 8px 12px; border: var(--memphis-border); box-shadow: 4px 4px 0 #000; background: var(--color-electric-blue); }
+.hero-figures dt, .hero-figures small { color: #000; font-size: .82rem; }
+.hero-figures dd { margin: 4px 0 0; font-size: clamp(18px, 2.25vw, 24px); font-weight: 900; font-variant-numeric: tabular-nums; }
+.hero-figures dd small { display: block; }
 
 .result-navigation.round-nav {
   flex-wrap: wrap;
@@ -608,15 +607,7 @@ onBeforeUnmount(() => {
 .result-navigation :deep(button:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 .result-content { display: grid; align-content: start; gap: var(--result-gap); min-width: 0; }
 .result-content > * { min-width: 0; }
-.result-content :deep(.round-panel) { border-radius: 12px; }
 .result-content :deep(.rehearsal-film) { margin: 0; }
-.result-content :deep(.overall-board) {
-  background: radial-gradient(ellipse at 86% 0, #263d62, transparent 55%), var(--result-navy);
-  padding: clamp(15px, 2.8vw, 30px);
-}
-.result-standings :deep(.overall-table thead th) { background: #192841; color: #d7e3f7; }
-.result-standings :deep(.overall-table tbody th) { background: transparent; color: inherit; }
-.result-standings :deep(.overall-table thead .overall-total) { background: #253044; color: var(--result-gold); }
 .result-content :deep(.show-reveal) { padding: clamp(14px, 2.5vw, 28px); }
 .result-note { margin: .4rem 0 0; color: var(--ink-muted); }
 .result-state {
@@ -661,8 +652,8 @@ onBeforeUnmount(() => {
 .score-detail-list dd { margin: .22rem 0 0; font-weight: 700; }
 
 @media (max-width: 650px) {
-  .result-hero { gap: 20px; background-position: center, center, 60% center; }
-  .hero-figures { flex: 1 1 100%; gap: 8px; }
+  .result-hero { grid-template-columns: minmax(0, 1fr) minmax(86px, .44fr); gap: 16px; }
+  .hero-figures { grid-column: 1 / -1; gap: 8px; }
   .hero-figures > div { flex: 1 1 auto; min-width: 88px; }
   .result-navigation.round-nav { gap: 2px 5px; padding: 0; }
   .result-navigation :deep(button) { padding-inline: .5rem; font-size: .82rem; }

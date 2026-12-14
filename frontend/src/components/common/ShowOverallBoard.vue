@@ -77,22 +77,14 @@ const formatPoints = (cents: number) => formatter.format(cents / 100)
 </script>
 
 <style scoped>
-.overall-board.round-panel {
-  --board-line: #31415b;
-  --board-gold: #ffda84;
-  color: #edf3ff;
-  background: radial-gradient(ellipse at 85% 0, #263d62, transparent 56%), #121d30;
-  border-color: var(--board-line);
-  box-shadow: 0 12px 30px #121d3030;
-  min-width: 0;
-}
-.overall-head h2 { color: #f7f9ff; font-size: clamp(1.35rem, 3vw, 2rem); }
+.overall-board.round-panel { border: var(--memphis-border); box-shadow: var(--memphis-shadow); min-width: 0; }
+.overall-head h2 { color: var(--ink); font-size: clamp(24px, 3vw, 32px); font-weight: 900; }
 .overall-head .overall-status {
   display: flex;
   align-items: center;
   gap: .45rem;
   margin: 0 0 .32rem;
-  color: var(--board-gold);
+  color: var(--good);
   font-size: .78rem;
   font-weight: 700;
 }
@@ -104,36 +96,36 @@ const formatPoints = (cents: number) => formatter.format(cents / 100)
   background: currentColor;
   animation: overall-live 2200ms ease-out infinite;
 }
-.overall-board .round-table-scroll { border: 1px solid var(--board-line); border-radius: 10px; }
+.overall-board .round-table-scroll { border: var(--memphis-border); }
 .overall-board .overall-table { min-width: max-content; }
 .overall-board .overall-table :is(th, td) {
   padding: .6rem clamp(.55rem, 1.4vw, 1rem);
-  border-color: var(--board-line);
+  border-color: var(--line);
   white-space: nowrap;
 }
-.overall-table thead { color: #b7c8e3; background: #10192bb3; font-size: .85rem; }
+.overall-table thead { color: #000; background: var(--color-honey); font-size: .85rem; }
 .stage-column-song { display: block; max-width: 10rem; margin-inline-start: auto; font-size: .72rem; white-space: normal; overflow-wrap: anywhere; }
 .overall-table :is(th, td):nth-child(n + 3) { min-width: 4.5rem; text-align: right; }
 .overall-table th[scope="row"] { font-weight: 650; }
-.overall-table .overall-total { position: sticky; inset-inline-end: 0; background: #253044; color: var(--board-gold); }
-.overall-table thead .overall-total { background: #222c3d; }
-.overall-leader .overall-total { background: #333642; }
+.overall-table .overall-total { position: sticky; inset-inline-end: 0; background: var(--color-electric-blue); color: #000; border-inline-start: var(--memphis-border); }
+.overall-table thead .overall-total { background: var(--color-coral); }
+.overall-leader .overall-total { background: var(--color-honey); }
 .overall-total strong { font-size: clamp(1.35rem, 3.2vw, 1.85rem); line-height: 1.1; }
-.overall-leader { background: linear-gradient(90deg, #ffda8419, transparent 55%); }
+.overall-leader { background: var(--accent-soft); }
 .overall-points, .overall-rank { display: inline-block; font-variant-numeric: tabular-nums; animation: overall-land 630ms ease-out both; }
-.overall-rank { padding: .16rem .38rem; min-width: 1.8rem; border-radius: 5px; background: #93aed822; text-align: center; }
-.overall-rank[data-rank="1"] { background: var(--board-gold); color: #272018; font-weight: 850; }
-.overall-pending, .overall-note { color: #b7c8e3; }
+.overall-rank { padding: .16rem .38rem; min-width: 1.8rem; background: var(--surface-muted); text-align: center; }
+.overall-rank[data-rank="1"] { background: var(--color-honey); color: #000; font-weight: 900; }
+.overall-pending, .overall-note { color: var(--ink-muted); }
 .overall-note { margin: .55rem 0 0; font-size: .83rem; }
 .overall-order-move { transition: transform 620ms cubic-bezier(.2, .75, .2, 1); }
 @keyframes overall-land {
-  from { opacity: .45; transform: translateY(3px) scale(.93); text-shadow: 0 0 14px #ffda84; }
+  from { opacity: .45; transform: translateY(3px) scale(.93); }
   55% { opacity: 1; transform: scale(1.08); }
   to { transform: none; }
 }
 @keyframes overall-live {
-  from { box-shadow: 0 0 0 0 #ffda8477; }
-  75%, to { box-shadow: 0 0 0 7px #ffda8400; }
+  from { box-shadow: 0 0 0 0 var(--color-mint); }
+  75%, to { box-shadow: 0 0 0 6px transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
   .overall-status.is-live::before, .overall-points, .overall-rank { animation: none; }
