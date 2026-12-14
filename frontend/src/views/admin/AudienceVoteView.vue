@@ -256,7 +256,7 @@
         <t-empty v-else description="发布后，选手端将显示待揭晓的名次。" />
       </t-card>
       <AudienceStageControl v-else-if="resultSection === 'stage'" :key="currentRoundId"
-        :round-id="currentRoundId" :stage="revealState?.stage" :rankings="store.audienceRankings"
+        :round-id="currentRoundId" :stages="revealState?.stages ?? []" :rankings="store.audienceRankings"
         :theme="revealState?.stageTheme" :publish-allowed="props.publishAllowed"
         :released="released" :disabled="!canOperate || !props.publishAllowed"
         @update="applyStageUpdate" @refresh="refreshReveal(currentRoundId)" />
@@ -378,7 +378,7 @@ let revealRequest = 0
 
 function applyStageUpdate(state: AudienceRevealState) {
   const current = revealState.value?.stage
-  if (current && state.stage && state.stage.revealedCount !== 0 &&
+  if (current && state.stage?.id === current.id && state.stage.revealedCount !== 0 &&
       current.revealedCount > state.stage.revealedCount) return
   revealRequest++
   revealState.value = state

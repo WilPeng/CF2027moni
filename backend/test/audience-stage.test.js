@@ -5,7 +5,7 @@ const { test } = require('node:test')
 const binary = process.env.SF_TEST_MONGOD_BINARY
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2cAAAAASUVORK5CYII=', 'base64')
 
-test('audience stage reveals one non-safe-team member at a time without leaking later outcomes', {
+test('a round supports multiple audience stages with editable casts and isolated reveal progress', {
   skip: !binary,
   timeout: 45_000
 }, async t => {
@@ -54,6 +54,9 @@ test('audience stage reveals one non-safe-team member at a time without leaking 
   })))
   await getCollection('SafeTeam').insertOne({ round: 1, teamId: 'safe', teamName: 'Safe' })
   await getCollection('RoundTeamMember').insertOne({ roundId, teamId: 'safe', playerId: 'carol' })
+  await getCollection('RoundTeam').insertMany([
+    { id: 'team', roundId, name: 'Team' }, { id: 'safe', roundId, name: 'Safe' }
+  ])
   const rankings = [
     { playerId: 'alice', playerName: 'Alice', teamId: 'team', votes: 20, rank: 1 },
     { playerId: 'carol', playerName: 'Carol', teamId: 'safe', votes: 17, rank: 2 },
@@ -88,34 +91,36 @@ test('audience stage reveals one non-safe-team member at a time without leaking 
   assert.equal(beforeOpen.stage, undefined)
   await request(previewPath, { ...player, status: 403 })
   const preview = await request(previewPath, admin)
-  assert.deepEqual(preview.map(row => row.playerId), ['alice', 'bob'])
+  assert.deepEqual(preview.map(row => [row.playerId, row.teamId, row.teamName]), [
+    ['alice', 'team', 'Team'], ['carol', 'safe', 'Safe'], ['bob', 'team', 'Team']
+  ])
   assert.ok(preview[0].portraitVersion)
   assert.equal(preview[1].portraitVersion, null)
 
   const open = {
     action: 'open',
+    stageId: 'stage-1',
+    title: 'Team',
     players: [
       { playerId: 'bob', outcome: 'safe' },
       { playerId: 'alice', outcome: 'farewell' }
     ]
   }
   await operation(player, open, 403)
-  await operation(admin, {
-    action: 'open',
-    players: [
-      { playerId: 'alice', outcome: 'farewell' },
-      { playerId: 'bob', outcome: 'safe' },
-      { playerId: 'carol', outcome: 'safe' }
-    ]
-  }, 409)
+  await operation(admin, { ...open, players: [] }, 400)
+  await operation(admin, { ...open, players: [open.players[0], open.players[0]] }, 400)
+  await operation(admin, { ...open, players: [{ playerId: 'outsider', outcome: 'safe' }] }, 400)
   const published = await operation(admin, open)
+  assert.equal(published.stage.title, 'Team')
   assert.deepEqual(published.stage.players.map(row => row.playerId), ['bob', 'alice'])
+  assert.equal((await operation(admin, open)).stages.length, 1)
+  await operation(admin, { ...open, stageId: 'stage-2' }, 409)
   const live = await request(publicView, player)
   assert.equal(live.stage.revealedCount, 0)
   assert.equal(live.stage.players.length, 2)
   assert.ok(live.stage.players.every(row => Object.keys(row).length === 0))
   assert.deepEqual(live.rows, [{ rank: 1 }, { rank: 2 }, { rank: 3 }])
-  assert.equal((await request(portraitPath, player)).image, `data:image/png;base64,${png.toString('base64')}`)
+  assert.equal(await request(portraitPath, player), null)
   await release(409)
   await operation(admin, { action: 'next', index: 1 }, 409)
 
@@ -136,6 +141,7 @@ test('audience stage reveals one non-safe-team member at a time without leaking 
   assert.equal(afterFirst.stage.players[0].outcome, 'farewell')
   assert.equal(Object.hasOwn(afterFirst.stage.players[1], 'playerId'), false)
   assert.equal(Object.hasOwn(afterFirst.stage.players[1], 'outcome'), false)
+  assert.equal((await request(portraitPath, player)).image, `data:image/png;base64,${png.toString('base64')}`)
 
   // 已揭晓的选手不能改顺序或改结果。
   await operation(admin, {
@@ -146,11 +152,47 @@ test('audience stage reveals one non-safe-team member at a time without leaking 
     ]
   }, 409)
 
-  await operation(admin, { action: 'next', index: 1 })
+  await operation(admin, {
+    action: 'next', stageId: 'stage-1', index: 1,
+    players: [{ playerId: 'alice', outcome: 'farewell' }, { playerId: 'carol', outcome: 'safe' }]
+  })
+  const second = await operation(admin, {
+    action: 'open', stageId: 'stage-2', title: '个人揭晓',
+    players: [{ playerId: 'bob', outcome: 'danger' }]
+  })
+  assert.equal(second.stage.id, 'stage-2')
+  assert.equal(second.stages[0].players[1].playerId, 'carol')
+  await operation(admin, { ...click, stageId: 'stage-1' }, 409)
+  await release(409)
+  const roundView = await request(publicView, player)
+  assert.deepEqual(roundView.stages.map(stage => [stage.title, stage.revealedCount]), [['Team', 2], ['个人揭晓', 0]])
+  assert.deepEqual(roundView.stages[1].players, [{}])
+  await operation(admin, { ...click, stageId: 'stage-2' })
   await release()
   const complete = await request(publicView, player)
   assert.equal(complete.released, true)
-  assert.equal(complete.stage.players[1].playerId, 'bob')
-  assert.equal(complete.stage.players[1].outcome, 'safe')
+  assert.equal(complete.stage.players[0].playerId, 'bob')
+  assert.equal(complete.stage.players[0].outcome, 'danger')
+  assert.equal(complete.stages[0].players[1].outcome, 'safe')
   assert.equal(await getCollection('Elimination').countDocuments({}), 0)
+
+  const legacyRoundId = 'legacy-round'
+  await getCollection('Round').insertOne({ id: legacyRoundId, index: 2, seasonId: season.id })
+  await getCollection('AudienceVoteSession').insertOne({
+    id: 'legacy-session', roundId: legacyRoundId,
+    reveal: { rankings, cells: {}, groups: [], stage: {
+      revealedCount: 1, players: [{ playerId: 'alice', playerName: 'Alice', outcome: 'safe' }]
+    } }
+  })
+  const legacyView = await request(`${base}/reveal?roundId=round-2`, player)
+  assert.equal(legacyView.stages[0].title, '第 1 场')
+  assert.equal(legacyView.stage.players[0].outcome, 'safe')
+  const migrated = await request(`${base}/reveal/stage`, {
+    ...admin, method: 'POST', body: {
+      roundId: legacyRoundId, action: 'open', stageId: 'stage-2',
+      playerIds: ['bob'], farewellIds: ['bob']
+    }
+  })
+  assert.deepEqual(migrated.stages.map(stage => stage.revealedCount), [1, 0])
+  assert.equal(migrated.stages[1].players[0].outcome, 'farewell')
 })

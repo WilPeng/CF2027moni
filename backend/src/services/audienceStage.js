@@ -1,5 +1,4 @@
 const { getCollection } = require('../config/db')
-const { roundSafety } = require('./eliminationService')
 
 const STAGE_OUTCOMES = ['safe', 'danger', 'farewell']
 const STAGE_THEME_DEFAULT = { background: '#100a18', safe: '#612981', danger: '#b7791f', farewell: '#c44a39' }
@@ -33,16 +32,17 @@ async function stagePlayers(gameId, players) {
   }))
 }
 
-async function eligibleStagePlayers(round, rankings) {
-  const { playerIds, teams } = await roundSafety(round)
-  const safeTeamIds = new Set(teams.map(team => team.teamId))
-  return rankings.filter(row => !playerIds.has(row.playerId) && !safeTeamIds.has(row.teamId))
-    .map(row => ({ playerId: row.playerId, playerName: row.playerName || '未命名选手' }))
-    .sort((a, b) => a.playerId.localeCompare(b.playerId))
+function stageRoster(rankings) {
+  return new Map(rankings.map(row => [row.playerId, {
+    playerId: row.playerId,
+    playerName: row.playerName || '未命名选手',
+    teamId: row.teamId ?? null,
+    teamName: row.teamName ?? null
+  }]))
 }
 
 function normalizeStageEntries(value, roster) {
-  if (!Array.isArray(value) || value.length !== roster.size) return null
+  if (!Array.isArray(value) || !value.length || value.length > roster.size) return null
   const seen = new Set()
   const entries = []
   for (const item of value) {
@@ -56,17 +56,28 @@ function normalizeStageEntries(value, roster) {
   return entries
 }
 
-async function visibleStage(gameId, stage, admin = false) {
-  if (!stage) return undefined
-  const players = await stagePlayers(gameId, stage.players)
-  return {
-    revealedCount: stage.revealedCount,
-    players: players.map((player, index) => {
-      const revealed = index < stage.revealedCount
-      if (!revealed && !admin) return {}
-      return { ...player, outcome: stage.players[index].outcome }
-    })
+function readAudienceStages(progress) {
+  if (Array.isArray(progress?.stages)) return progress.stages
+  return progress?.stage ? [{ ...progress.stage, id: 'stage-1', title: '第 1 场' }] : []
+}
+
+async function visibleStages(gameId, stages, admin) {
+  const cast = new Map()
+  for (const stage of stages) {
+    const visible = admin ? stage.players : stage.players.slice(0, stage.revealedCount)
+    for (const player of visible) cast.set(player.playerId, player)
   }
+  const players = await stagePlayers(gameId, [...cast.values()])
+  const portraits = new Map(players.map(player => [player.playerId, player.portraitVersion]))
+  return stages.map(stage => ({
+    id: stage.id,
+    title: stage.title,
+    revealedCount: stage.revealedCount,
+    players: stage.players.map(({ playerId, playerName, outcome }, index) =>
+      admin || index < stage.revealedCount
+        ? { playerId, playerName, outcome, portraitVersion: portraits.get(playerId) ?? null }
+        : {})
+  }))
 }
 
 module.exports = {
@@ -75,7 +86,8 @@ module.exports = {
   normalizeStageTheme,
   portraitKey,
   stagePlayers,
-  eligibleStagePlayers,
+  stageRoster,
   normalizeStageEntries,
-  visibleStage
+  readAudienceStages,
+  visibleStages
 }

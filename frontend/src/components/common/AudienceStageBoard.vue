@@ -5,7 +5,7 @@
       <header class="stage-header">
         <div>
           <p>{{ preview ? '后台预览' : state.revealedCount === state.players.length ? '揭晓完成' : '现场揭晓' }}</p>
-          <h2>喜爱度揭晓舞台</h2>
+          <h2>{{ state.title || '喜爱度揭晓舞台' }}</h2>
         </div>
         <div class="stage-buttons">
           <slot />
@@ -99,14 +99,14 @@ function outcomeLabel(outcome?: AudienceStageOutcome) {
   return '安全'
 }
 
-watch(() => props.state.revealedCount, (count, previous) => {
-  if (previous === undefined) return
-  if (count < previous) {
+watch(() => [props.state.id, props.state.revealedCount] as const, ([id, count], [previousId, previous]) => {
+  if (id !== previousId || count < previous) {
     for (const timer of settleTimers.values()) window.clearTimeout(timer)
     settleTimers.clear()
     settledIndices.value.clear()
     baselineCount.value = Math.max(0, count)
     animatedIndex.value = -1
+    if (viewport.value) viewport.value.scrollLeft = 0
     return
   }
   for (let index = previous; index < count; index += 1) {

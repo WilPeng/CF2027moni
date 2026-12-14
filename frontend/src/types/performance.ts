@@ -415,6 +415,7 @@ export interface AudienceRevealState {
   rows: AudienceRevealRow[]
   groups: { ranks: number[]; names: string[] }[]
   stage?: AudienceStageState
+  stages?: AudienceStageState[]
   stageTheme?: AudienceStageTheme
 }
 
@@ -430,7 +431,16 @@ export interface AudienceStageEntry {
   outcome: AudienceStageOutcome
 }
 
+export interface AudienceStageCandidate {
+  playerId: string
+  playerName: string
+  teamId: string | null
+  teamName: string | null
+}
+
 export interface AudienceStageState {
+  id: string
+  title: string
   players: AudienceStagePlayer[]
   revealedCount: number
 }

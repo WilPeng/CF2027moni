@@ -1,21 +1,55 @@
 <template>
   <div class="stage-control">
+    <RoundSections v-if="stageSections.length > 1" :model-value="stage?.id ?? 'new'"
+      :sections="stageSections" label="舞台场次" @update:model-value="selectedId = $event" />
     <AudienceStageBoard v-if="stage" :state="stage" :round-id="roundId" :theme="themeDraft">
-      <t-button v-if="nextPlayer" theme="primary" :loading="busy" @click="publishNext">
+      <t-button v-if="isCurrent && nextPlayer && !released" theme="primary" :loading="busy"
+        :disabled="disabled || draft.length <= revealedCount" @click="publishNext">
         公布下一位
       </t-button>
-      <t-button v-if="!released && revealedCount > 0" variant="outline" :disabled="busy"
+      <t-button v-if="isCurrent && !released && revealedCount > 0" variant="outline" :disabled="busy"
         @click="resetOpen = true">
         重新揭晓
       </t-button>
     </AudienceStageBoard>
 
-    <template v-if="!released">
+    <template v-if="!released && (!stage || (isCurrent && nextPlayer))">
       <p v-if="!publishAllowed" class="stage-note">公布公演总榜后即可开启舞台。</p>
       <t-loading v-else-if="loading" text="正在读取上台名单…" />
-      <template v-else-if="draft.length">
-        <AudienceStageBoard v-if="!stage" :state="preview" :round-id="roundId" preview :theme="themeDraft" />
+      <template v-else-if="candidates.length">
         <div class="stage-config">
+          <label v-if="!stage" class="stage-title-field">
+            舞台名称
+            <input v-model="title" maxlength="80" :placeholder="defaultTitle" :disabled="busy" />
+          </label>
+          <fieldset class="stage-cast" :disabled="busy || disabled">
+            <legend>上台选手 · 已选 {{ draft.length }} 人</legend>
+            <div class="stage-cast-actions">
+              <label>
+                按团筛选
+                <select v-model="teamFilter">
+                  <option value="">全部选手</option>
+                  <option v-for="[key, label] in teams" :key="key" :value="key">{{ label }}</option>
+                </select>
+              </label>
+              <t-button v-if="teamFilter" size="small" variant="outline" :disabled="!groupHasUnselected"
+                @click="addTeam">整团加入</t-button>
+              <t-button v-if="teamFilter" size="small" variant="text" :disabled="!groupHasRemovable"
+                @click="removeTeam">移除该团待揭晓选手</t-button>
+              <t-button size="small" variant="text" @click="refresh">刷新名单</t-button>
+            </div>
+            <div class="stage-cast-list">
+              <label v-for="player in visibleCandidates" :key="player.playerId">
+                <input type="checkbox" :checked="selectedPlayers.has(player.playerId)"
+                  :disabled="lockedPlayers.has(player.playerId)" @change="togglePlayer(player)" />
+                <span>{{ player.playerName }}<small>{{ player.teamName || '未组队' }}</small></span>
+              </label>
+            </div>
+          </fieldset>
+          <p v-if="!draft.length" class="stage-note">勾选选手后可设置揭晓顺序与结果。</p>
+        </div>
+        <AudienceStageBoard v-if="!stage && draft.length" :state="preview" :round-id="roundId" preview :theme="themeDraft" />
+        <div v-if="draft.length" class="stage-config">
           <div class="stage-config-head">
             <div class="stage-config-title">
               <h3>揭晓顺序与结果</h3>
@@ -69,25 +103,24 @@
             </t-button>
             <template v-else>
               <t-button theme="primary" :disabled="disabled || busy || !dirty" @click="saveOrder">
-                保存顺序与结果
+                保存名单、顺序与结果
               </t-button>
               <span class="stage-order-note">已揭晓的选手不能移动或修改。</span>
             </template>
-            <t-button variant="outline" :disabled="busy" @click="refresh">刷新名单</t-button>
           </div>
         </div>
       </template>
       <template v-else>
-        <p v-if="!error">本轮没有安全团以外的上台选手。</p>
+        <p v-if="!error">本轮暂无可选的上台选手。</p>
         <t-button v-if="publishAllowed" variant="outline" @click="refresh">刷新名单</t-button>
       </template>
     </template>
-    <p v-else>本轮喜爱度已完成揭晓。</p>
+    <p v-else-if="released && !stage">本轮喜爱度已完成揭晓。</p>
     <p v-if="error" class="stage-error" role="alert">{{ error }}</p>
 
     <t-dialog v-model:visible="confirmOpen" header="开启舞台揭晓"
       :confirm-btn="{ content: '开启舞台', loading: busy, disabled }" @confirm="open">
-      <p>开启后，舞台会先显示 {{ draft.length }} 张背面卡片，再按下面的顺序逐位揭晓。</p>
+      <p>「{{ title.trim() || defaultTitle }}」会先显示 {{ draft.length }} 张背面卡片，再按设定顺序逐位揭晓。</p>
       <p>每位选手揭晓后显示「安全」「危险」或「暂别舞台」。这里设置的是大屏文案，正式淘汰仍在淘汰工作台处理。</p>
     </t-dialog>
     <t-dialog v-model:visible="resetOpen" header="重新揭晓"
@@ -102,12 +135,14 @@
 import { computed, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import AudienceStageBoard from '../common/AudienceStageBoard.vue'
+import RoundSections from '../common/RoundSections.vue'
 import {
   DEFAULT_STAGE_THEME, getAudienceStagePreview, runAudienceStage, saveAudienceStageTheme
 } from '../../services/audienceStageService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import type {
-  AudienceRevealState, AudienceStageOutcome, AudienceStageState, AudienceStageTheme, AudienceVoteRankingItem
+  AudienceRevealState, AudienceStageCandidate, AudienceStageOutcome, AudienceStageState, AudienceStageTheme,
+  AudienceVoteRankingItem
 } from '../../types/performance'
 
 type StageOutcome = AudienceStageOutcome
@@ -119,7 +154,7 @@ interface DraftEntry {
 
 const props = defineProps<{
   roundId: string
-  stage?: AudienceStageState
+  stages: AudienceStageState[]
   rankings: AudienceVoteRankingItem[]
   theme?: AudienceStageTheme
   publishAllowed: boolean
@@ -127,26 +162,57 @@ const props = defineProps<{
   disabled: boolean
 }>()
 const emit = defineEmits<{ update: [state: AudienceRevealState]; refresh: [] }>()
+const selectedId = ref<string | null>(null)
+const title = ref('')
+const teamFilter = ref('')
+const candidates = ref<AudienceStageCandidate[]>([])
 const draft = ref<DraftEntry[]>([])
 const confirmOpen = ref(false)
 const resetOpen = ref(false)
 const busy = ref(false)
 const loading = ref(false)
 const error = ref('')
-const revealedCount = computed(() => props.stage?.revealedCount ?? 0)
-const nextPlayer = computed(() => props.stage?.players[props.stage.revealedCount])
+const latestStage = computed(() => props.stages[props.stages.length - 1])
+const latestLive = computed(() => Boolean(latestStage.value &&
+  latestStage.value.revealedCount < latestStage.value.players.length))
+const stage = computed(() => selectedId.value === 'new' && !latestLive.value
+  ? undefined
+  : props.stages.find(item => item.id === selectedId.value) ?? latestStage.value)
+const stageSections = computed(() => [
+  ...props.stages.map(item => ({ key: item.id, label: item.title })),
+  ...(!props.released && !latestLive.value ? [{ key: 'new', label: '新增舞台' }] : [])
+])
+const isCurrent = computed(() => stage.value?.id === latestStage.value?.id)
+const nextStageId = computed(() => `stage-${props.stages.length + 1}`)
+const defaultTitle = computed(() => `第 ${props.stages.length + 1} 场`)
+const revealedCount = computed(() => stage.value?.revealedCount ?? 0)
+const nextPlayer = computed(() => stage.value?.players[revealedCount.value])
+const selectedPlayers = computed(() => new Set(draft.value.map(entry => entry.playerId)))
+const lockedPlayers = computed(() => new Set(stage.value?.players.slice(0, revealedCount.value).map(player => player.playerId)))
+const teamKey = (player: AudienceStageCandidate) => player.teamId ? `team:${player.teamId}` : 'ungrouped'
+const teams = computed(() => [...new Map(candidates.value.map(player => [
+  teamKey(player), player.teamName || (player.teamId ? '未命名队伍' : '未组队')
+])).entries()].sort((left, right) => left[1].localeCompare(right[1], 'zh-CN')))
+const visibleCandidates = computed(() => teamFilter.value
+  ? candidates.value.filter(player => teamKey(player) === teamFilter.value)
+  : candidates.value)
+const groupHasUnselected = computed(() => visibleCandidates.value.some(player => !selectedPlayers.value.has(player.playerId)))
+const groupHasRemovable = computed(() => visibleCandidates.value.some(player =>
+  selectedPlayers.value.has(player.playerId) && !lockedPlayers.value.has(player.playerId)))
 const preview = computed<AudienceStageState>(() => ({
+  id: nextStageId.value,
+  title: title.value.trim() || defaultTitle.value,
   revealedCount: 0,
   players: draft.value.map(entry => ({
     playerId: entry.playerId, playerName: entry.playerName, portraitVersion: null
   }))
 }))
-const stageSignature = computed(() => props.stage
-  ? JSON.stringify([props.stage.revealedCount, props.stage.players.map(player => [player.playerId, player.outcome])])
+const stageSignature = computed(() => stage.value
+  ? JSON.stringify([stage.value.id, stage.value.revealedCount, stage.value.players.map(player => [player.playerId, player.outcome])])
   : '')
 const dirty = computed(() => {
-  if (!props.stage) return false
-  const current = props.stage.players
+  if (!stage.value) return false
+  const current = stage.value.players
   return current.length !== draft.value.length || draft.value.some((entry, index) =>
     entry.playerId !== current[index]?.playerId || entry.outcome !== (current[index]?.outcome ?? 'safe'))
 })
@@ -180,28 +246,25 @@ function applyStage(stage: AudienceStageState) {
 }
 
 watch(stageSignature, () => {
-  if (props.stage) {
-    loading.value = false
-    applyStage(props.stage)
+  if (stage.value) {
+    applyStage(stage.value)
   } else {
     draft.value = []
+    title.value = ''
+    teamFilter.value = ''
   }
 }, { immediate: true })
 
 async function refresh() {
   const sequence = ++request
-  if (props.stage || props.released || !props.publishAllowed) return
-  loading.value = true
+  if (props.released || !props.publishAllowed) return
+  loading.value = !candidates.value.length
   error.value = ''
   try {
     const roster = await getAudienceStagePreview(props.roundId)
     if (sequence !== request) return
-    const previous = new Map(draft.value.map(entry => [entry.playerId, entry.outcome]))
-    draft.value = roster.map(player => ({
-      playerId: player.playerId || '',
-      playerName: player.playerName || '未命名选手',
-      outcome: previous.get(player.playerId || '') ?? 'safe'
-    }))
+    candidates.value = roster
+    if (teamFilter.value && !teams.value.some(([key]) => key === teamFilter.value)) teamFilter.value = ''
   } catch (reason) {
     if (sequence === request) error.value = reason instanceof Error ? reason.message : '读取上台名单失败'
   } finally {
@@ -209,19 +272,48 @@ async function refresh() {
   }
 }
 
+function addPlayers(players: AudienceStageCandidate[]) {
+  draft.value = draft.value.concat(players.filter(player => !selectedPlayers.value.has(player.playerId))
+    .map(({ playerId, playerName }) => ({ playerId, playerName, outcome: 'safe' as const })))
+}
+
+function togglePlayer(player: AudienceStageCandidate) {
+  if (lockedPlayers.value.has(player.playerId)) return
+  if (selectedPlayers.value.has(player.playerId)) {
+    draft.value = draft.value.filter(entry => entry.playerId !== player.playerId)
+  } else {
+    addPlayers([player])
+  }
+}
+
+function addTeam() {
+  if (!stage.value && !title.value.trim() && !draft.value.length && visibleCandidates.value[0]?.teamName) {
+    title.value = visibleCandidates.value[0].teamName.slice(0, 80)
+  }
+  addPlayers(visibleCandidates.value)
+}
+
+function removeTeam() {
+  const removable = new Set(visibleCandidates.value.filter(player => !lockedPlayers.value.has(player.playerId))
+    .map(player => player.playerId))
+  draft.value = draft.value.filter(entry => !removable.has(entry.playerId))
+}
+
 function stageEntries() {
   return draft.value.map(({ playerId, outcome }) => ({ playerId, outcome }))
 }
 
-async function run(operation: Parameters<typeof runAudienceStage>[1]) {
+async function run(operation: Parameters<typeof runAudienceStage>[2], stageId: string) {
   if (busy.value) return
   busy.value = true
   error.value = ''
   try {
-    emit('update', await runAudienceStage(props.roundId, operation))
+    const state = await runAudienceStage(props.roundId, stageId, operation)
+    if (operation.action === 'open') selectedId.value = stageId
+    emit('update', state)
     confirmOpen.value = false
     resetOpen.value = false
-    if (operation.action === 'configure') MessagePlugin.success('揭晓顺序与结果已保存')
+    if (operation.action === 'configure') MessagePlugin.success('舞台名单与揭晓设置已保存')
     if (operation.action === 'reset') MessagePlugin.success('已重置揭晓进度')
   } catch (reason) {
     confirmOpen.value = false
@@ -292,48 +384,49 @@ function sortByPopularity() {
 }
 
 async function open() {
-  if (props.disabled || props.stage || !draft.value.length) return
+  if (props.disabled || stage.value || latestLive.value || !draft.value.length) return
   if (!await persistTheme()) return
-  await run({ action: 'open', players: stageEntries() })
+  await run({ action: 'open', title: title.value, players: stageEntries() }, nextStageId.value)
 }
 
 function saveOrder() {
-  if (!props.stage || !dirty.value || props.disabled) return
-  void run({ action: 'configure', players: stageEntries() })
+  if (!stage.value || !isCurrent.value || !dirty.value || props.disabled) return
+  void run({ action: 'configure', players: stageEntries() }, stage.value.id)
 }
 
 function resetReveal() {
-  if (!props.stage || props.stage.revealedCount === 0 || props.released) return
-  void run({ action: 'reset' })
+  if (!stage.value || !isCurrent.value || stage.value.revealedCount === 0 || props.released) return
+  void run({ action: 'reset' }, stage.value.id)
 }
 
 async function publishNext() {
-  if (!props.stage || !nextPlayer.value || busy.value) return
+  const current = stage.value
+  if (!current || !isCurrent.value || !nextPlayer.value || busy.value || draft.value.length <= revealedCount.value) return
   if (!await persistTheme()) return
-  const index = props.stage.revealedCount
-  if (!dirty.value) return run({ action: 'next', index })
-  busy.value = true
-  error.value = ''
-  try {
-    emit('update', await runAudienceStage(props.roundId, { action: 'configure', players: stageEntries() }))
-  } catch (reason) {
-    emit('refresh')
-    error.value = reason instanceof Error ? reason.message : '保存顺序与结果失败'
-    busy.value = false
-    return
-  }
-  busy.value = false
-  await run({ action: 'next', index })
+  await run({ action: 'next', index: current.revealedCount, players: dirty.value ? stageEntries() : undefined }, current.id)
 }
 
 watch(() => props.publishAllowed, refresh, { immediate: true })
-useSfRefresh(refresh, /\/(?:audience-vote\/(?:reveal-portrait|generate)|performance\/safe-teams)(?:\/|\?|$)/)
+useSfRefresh(refresh, /\/audience-vote\/generate(?:\/|\?|$)/)
 </script>
 
 <style scoped>
 .stage-control { display: grid; min-width: 0; gap: 12px; }
 .stage-note { margin: 0; }
 .stage-config { max-width: 720px; padding-block: 4px; }
+.stage-title-field, .stage-cast-actions label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.stage-title-field input, .stage-cast select {
+  padding: 6px 8px;
+  background: var(--td-bg-color-container);
+  color: inherit;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 6px;
+}
+.stage-cast { min-width: 0; margin: 8px 0; padding: 10px; border: 1px solid var(--td-component-stroke); border-radius: 8px; }
+.stage-cast-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.stage-cast-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 6px; max-height: 220px; overflow-y: auto; }
+.stage-cast-list label { display: flex; align-items: center; gap: 8px; padding: 4px; cursor: pointer; }
+.stage-cast-list small { display: block; color: var(--td-text-color-secondary); }
 .stage-config-head h3 { margin: 0; font-size: 15px; }
 .stage-config-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .stage-config-head p { margin: 6px 0 12px; color: var(--td-text-color-secondary); font-size: 13px; }

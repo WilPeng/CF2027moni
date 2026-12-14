@@ -1,6 +1,6 @@
 import { doRequest } from './api'
 import type {
-  AudienceRevealState, AudienceStageEntry, AudienceStagePlayer, AudienceStageTheme
+  AudienceRevealState, AudienceStageCandidate, AudienceStageEntry, AudienceStageTheme
 } from '../types/performance'
 
 const revealPath = '/audience-vote/reveal'
@@ -14,7 +14,7 @@ export const DEFAULT_STAGE_THEME: AudienceStageTheme = {
 }
 
 export function getAudienceStagePreview(roundId: string) {
-  return doRequest<AudienceStagePlayer[]>(`${revealPath}/stage-preview?roundId=${encodeURIComponent(roundId)}`)
+  return doRequest<AudienceStageCandidate[]>(`${revealPath}/stage-preview?roundId=${encodeURIComponent(roundId)}`)
 }
 
 export function saveAudienceStageTheme(roundId: string, theme: AudienceStageTheme) {
@@ -23,14 +23,14 @@ export function saveAudienceStageTheme(roundId: string, theme: AudienceStageThem
   })
 }
 
-export function runAudienceStage(roundId: string, operation:
-  | { action: 'open'; players: AudienceStageEntry[] }
+export function runAudienceStage(roundId: string, stageId: string, operation:
+  | { action: 'open'; title: string; players: AudienceStageEntry[] }
   | { action: 'configure'; players: AudienceStageEntry[] }
-  | { action: 'next'; index: number }
+  | { action: 'next'; index: number; players?: AudienceStageEntry[] }
   | { action: 'reset' }
 ) {
   return doRequest<AudienceRevealState>(`${revealPath}/stage`, {
-    method: 'POST', body: JSON.stringify({ roundId, ...operation })
+    method: 'POST', body: JSON.stringify({ roundId, stageId, ...operation })
   })
 }
 

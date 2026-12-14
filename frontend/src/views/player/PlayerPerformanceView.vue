@@ -99,8 +99,11 @@
     </section>
 
     <section v-else-if="resultSection === 'audience-stage'" class="result-content" aria-label="舞台揭晓">
-      <AudienceStageBoard v-if="audienceReveal?.stage" :key="roundId" :round-id="roundId"
-        :state="audienceReveal.stage" :theme="audienceReveal.stageTheme" />
+      <RoundSections v-if="audienceStages.length > 1 && viewedAudienceStage"
+        :model-value="viewedAudienceStage.id" :sections="audienceStageSections" label="舞台场次"
+        @update:model-value="viewedAudienceStageId = $event" />
+      <AudienceStageBoard v-if="viewedAudienceStage" :key="roundId" :round-id="roundId"
+        :state="viewedAudienceStage" :theme="audienceReveal?.stageTheme" />
     </section>
 
     <section v-else-if="resultSection === 'seats'" class="result-content" aria-label="大众评审席">
@@ -210,7 +213,7 @@ const resultSections = computed<{ key: ResultSection; label: string }[]>(() => [
   { key: 'personal', label: '我的舞台' },
   { key: 'films', label: '公演小片' },
   ...(!showFormat.value && showSeats.value ? [{ key: 'seats' as const, label: '大众评审席' }] : []),
-  ...(audienceReveal.value?.stage ? [{ key: 'audience-stage' as const, label: '舞台揭晓' }] : []),
+  ...(audienceStages.value.length ? [{ key: 'audience-stage' as const, label: '舞台揭晓' }] : []),
   ...(audienceReveal.value?.rows.length ? [{ key: 'audience' as const, label: '喜爱度结果' }] : []),
   { key: 'rules', label: '评分机制' }
 ])
@@ -347,6 +350,11 @@ function loadSeatDetail(seatNumber: number) {
 }
 
 const audienceReveal = ref<AudienceRevealState | null>(null)
+const viewedAudienceStageId = ref<string | null>(null)
+const audienceStages = computed(() => audienceReveal.value?.stages ?? [])
+const audienceStageSections = computed(() => audienceStages.value.map(stage => ({ key: stage.id, label: stage.title })))
+const viewedAudienceStage = computed(() => audienceStages.value.find(stage => stage.id === viewedAudienceStageId.value) ??
+  audienceStages.value[audienceStages.value.length - 1])
 const dismissedAudienceGroups = ref<string[]>([])
 const myAudienceRanking = computed(() => {
   const state = audienceReveal.value
@@ -376,16 +384,20 @@ async function fetchAudienceReveal() {
   try {
     const state = await getAudienceReveal(round)
     if (audienceRequest === request && roundId.value === round) {
-      const firstStageView = !audienceReveal.value?.stage && state.stage &&
-        state.stage.revealedCount < state.stage.players.length
+      const latestStage = state.stage
+      const isNewStage = latestStage?.id !== audienceReveal.value?.stage?.id
       audienceReveal.value = state
-      if (firstStageView) resultSection.value = 'audience-stage'
+      if (latestStage && isNewStage && latestStage.revealedCount < latestStage.players.length) {
+        viewedAudienceStageId.value = latestStage.id
+        resultSection.value = 'audience-stage'
+      }
     }
   } catch { /* ignore */ }
 }
 
 watch(roundId, () => {
   audienceReveal.value = null
+  viewedAudienceStageId.value = null
   dismissedAudienceGroups.value = []
   void fetchAudienceReveal()
 })

@@ -6,7 +6,7 @@ const { getCollection } = require('../config/db')
 const AudienceVoteSession = require('../models/AudienceVoteSession')
 const User = require('../models/User')
 const { roundIds } = require('../services/performanceMutation')
-const { portraitKey } = require('../services/audienceStage')
+const { portraitKey, readAudienceStages } = require('../services/audienceStage')
 const { MAX_STAGE_IMAGE_BYTES, stageImageData, stageImageType } = require('../services/teamStagePhotos')
 
 const upload = multer({
@@ -25,7 +25,8 @@ function createRevealPortraitRouter(resolveRound) {
       if (req.user.role !== 'admin') {
         const round = await resolveRound(req)
         const session = round && await AudienceVoteSession.findOne({ roundId: { $in: roundIds(round) } })
-        if (!session?.reveal?.stage?.players.some(player => player.playerId === req.params.playerId)) {
+        if (!readAudienceStages(session?.reveal).some(stage =>
+          stage.players.slice(0, stage.revealedCount).some(player => player.playerId === req.params.playerId))) {
           return res.json({ success: true, data: null })
         }
       }
