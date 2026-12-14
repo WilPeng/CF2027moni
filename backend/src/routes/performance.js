@@ -13,7 +13,7 @@ const TeamPerformance = require('../models/TeamPerformance')
 const PlayerPerformance = require('../models/PlayerPerformance')
 const { getCollection } = require('../config/db')
 const { roundIds, findShowFormat, canEditShowTeamRatingRules, showTeamRatingRules, lockShowRulesForStage, withRoundMutation, replaceRoundData } = require('../services/performanceMutation')
-const { hiddenTeamRatingPlayers, visibleFormatResults } = require('../services/performanceFormatReveal')
+const { settledShows, hiddenTeamRatingPlayers, visibleFormatResults } = require('../services/performanceFormatReveal')
 const { loadRehearsalFilms } = require('../services/rehearsalFilm')
 const { listRehearsalFilmLibrary } = require('../services/rehearsalFilmLibrary')
 const { readStagePhotoCast } = require('../services/stagePhotoRoster')
@@ -105,6 +105,11 @@ async function createPerformanceValue({ roundId, roundIndex, playerId, teamId, v
 
 function buildRoundFilter(round) {
   return { roundId: { $in: round ? roundIds(round) : [] } }
+}
+
+async function teamShowSettled(round) {
+  return Boolean(await TeamPerformance.findOne(buildRoundFilter(round))) ||
+    settledShows(await findShowFormat(round)).some(show => show.kind === 'team_show')
 }
 
 async function resultsReleased(round) {
@@ -1929,7 +1934,7 @@ router.post('/roll-rating', auth, async (req, res) => {
         })
       }
 
-      if (await TeamPerformance.findOne(buildRoundFilter(round))) {
+      if (await teamShowSettled(round)) {
         return res.status(409).json({ success: false, error: '本轮已结算，不能重新投掷评级', code: 'ALREADY_SETTLED' })
       }
       const result = rollPlayerRating(user, song)
@@ -2113,7 +2118,7 @@ router.post('/roll-rating-admin', auth, requireAdmin, async (req, res) => {
       const song = await Song.findOne({ id: ts.songId })
       if (!song) return res.status(400).json({ success: false, error: '歌曲不存在', code: 'SONG_NOT_FOUND' })
 
-      if (await TeamPerformance.findOne(buildRoundFilter(round))) {
+      if (await teamShowSettled(round)) {
         return res.status(409).json({ success: false, error: '本轮已结算，不能重新投掷评级', code: 'ALREADY_SETTLED' })
       }
       let pv = await PerformanceValue.findOne({ roundId: roundFilter, playerId })

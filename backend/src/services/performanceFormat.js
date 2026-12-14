@@ -172,8 +172,12 @@ function scoreStage(show, entry, context) {
     if (!scoringSong) return { ...identity, playerScore: null, stageRating: null, performanceValue: null }
     const random = purpose => stageRandom(context.seed, show.kind, entry.id, id, purpose)
     const performanceValue = Math.floor(random('performance') * 21) - 5
-    const rating = rollPlayerRating(player, scoringSong, () => random('rating'))
-    const score = calcPlayerScore(player, scoringSong, performanceValue, { ...rating, snapshot: rating }, { silent: true })
+    let rating = show.kind === 'team_show' ? context.teamShowRatings?.get(id) : undefined
+    if (!rating) {
+      const rolled = rollPlayerRating(player, scoringSong, () => random('rating'))
+      rating = { rating: rolled.rating, roll: rolled.roll, snapshot: rolled }
+    }
+    const score = calcPlayerScore(player, scoringSong, performanceValue, rating, { silent: true })
     const result = { ...identity, performanceValue, ...score }
     if (audienceVoting) {
       result.targetId = JSON.stringify([entry.id, id])

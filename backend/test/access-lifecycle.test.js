@@ -1486,7 +1486,7 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   resetFixtures()
   const roundId = 'safety-round'
   data.Season.push({ id: 'season', currentRound: 1, totalRounds: 2, currentStage: 'preparation' })
-  data.Round.push({ id: roundId, seasonId: 'season', index: 1, teamCount: 6 })
+  data.Round.push({ id: roundId, seasonId: 'season', index: 1, teamCount: 6, trainingReleased: true })
   const teamIds = ['a', 'b', 'c', 'd', 'e', 'f']
   for (const [index, teamId] of teamIds.entries()) {
     const playerId = teamId === 'a' ? 'player' : 'player-' + teamId
@@ -1550,6 +1550,13 @@ test('multi-team PKs settle and reveal with their selected score sources', async
     { combine: 'all', teamRating: 'A', conditions: [] }
   ] }
   assert.equal((await phase('concurrent')).status, 200)
+  const playerWrite = (path, body = {}) => request(path, { token: player, method: 'POST', body: { roundId, ...body } })
+  assert.equal((await playerWrite('/training/finish')).status, 200)
+  const rolled = await playerWrite('/performance/roll-rating', { roundId: 'round-1' })
+  assert.equal(rolled.status, 200, rolled.json.error)
+  const trainingRoll = rolled.json.data
+  // Later attribute edits must not change the dice used for the saved result.
+  data.User.find(user => user.id === 'player').attributes = { vocal: 0, dance: 0, charm: 30 }
   assert.equal((await getRules()).locked, false)
   const concurrentMechanism = await authWrite('/performance/rating-mechanisms', {
     name: '并发调整机制', rules: concurrentRules
@@ -1635,6 +1642,17 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   const ratingBody = { revision, stageId: 'a' }
   const privateStage = settled.json.data.stageResults[0].stages.find(stage => stage.id === 'a')
   assert.equal(privateStage.teamRating, 'A')
+  const ratedPlayer = privateStage.members.find(member => member.playerId === 'player')
+  assert.equal(ratedPlayer.stageRating, trainingRoll.rating)
+  assert.equal(ratedPlayer.ratingRoll, trainingRoll.roll)
+  assert.deepEqual(ratedPlayer.ratingFaces, trainingRoll.faces)
+  const repeatedRoll = (await playerWrite('/performance/roll-rating')).json.data
+  assert.equal(repeatedRoll.alreadyRolled, true)
+  assert.equal(repeatedRoll.rating, trainingRoll.rating)
+  assert.equal(repeatedRoll.roll, trainingRoll.roll)
+  const lateProxy = await authWrite('/performance/roll-rating-admin', { roundId, playerId: 'player' })
+  assert.equal(lateProxy.status, 409)
+  assert.equal(lateProxy.json.code, 'ALREADY_SETTLED')
   data.TeamStagePhoto.push({
     _id: stagePhotoKey('shengfeng2027', roundId, 'a', privateStage.songId, privateStage.members.map(member => member.playerId)),
     image: stagePhotoPng

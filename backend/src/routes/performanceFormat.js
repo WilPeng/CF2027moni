@@ -11,6 +11,7 @@ const Song = require('../models/Song')
 const User = require('../models/User')
 const TeamPerformance = require('../models/TeamPerformance')
 const PlayerPerformance = require('../models/PlayerPerformance')
+const PerformanceValue = require('../models/PerformanceValue')
 const AudienceVoteFinalRanking = require('../models/AudienceVoteFinalRanking')
 const AudienceMember = require('../models/AudienceMember')
 const Elimination = require('../models/Elimination')
@@ -293,14 +294,18 @@ function playerState(format, context, playerId) {
 }
 
 async function loadScoringContext(round, format, context) {
-  const [gameContributions, records, currentRound] = await Promise.all([
+  const [gameContributions, records, currentRound, performanceValues] = await Promise.all([
     loadShowGameContributions(round, format.shows),
     loadShowFilmContext(round),
-    Round.findOne({ id: round.id })
+    Round.findOne({ id: round.id }),
+    PerformanceValue.find({ roundId: { $in: roundIds(round) } })
   ])
+  const teamShowRatings = new Map(performanceValues.filter(value => value.rating).map(value => [
+    value.playerId, { rating: value.rating, roll: value.ratingRoll, snapshot: value.ratingSnapshot }
+  ]))
   return {
     scoring: {
-      ...context, seed: format.seed, ballotSeed: format.ballotSeed, gameContributions,
+      ...context, seed: format.seed, ballotSeed: format.ballotSeed, gameContributions, teamShowRatings,
       teamRatingRules: showTeamRatingRules(currentRound ?? round, context.season, format),
       ...(format.ruleInputs && { season: { ...context.season, ratingWeights: format.ruleInputs.ratingWeights } })
     },
