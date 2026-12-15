@@ -4,11 +4,14 @@ const { rankShowTeamsForSafety } = require('./performanceFormat')
 const { readAudienceStages } = require('./audienceStage')
 const { roundSafety, applyStageDecisions, closeStageDanger, getPendingPk } = require('./eliminationService')
 const RoundTeamMember = require('../models/RoundTeamMember')
+const RoundTeam = require('../models/RoundTeam')
 const TeamPerformance = require('../models/TeamPerformance')
 const User = require('../models/User')
 const Round = require('../models/Round')
 const AudienceVoteSession = require('../models/AudienceVoteSession')
 const AudienceVoteFinalRanking = require('../models/AudienceVoteFinalRanking')
+const { settledShows, teamRatingReveals } = require('./performanceFormatReveal')
+const { rankedTeamGroups, stageForRule, currentRules, protectStageSurvivors } = require('./eliminationSchedule')
 
 async function eliminationProgressError(season, roundIndex, stage) {
   if (roundIndex !== season.currentRound || stage !== 'elimination') {
@@ -35,17 +38,11 @@ function requirePlan(condition, message) {
   if (!condition) throw Object.assign(new Error(message), { status: 409 })
 }
 
-function lowest(rows, getScore) {
-  const scored = rows.filter(row => Number.isFinite(getScore(row)))
-  const bottom = Math.min(...scored.map(getScore))
-  return scored.filter(row => getScore(row) === bottom).map(({ teamId }) => teamId)
-}
-
 async function loadPlanContext(round, rankings, format) {
   const filter = { roundId: { $in: roundIds(round) } }
-  const [members, users, safety, teamResults] = await Promise.all([
+  const [members, users, safety, teamResults, teams] = await Promise.all([
     RoundTeamMember.find(filter), User.find({ role: { $in: ['player', 'captain'] } }), roundSafety(round, true),
-    format ? [] : TeamPerformance.find(filter)
+    format ? [] : TeamPerformance.find(filter), RoundTeam.find(filter)
   ])
   const teamByPlayer = new Map(members.map(member => [member.playerId, member.teamId]))
   const rows = new Map(rankings.map(row => [row.playerId, row]))
@@ -61,20 +58,68 @@ async function loadPlanContext(round, rankings, format) {
   const config = format?.shows?.find(show => show.kind === 'team_show')
   const showResults = teamShow && config ? rankShowTeamsForSafety(teamShow, config) : teamResults
   const standings = format?.result?.standings ?? teamResults
+  const teamGroups = {
+    team_show: rankedTeamGroups(showResults, row => row.score ?? row.finalVotes),
+    overall: format && !format.result?.scored ? [] : rankedTeamGroups(standings, row => row.points ?? row.finalVotes)
+  }
+  const teamNames = new Map(teams.map(team => [team.id, team.name]))
+  for (const row of [...rankings, ...standings, ...showResults]) {
+    if (row.teamId && row.teamName) teamNames.set(row.teamId, row.teamName)
+  }
+  for (const player of players) {
+    if (player.teamId && !teamNames.has(player.teamId)) teamNames.set(player.teamId, player.teamId)
+  }
   return {
-    players,
-    teamNames: new Map([...rankings, ...standings, ...showResults].map(row => [row.teamId, row.teamName])),
-    bottomTeams: {
-      team_show: lowest(showResults, row => row.score ?? row.finalVotes),
-      overall: format && !format.result?.scored ? [] : lowest(standings, row => row.points ?? row.finalVotes)
-    }
+    players, teamNames, teamGroups, teamSlots: new Map(teams.map(team => [team.index, team.id])),
+    bottomTeams: { team_show: teamGroups.team_show[0] ?? [], overall: teamGroups.overall[0] ?? [] }
   }
 }
 
+async function loadBallotPerformances(round, format) {
+  const rows = new Map()
+  const add = (id, performance) => rows.set(id, [...(rows.get(id) ?? []), performance])
+  if (format?.published) {
+    const shows = settledShows(format)
+    const publicShows = new Set(format.revealed)
+    const publicRatings = new Map(teamRatingReveals(format, shows).map(row => [row.stageId, new Set(row.playerIds)]))
+    for (const show of shows.filter(item => publicShows.has(item.kind))) {
+      for (const stage of show.stages) {
+        for (const member of stage.members ?? []) {
+          const ratingVisible = show.kind !== 'team_show' || publicRatings.get(stage.id)?.has(member.playerId)
+          add(member.playerId, { stage: stage.songName || stage.name || show.label, show: show.label,
+            rating: ratingVisible ? member.stageRating || null : null,
+            score: ratingVisible && Number.isFinite(member.playerScore) ? member.playerScore : null })
+        }
+      }
+    }
+  } else if (!format) {
+    const filter = { roundId: { $in: roundIds(round) } }
+    const [members, teams] = await Promise.all([RoundTeamMember.find(filter), TeamPerformance.find(filter)])
+    const songs = new Map(teams.filter(team => team.songName).map(team => [team.teamId, team.songName]))
+    for (const member of members) {
+      if (songs.has(member.teamId)) add(member.playerId, { stage: songs.get(member.teamId), show: '团秀', rating: null, score: null })
+    }
+  }
+  return rows
+}
+
 function tallyRule(rule) {
-  const counts = new Map(rule.candidates.map(id => [id, 0]))
-  for (const ballot of rule.ballots) counts.set(ballot.targetId, counts.get(ballot.targetId) + 1)
+  const counts = new Map(rule.members.map(member => [member.playerId, 0]))
+  for (const ballot of rule.ballots) counts.set(ballot.targetId, (counts.get(ballot.targetId) ?? 0) + 1)
   return counts
+}
+
+function ballotVoters(rule) {
+  return rule.voteStatus === 'closed' ? rule.voters : rule.members.map(member => member.playerId)
+}
+
+function resolveCutoff(ids, quota, compare) {
+  const ordered = [...ids].sort(compare)
+  const cutoff = ordered[quota - 1]
+  const fixed = ordered.filter(id => compare(id, cutoff) < 0)
+  const tied = ordered.filter(id => compare(id, cutoff) === 0)
+  const missing = quota - fixed.length
+  return tied.length === missing ? { fixed: [...fixed, ...tied], tied: [], missing: 0 } : { fixed, tied, missing }
 }
 
 function suggestRule(rule, context) {
@@ -85,23 +130,21 @@ function suggestRule(rule, context) {
   const votes = tallyRule(rule)
   const compare = (left, right) => (rule.method === 'ballot' ? votes.get(right) - votes.get(left) : 0)
     || popularity.get(left) - popularity.get(right)
-  const ordered = [...rule.candidates].sort(compare)
-  const cutoff = ordered[rule.quota - 1]
-  const fixed = ordered.filter(id => compare(id, cutoff) < 0)
-  const tied = ordered.filter(id => compare(id, cutoff) === 0)
-  const missing = rule.quota - fixed.length
-  return tied.length === missing ? { fixed: [...fixed, ...tied], tied: [], missing: 0 } : { fixed, tied, missing }
+  return resolveCutoff(rule.candidates, rule.quota, compare)
 }
 
-function visiblePlan(plan, stages, context, actor) {
+function visiblePlan(plan, stages, context, actor, performances = new Map()) {
   if (actor.role !== 'admin') {
     return {
       phase: plan?.phase ?? null,
-      ballots: (plan?.rules ?? []).filter(rule => rule.method === 'ballot' && rule.voters.includes(actor.userId)
+      ballots: (plan?.rules ?? []).filter(rule => rule.method === 'ballot' && ballotVoters(rule).includes(actor.userId)
         && rule.voteStatus !== 'pending').map(rule => ({
-        teamId: rule.teamId, teamName: rule.teamName, status: rule.voteStatus,
-        candidates: rule.members.filter(member => member.playerId !== actor.userId && rule.candidates.includes(member.playerId)),
-        myVote: rule.ballots.find(ballot => ballot.voterId === actor.userId)?.targetId ?? null
+        teamId: rule.teamId, teamName: rule.teamName, stepIndex: rule.stepIndex, status: rule.voteStatus,
+        candidates: rule.members.map(member => ({
+          ...member, protected: !rule.candidates.includes(member.playerId), performances: performances.get(member.playerId) ?? []
+        })),
+        myVote: rule.ballots.find(ballot => ballot.voterId === actor.userId)?.targetId ?? null,
+        myVoteDefaulted: rule.ballots.some(ballot => ballot.voterId === actor.userId && ballot.defaulted)
       }))
     }
   }
@@ -110,24 +153,38 @@ function visiblePlan(plan, stages, context, actor) {
     bottomTeams: context?.bottomTeams ?? { team_show: [], overall: [] },
     teams: [...(context?.teamNames ?? [])].filter(([id]) => id).map(([teamId, name]) => ({ teamId, name: name || teamId })),
     rules: (plan?.rules ?? []).map(({ ballots, ...rule }) => ({
-      ...rule, submitted: ballots.length,
-      counts: rule.voteStatus === 'closed' ? Object.fromEntries(tallyRule({ ...rule, ballots })) : {},
-      stageId: stages.find(stage => stage.ruleTeamId === rule.teamId)?.id ?? null,
-      resolution: suggestRule({ ...rule, ballots }, context)
+      ...rule, voters: ballotVoters(rule), submitted: ballots.filter(ballot => !ballot.defaulted).length, ballots,
+      counts: rule.voteStatus !== 'pending' ? Object.fromEntries(tallyRule({ ...rule, ballots })) : {},
+      stageId: stageForRule(stages, rule)?.id ?? null,
+      resolution: stageForRule(stages, rule) ? null : suggestRule({ ...rule, ballots }, context)
     })),
+    schedule: plan?.schedule ? {
+      steps: plan.schedule.steps, cursor: plan.schedule.cursor, active: plan.schedule.active ? {
+        teamIds: plan.schedule.active.teamIds, resolution: plan.schedule.active.resolution,
+        members: plan.schedule.active.members, applying: Boolean(plan.schedule.active.pendingDecisions),
+        stageId: stages.find(stage => stage.stepIndex === plan.schedule.cursor && !stage.ruleTeamId)?.id ?? null
+      } : null,
+      completed: (plan.schedule.completed ?? []).map(entry => ({
+        eliminated: entry.eliminated, stageIds: entry.stageIds, skipped: entry.skipped
+      }))
+    } : null,
     decisions: plan?.decisions ?? null
   }
 }
 
-function lockedStagePlayers(plan, context, teamId, selected) {
-  const rule = plan?.rules.find(item => item.teamId === teamId)
-  requirePlan(rule, '请先为该团保存锁定淘汰规则')
-  const result = suggestRule(rule, context)
-  requirePlan(result, rule.method === 'ballot' ? '请先完成团内投票' : '该团个人喜爱度数据不完整')
+function resolveEliminatedIds(result, selected) {
   const chosen = Array.isArray(selected) ? [...new Set(selected)] : []
   requirePlan(chosen.length === result.missing && chosen.every(id => result.tied.includes(id)),
     '请选择足够的淘汰选手或完成平票裁定')
-  const eliminated = new Set([...result.fixed, ...chosen])
+  return new Set([...result.fixed, ...chosen])
+}
+
+function lockedStagePlayers(plan, context, teamId, selected) {
+  const rule = currentRules(plan).find(item => item.teamId === teamId)
+  requirePlan(rule, '请先为该团保存锁定淘汰规则')
+  const result = suggestRule(rule, context)
+  requirePlan(result, rule.method === 'ballot' ? '请先完成团内投票' : '该团个人喜爱度数据不完整')
+  const eliminated = resolveEliminatedIds(result, selected)
   requirePlan(rule.members.every(member => context.players.some(player => player.playerId === member.playerId)) &&
     [...eliminated].every(id => context.players.some(player => player.playerId === id && player.eligible)),
   '团员状态或安全资格已变更，请更新赛制规则')
@@ -137,6 +194,79 @@ function lockedStagePlayers(plan, context, teamId, selected) {
     return cast.sort((left, right) => position.get(left.playerId) - position.get(right.playerId))
   }
   return cast.sort((left, right) => Number(left.outcome === 'farewell') - Number(right.outcome === 'farewell'))
+}
+
+function overallStagePlayers(plan, context, selected) {
+  const active = plan?.schedule?.active
+  requirePlan(active?.resolution && !active.pendingDecisions, '请先开始本步个人喜爱度淘汰')
+  const eliminated = resolveEliminatedIds(active.resolution, selected)
+  requirePlan([...eliminated].every(id => context.players.some(player => player.playerId === id && player.eligible)),
+    '候选选手状态已变更')
+  return active.members.filter(member => eliminated.has(member.playerId)).map(member => ({ ...member, outcome: 'farewell' }))
+}
+
+function teamRule(context, entry, previous, stepIndex) {
+  const { teamId, method, metric, quota } = entry
+  const teamName = context.teamNames.get(teamId) || teamId
+  const team = context.players.filter(player => player.teamId === teamId)
+  const candidates = team.filter(player => player.eligible).map(player => player.playerId)
+  requirePlan(Number.isInteger(quota) && quota >= 1 && quota <= candidates.length,
+    `「${teamName}」的可淘汰团员不足以填满设定名额`)
+  requirePlan(['popularity', 'ballot', 'manual'].includes(method), '请选择有效的淘汰方式')
+  requirePlan(method === 'manual' || team.filter(player => player.eligible).every(player => Number.isFinite(player.votes)),
+    `「${teamName}」的个人喜爱度数据不完整`)
+  const members = team.map(({ playerId, playerName }) => ({ playerId, playerName }))
+  const order = previous?.order?.length === members.length &&
+    previous.order.every(id => members.some(member => member.playerId === id)) ? previous.order : []
+  return { teamId, teamName, metric, method, quota, ...(stepIndex !== undefined && { stepIndex }),
+    members, candidates, voters: members.map(member => member.playerId), order, ballots: [], voteStatus: 'pending' }
+}
+
+function beginScheduledStep(plan, context, stages) {
+  const { schedule } = plan
+  const { cursor, steps, active } = schedule
+  if (active) return plan
+  requirePlan(!stages.some(stage => stage.revealedCount < stage.players.length), '请先完成当前舞台')
+  const step = steps[cursor]
+  if (step.kind === 'overall') {
+    const candidates = context.players.filter(player => player.eligible)
+    requirePlan(candidates.length >= step.quota && candidates.every(player => Number.isFinite(player.votes)),
+      '剩余可淘汰选手不足，或个人喜爱度数据不完整')
+    const votes = new Map(candidates.map(player => [player.playerId, player.votes]))
+    const resolution = resolveCutoff([...votes.keys()], step.quota, (left, right) => votes.get(left) - votes.get(right))
+    const members = candidates.filter(player => resolution.fixed.includes(player.playerId) || resolution.tied.includes(player.playerId))
+      .map(({ playerId, playerName }) => ({ playerId, playerName }))
+    return { ...plan, schedule: { ...schedule, active: { resolution, members } } }
+  }
+  const selected = step.positions.map(position => step.source === 'slots'
+    ? context.teamSlots.get(position) : context.teamGroups[step.source][position - 1])
+  requirePlan(selected.every(Boolean), '本步有未组建的队伍或不存在的计分档位')
+  const teamIds = [...new Set(selected.flat())]
+  const rules = teamIds.map(teamId => teamRule(context, { ...step, teamId, metric: step.source }, null, cursor))
+  return { ...plan, rules: [...plan.rules, ...rules], schedule: { ...schedule, active: { teamIds } } }
+}
+
+async function completeScheduledStep(round, plan, context, stages, save) {
+  const { schedule } = plan
+  const { active, cursor } = schedule
+  requirePlan(active, '请先开始本步淘汰')
+  let applying = plan
+  const scenes = stages.filter(stage => stage.stepIndex === cursor)
+  if (!active.pendingDecisions) {
+    requirePlan(scenes.length === (active.teamIds?.length ?? 1) &&
+      scenes.every(stage => stage.revealedCount === stage.players.length), '请先完成本步骤的所有舞台揭晓')
+    const decisions = scenes.flatMap(stage => stage.players.map(player => ({
+      ...player, ruleTeamId: stage.ruleTeamId ?? null, overallStep: !stage.ruleTeamId
+    })))
+    requirePlan(decisions.every(decision => decision.outcome !== 'farewell' ||
+      context.players.some(player => player.playerId === decision.playerId && player.eligible)), '本步骤的淘汰资格已变更')
+    applying = await save({ ...plan, schedule: { ...schedule, active: { ...active, pendingDecisions: decisions } } })
+  }
+  const decisions = applying.schedule.active.pendingDecisions
+  await applyStageDecisions(round, decisions, currentRules(applying))
+  const eliminated = decisions.filter(player => player.outcome === 'farewell').map(({ playerId, playerName }) => ({ playerId, playerName }))
+  return save({ ...applying, schedule: { ...schedule, cursor: cursor + 1, active: null,
+    completed: [...(schedule.completed ?? []), { eliminated, stageIds: scenes.map(stage => stage.id) }] } })
 }
 
 async function updatePlan(round, session, context, actor, body, progress) {
@@ -156,7 +286,8 @@ async function updatePlan(round, session, context, actor, body, progress) {
     requirePlan(!await getCollection('DangerConfirm').findOne({ roundId: { $in: roundIds(round) }, confirmed: true }) &&
       !await getCollection('EliminationPk').findOne({ roundId: { $in: roundIds(round) } }),
     '本轮已使用原危险名单或 PK，请在原工作区继续处理')
-    return save({ phase: 'arranging', rules: [] })
+    return save({ phase: 'arranging', rules: [], ...(round.eliminationSteps?.length &&
+      { schedule: { steps: round.eliminationSteps, cursor: 0 } }) })
   }
   requirePlan(plan, '请先开启本轮舞台与淘汰')
   if (action === 'finish') {
@@ -170,9 +301,11 @@ async function updatePlan(round, session, context, actor, body, progress) {
     if (['pk', 'confirmed'].includes(plan.phase)) return plan
     let applying = plan
     if (plan.phase === 'arranging') {
+      requirePlan(!plan.schedule || plan.schedule.cursor >= plan.schedule.steps.length, '请先按顺序完成预设淘汰步骤')
       requirePlan(stages.every(stage => stage.revealedCount === stage.players.length), '请先完成正在进行的舞台揭晓')
-      requirePlan(plan.rules.every(rule => stages.some(stage => stage.ruleTeamId === rule.teamId)), '请先完成所有锁定淘汰团的舞台')
-      const decisions = stages.filter(stage => stage.managed).flatMap(stage => stage.players.map(player => ({
+      requirePlan(plan.rules.filter(rule => rule.stepIndex === undefined).every(rule => stageForRule(stages, rule)),
+        '请先完成所有锁定淘汰团的舞台')
+      const decisions = stages.filter(stage => stage.managed && stage.stepIndex === undefined).flatMap(stage => stage.players.map(player => ({
         ...player, ruleTeamId: stage.ruleTeamId ?? null
       })))
       requirePlan(decisions.every(decision => context.players.some(player => player.playerId === decision.playerId &&
@@ -184,32 +317,40 @@ async function updatePlan(round, session, context, actor, body, progress) {
   }
 
   requirePlan(plan.phase === 'arranging', '舞台结果已锁定')
-  const rule = plan.rules.find(item => item.teamId === teamId)
-  const staged = stages.some(stage => stage.ruleTeamId === teamId)
-  const saveRule = updated => save({ ...plan, rules: [...plan.rules.filter(item => item.teamId !== teamId), updated] })
-  if (action === 'saveRule') {
-    const { metric, method, quota } = body
-    requirePlan(!staged && (!rule || rule.voteStatus === 'pending'), '已开始内投或上台的赛制规则已锁定')
-    requirePlan(['team_show', 'overall'].includes(metric) && context.bottomTeams[metric].includes(teamId), '请选择该榜单的垫底团')
-    const team = context.players.filter(player => player.teamId === teamId)
-    const candidates = team.filter(player => player.eligible).map(player => player.playerId)
-    const members = team.map(({ playerId, playerName }) => ({ playerId, playerName }))
-    requirePlan(Number.isInteger(quota) && quota >= 1 && quota <= candidates.length, '淘汰名额须在可淘汰团员人数以内')
-    requirePlan(['popularity', 'ballot', 'manual'].includes(method), '请选择有效的淘汰方式')
-    requirePlan(method === 'manual' || team.filter(player => player.eligible).every(player => Number.isFinite(player.votes)),
-      '该团个人喜爱度数据不完整，可使用管理员指定')
-    const voters = members.map(member => member.playerId).filter(id => candidates.some(candidate => candidate !== id))
-    requirePlan(method !== 'ballot' || voters.length >= 2, '符合内投资格的团员不足两人')
-    requirePlan(!stages.some(stage => stage.managed && stage.players.some(player => members.some(member => member.playerId === player.playerId))),
-      '该团已有选手参加本轮舞台揭晓')
-    const order = rule?.order?.length === members.length &&
-      rule.order.every(id => members.some(member => member.playerId === id)) ? rule.order : []
-    return saveRule({ teamId, teamName: context.teamNames.get(teamId) || teamId, metric, method, quota,
-      members, candidates, voters, order, ballots: [], voteStatus: 'pending' })
+  const schedule = plan.schedule
+  const activeContext = protectStageSurvivors(context, stages, schedule?.cursor)
+  if (['beginStep', 'completeStep', 'skipStep'].includes(action)) {
+    requirePlan(schedule && body.stepIndex === schedule.cursor && schedule.cursor < schedule.steps.length,
+      '当前淘汰步骤已变更，请刷新后重试')
+    if (action === 'beginStep') return save(beginScheduledStep(plan, activeContext, stages))
+    if (action === 'completeStep') return completeScheduledStep(round, plan, activeContext, stages, save)
+    requirePlan(!schedule.active, '已开始执行的步骤不能跳过')
+    return save({ ...plan, schedule: { ...schedule, cursor: schedule.cursor + 1,
+      completed: [...(schedule.completed ?? []), { eliminated: [], stageIds: [], skipped: true }] } })
   }
-  requirePlan(rule && !staged, '该团的规则不存在或已上台')
+  requirePlan(!schedule || !schedule.active?.pendingDecisions, '本步名单正在写入，请重试确认本步淘汰')
+  const rule = currentRules(plan).find(item => item.teamId === teamId)
+  const saveRule = updated => save({ ...plan, rules: plan.rules.map(item => item === rule ? updated : item) })
+  if (action === 'saveRule' || action === 'saveRules') {
+    requirePlan(!schedule, '本轮按预先准备的顺序执行团内淘汰')
+    const { metric, method, quota } = body
+    const ids = action === 'saveRule' ? [teamId] : Array.isArray(body.teamIds) ? [...new Set(body.teamIds)] : []
+    requirePlan(ids.length && ids.every(id => context.teamNames.has(id)) &&
+      (metric === 'selected' || ['team_show', 'overall'].includes(metric) && ids.every(id => context.bottomTeams[metric].includes(id))),
+    '请选择本轮适用队伍')
+    const updated = ids.map(id => {
+      const previous = plan.rules.find(item => item.teamId === id)
+      requirePlan(!previous || (!stageForRule(stages, previous) && previous.voteStatus === 'pending'), '已开始内投或上台的赛制规则已锁定')
+      const next = teamRule(context, { teamId: id, method, quota, metric }, previous)
+      requirePlan(!stages.some(stage => stage.managed && stage.players.some(player => next.voters.includes(player.playerId))),
+        `「${next.teamName}」已有选手参加本轮舞台揭晓`)
+      return next
+    })
+    return save({ ...plan, rules: [...plan.rules.filter(item => !ids.includes(item.teamId)), ...updated] })
+  }
+  requirePlan(rule && !stageForRule(stages, rule) && body.stepIndex === rule.stepIndex, '该团的规则不存在、已上台或所属步骤已变更')
   if (action === 'removeRule') {
-    requirePlan(rule.voteStatus === 'pending', '内投开始后规则已锁定')
+    requirePlan(!schedule && rule.voteStatus === 'pending', '预设赛制或已开启内投的规则不可移除')
     return save({ ...plan, rules: plan.rules.filter(item => item.teamId !== teamId) })
   }
   if (action === 'saveOrder') {
@@ -222,18 +363,30 @@ async function updatePlan(round, session, context, actor, body, progress) {
   requirePlan(rule.method === 'ballot', '该团未使用内投淘汰')
   if (action === 'openVote') {
     requirePlan(rule.voteStatus !== 'closed', '本团内投已结束')
-    return saveRule({ ...rule, voteStatus: 'open' })
+    return saveRule({ ...rule, voters: ballotVoters(rule), voteStatus: 'open' })
   }
   if (action === 'closeVote') {
     if (rule.voteStatus === 'closed') return plan
-    requirePlan(rule.voteStatus === 'open' && rule.ballots.length === rule.voters.length, '请等待所有具备内投资格的团员投票')
-    return saveRule({ ...rule, voteStatus: 'closed' })
+    requirePlan(rule.voteStatus === 'open', '请先开启团内投票')
+    const active = new Set(activeContext.players.map(player => player.playerId))
+    const members = rule.members.filter(member => active.has(member.playerId))
+    const voters = members.map(member => member.playerId)
+    const candidates = rule.candidates.filter(id => active.has(id))
+    requirePlan(candidates.length >= rule.quota, '本团的在赛淘汰候选人不足以填满名额')
+    const submitted = rule.ballots.filter(ballot => active.has(ballot.voterId) && active.has(ballot.targetId))
+    const voted = new Set(submitted.map(ballot => ballot.voterId))
+    const ballots = [...submitted, ...voters.filter(id => !voted.has(id))
+      .map(id => ({ voterId: id, targetId: id, defaulted: true }))]
+    return saveRule({ ...rule, members, candidates, voters, ballots, voteStatus: 'closed',
+      order: rule.order?.filter(id => active.has(id)) })
   }
-  requirePlan(action === 'vote' && rule.voteStatus === 'open' && rule.voters.includes(actor.userId) &&
-    rule.candidates.includes(body.targetId) && body.targetId !== actor.userId &&
-    context.players.some(player => player.playerId === actor.userId), '仅可在内投开放时投票给本团其他候选选手')
+  requirePlan(action === 'vote' && rule.voteStatus === 'open' && ballotVoters(rule).includes(actor.userId) &&
+    rule.members.some(member => member.playerId === body.targetId) &&
+    [actor.userId, body.targetId].every(id => context.players.some(player => player.playerId === id)),
+  '仅可在内投开放时投票给本团仍在赛的团员（含自己）')
   return saveRule({ ...rule, ballots: [...rule.ballots.filter(ballot => ballot.voterId !== actor.userId),
     { voterId: actor.userId, targetId: body.targetId }] })
 }
 
-module.exports = { eliminationProgressError, requirePlan, loadPlanContext, visiblePlan, lockedStagePlayers, updatePlan }
+module.exports = { eliminationProgressError, requirePlan, loadPlanContext, loadBallotPerformances, visiblePlan,
+  lockedStagePlayers, overallStagePlayers, updatePlan }

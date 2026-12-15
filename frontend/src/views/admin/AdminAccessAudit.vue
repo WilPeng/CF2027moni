@@ -4,7 +4,7 @@
       <t-input
         v-model="filters.keyword"
         aria-label="搜索访问审计"
-        placeholder="搜索 IP、登录账户、参赛身份或操作"
+        placeholder="搜索访客 IP、登录账户、参赛身份或操作"
         :maxlength="120"
         clearable
       />
@@ -21,7 +21,7 @@
         </template>
         <template #ip="{ row }">
           <button v-if="row.ip" type="button" class="ip-filter" @click="searchIp(row.ip)">{{ row.ip }}</button>
-          <span v-else>—</span>
+          <span v-else class="audit-detail">未获取</span>
         </template>
         <template #account="{ row }">
           <span>{{ row.accountName || row.accountId || '未登录' }}</span>
@@ -82,7 +82,7 @@ const resultOptions = [
 ]
 const columns = [
   { colKey: 'createdAt', title: '时间', width: 155 },
-  { colKey: 'ip', title: '访问 IP', width: 145 },
+  { colKey: 'ip', title: '访客 IP', width: 145 },
   { colKey: 'account', title: '登录账户（操作人）', width: 170 },
   { colKey: 'identity', title: '当时使用的身份', width: 132 },
   { colKey: 'category', title: '分类', width: 115 },

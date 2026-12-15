@@ -63,6 +63,7 @@
       <AdminRoundTeamRatingRules :round-id="'round-' + currentRound" :round-number="currentRound"
         :sizes="savedConfig.teamSizes" />
     </div>
+    <EliminationStepEditor v-else-if="section === 'elimination'" :key="currentRound" :round="currentRound" />
     <AdminShowFormat v-else-if="format" :state="format" :round-id="'round-' + currentRound"
       :round-number="currentRound" :team-count="savedConfig.teamCount" :can-settle="false" plan-mode @update="format = $event" />
     <section v-else class="round-panel">
@@ -83,6 +84,7 @@ import { RECRUITMENT_OPTIONS } from '../../types/recruitment'
 import RoundSections from '../../components/common/RoundSections.vue'
 import AdminShowFormat from '../../components/admin/AdminShowFormat.vue'
 import AdminRoundTeamRatingRules from '../../components/admin/AdminRoundTeamRatingRules.vue'
+import EliminationStepEditor from '../../components/admin/EliminationStepEditor.vue'
 import { getAdminShowFormat } from '../../services/showFormatService'
 import { scoreSourceLabels } from '../../types/showFormat'
 import type { AdminShowFormatState } from '../../types/showFormat'
@@ -100,13 +102,14 @@ let loadSequence = 0
 const sections = [
   { key: 'teams', label: '组队与容量' },
   { key: 'format', label: '公演赛制' },
-  { key: 'rules', label: '团秀记分策略' }
+  { key: 'rules', label: '团秀记分策略' },
+  { key: 'elimination', label: '淘汰步骤' }
 ] as const
 const section = ref<(typeof sections)[number]['key']>('teams')
 const format = ref<AdminShowFormatState | null>(null)
 const formatError = ref('')
 watch(() => route.query.tab, tab => {
-  if (tab === 'format' || tab === 'rules') section.value = tab
+  if (tab === 'format' || tab === 'rules' || tab === 'elimination') section.value = tab
 }, { immediate: true })
 const teamShow = computed(() => format.value?.shows?.find(show => show.kind === 'team_show'))
 const teamScoringSummary = computed(() => {

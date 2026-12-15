@@ -24,10 +24,14 @@ const TeamPerformance = require('../models/TeamPerformance')
 const PlayerPerformance = require('../models/PlayerPerformance')
 const Elimination = require('../models/Elimination')
 const RoundCaptain = require('../models/RoundCaptain')
-const { findShowFormat, lockShowRulesForStage, withRoundMutation } = require('../services/performanceMutation')
+const { findShowFormat, lockShowRulesForStage, withRoundMutation, roundIds } = require('../services/performanceMutation')
 const { readSongBallot } = require('../services/songBallot')
 const { guardTeamSongWrite } = require('./songBallot')
 const { eliminationProgressError } = require('../services/eliminationPlan')
+const { normalizeEliminationSteps } = require('../services/eliminationSchedule')
+const { readAudienceStages } = require('../services/audienceStage')
+const AudienceVoteSession = require('../models/AudienceVoteSession')
+const { getCollection } = require('../config/db')
 const { GROUPING_MODES, RECRUITMENT_MODES, isRecruiting, readRecruitment, recruitmentProgressError } = require('../services/recruitment')
 const { guardRecruitmentRosterWrite } = require('./recruitment')
 
@@ -184,6 +188,53 @@ router.get('/round/:round/preparation', auth, requireAdmin, async (req, res) => 
     res.status(500).json({ success: false, error: '获取预先准备失败', code: 'SERVER_ERROR' })
   }
 })
+
+async function eliminationPreparation(round) {
+  const filter = { roundId: { $in: roundIds(round) } }
+  const [session, teams] = await Promise.all([AudienceVoteSession.findOne(filter), RoundTeam.find(filter)])
+  const plan = session?.eliminationPlan
+  const locked = Boolean(plan && (plan.phase !== 'arranging' || plan.rules.length || plan.schedule?.cursor ||
+    plan.schedule?.active || readAudienceStages(session.reveal).some(stage => stage.managed)))
+  return { session, locked, teams }
+}
+
+for (const method of ['get', 'put']) {
+  router[method]('/round/:round/elimination-steps', auth, requireAdmin, async (req, res) => {
+    try {
+      const index = Number(req.params.round)
+      const season = await ensureSeason()
+      if (!Number.isInteger(index) || index < 1 || index > season.totalRounds) {
+        return res.status(400).json({ success: false, error: '无效的公演轮次' })
+      }
+      const round = await getOrCreateRound(season, index)
+      const handle = async () => {
+        const [current, { session, locked, teams }] = await Promise.all([
+          Round.findOne({ id: round.id }), eliminationPreparation(round)
+        ])
+        const teamCount = current.teamCount || 5
+        const editable = index >= season.currentRound && !locked
+        let steps = current.eliminationSteps ?? []
+        if (method === 'put') {
+          if (!editable) return res.status(409).json({ success: false, error: '本轮已开始执行淘汰步骤，顺序已锁定' })
+          steps = normalizeEliminationSteps(req.body?.steps, teamCount)
+          if (!steps) return res.status(400).json({ success: false, error: '请检查每步的队伍范围、淘汰方式和名额' })
+          await getCollection('Round').updateOne({ id: round.id }, { $set: { eliminationSteps: steps } })
+          if (session?.eliminationPlan) {
+            const update = steps.length ? { $set: { 'eliminationPlan.schedule': { steps, cursor: 0 } } }
+              : { $unset: { 'eliminationPlan.schedule': '' } }
+            await getCollection('AudienceVoteSession').updateOne({ id: session.id, roundId: session.roundId }, update)
+          }
+        }
+        return res.json({ success: true, data: { editable, teamCount, steps,
+          teams: teams.map(({ index, name }) => ({ index, name })) } })
+      }
+      return method === 'put' ? await withRoundMutation(round, handle) : await handle()
+    } catch (error) {
+      console.error('Elimination preparation failed:', error)
+      return res.status(500).json({ success: false, error: '读取或保存淘汰步骤失败' })
+    }
+  })
+}
 
 // POST /api/admin/round/:round/preparation
 router.post('/round/:round/preparation', auth, requireAdmin, async (req, res) => {

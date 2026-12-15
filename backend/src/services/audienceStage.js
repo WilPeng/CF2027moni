@@ -75,6 +75,7 @@ async function visibleStages(gameId, stages, admin) {
     revealedCount: stage.revealedCount,
     ...(stage.ruleTeamId && { showCast: true }),
     ...(admin && stage.ruleTeamId && { ruleTeamId: stage.ruleTeamId }),
+    ...(admin && stage.stepIndex !== undefined && { stepIndex: stage.stepIndex, lockedCast: stage.lockedCast }),
     players: stage.players.map(({ playerId, playerName, outcome }, index) =>
       admin || stage.ruleTeamId || index < stage.revealedCount
         ? { playerId, playerName, portraitVersion: portraits.get(playerId) ?? null,

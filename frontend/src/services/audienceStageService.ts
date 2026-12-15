@@ -1,5 +1,5 @@
 import { doRequest } from './api'
-import type { EliminationPlan, EliminationPlanAction, PlayerEliminationPlan } from '../types/elimination'
+import type { EliminationPlan, EliminationPlanAction, EliminationPreparation, EliminationStep, PlayerEliminationPlan } from '../types/elimination'
 import type {
   AudienceRevealState, AudienceStageCandidate, AudienceStageEntry, AudienceStageTheme
 } from '../types/performance'
@@ -26,7 +26,8 @@ export function saveAudienceStageTheme(roundId: string, theme: AudienceStageThem
 
 export function runAudienceStage(roundId: string, stageId: string, operation:
   | { action: 'open'; title: string; players: AudienceStageEntry[] }
-  | { action: 'open'; ruleTeamId: string; selected: string[] }
+  | { action: 'open'; ruleTeamId: string; selected: string[]; stepIndex?: number }
+  | { action: 'open'; overallStep: true; selected: string[]; stepIndex: number }
   | { action: 'configure'; players: AudienceStageEntry[] }
   | { action: 'next'; index: number; players?: AudienceStageEntry[] }
   | { action: 'reset' }
@@ -52,9 +53,19 @@ export function updateEliminationPlan(roundId: string, action: EliminationPlanAc
   })
 }
 
-export function submitTeamEliminationVote(roundId: string, teamId: string, targetId: string) {
+export function submitTeamEliminationVote(roundId: string, teamId: string, targetId: string, stepIndex?: number) {
   return doRequest<PlayerEliminationPlan>(eliminationPath, {
-    method: 'POST', body: JSON.stringify({ roundId, action: 'vote', teamId, targetId })
+    method: 'POST', body: JSON.stringify({ roundId, action: 'vote', teamId, targetId, stepIndex })
+  })
+}
+
+export function getEliminationPreparation(round: number) {
+  return doRequest<EliminationPreparation>(`/admin/round/${round}/elimination-steps`)
+}
+
+export function saveEliminationPreparation(round: number, steps: EliminationStep[]) {
+  return doRequest<EliminationPreparation>(`/admin/round/${round}/elimination-steps`, {
+    method: 'PUT', body: JSON.stringify({ steps })
   })
 }
 

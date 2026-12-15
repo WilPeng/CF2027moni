@@ -1,18 +1,33 @@
 <template>
   <div class="elimination-page work-view" data-layout="results" data-view="PlayerEliminationView">
     <header class="view-intro"><div><h1>舞台与淘汰</h1><p>第 {{ currentRound }} 公演</p></div></header>
-    <section v-for="ballot in plan?.ballots ?? []" :key="ballot.teamId" class="round-panel" aria-label="团内投票">
+    <section v-for="ballot in plan?.ballots ?? []" :key="ballotKey(ballot)" class="round-panel" aria-label="团内投票">
       <h2>{{ ballot.teamName }} · 团内投票</h2>
-      <p v-if="ballot.status === 'open'">选择一位本团淘汰候选人。投票截止前可修改选择。</p>
+      <p v-if="ballot.stepIndex !== undefined">第 {{ ballot.stepIndex + 1 }} 步</p>
+      <p v-if="ballot.status === 'open'">可投给本团任何仍在赛的团员，也可投自己。截止前可以改票，未投票会默认投给自己。</p>
       <p v-else>本团内投已结束，结果将在舞台揭晓。</p>
-      <t-space v-if="ballot.status === 'open'">
-        <t-select v-model="voteChoice[ballot.teamId]" :options="ballot.candidates.map(member => ({
-          label: member.playerName, value: member.playerId
-        }))" placeholder="选择一位团员" aria-label="淘汰候选人" />
-        <t-button theme="primary" :loading="voting" :disabled="!voteChoice[ballot.teamId] || voteChoice[ballot.teamId] === ballot.myVote"
-          @click="submitVote(ballot.teamId)">提交内投</t-button>
-      </t-space>
-      <p v-if="ballot.myVote">你已投给 {{ ballot.candidates.find(member => member.playerId === ballot.myVote)?.playerName }}。</p>
+      <p v-if="ballot.status === 'open' && ballot.candidates.some(member => member.protected)">投给已获安全资格的团员也会计票，其安全资格会保留。</p>
+      <fieldset v-if="ballot.status === 'open' && !isEliminated" class="ballot-candidates" :disabled="voting">
+        <legend>投给一位团员</legend>
+        <label v-for="member in ballot.candidates" :key="member.playerId" class="ballot-person"
+          :class="{ 'ballot-selected': voteChoice[ballotKey(ballot)] === member.playerId }">
+          <input v-model="voteChoice[ballotKey(ballot)]" type="radio" :name="ballotKey(ballot)" :value="member.playerId" />
+          <span>
+            <strong>{{ member.playerName }}{{ member.playerId === currentUserId ? '（自己）' : '' }}</strong>
+            <small v-if="member.protected">已获安全资格</small>
+            <small v-for="(performance, index) in member.performances" :key="index">
+              {{ [performance.show, performance.stage, performance.rating, performance.score === null ? '' : performance.score + ' 分'].filter(Boolean).join(' · ') }}
+            </small>
+            <small v-if="!member.performances.length">暂无已公布的舞台表现</small>
+          </span>
+        </label>
+      </fieldset>
+      <div v-if="ballot.status === 'open' && !isEliminated" class="round-toolbar">
+        <t-button theme="primary" :loading="voting" :disabled="!voteChoice[ballotKey(ballot)] || voteChoice[ballotKey(ballot)] === ballot.myVote"
+          @click="submitVote(ballot)">提交内投</t-button>
+      </div>
+      <p v-if="ballot.myVote">{{ ballot.myVoteDefaulted ? '截止时默认投给' : '你已投给' }}
+        {{ ballot.candidates.find(member => member.playerId === ballot.myVote)?.playerName }}。</p>
     </section>
     <section v-if="viewedStage" class="round-panel" aria-label="舞台揭晓">
       <RoundSections v-if="stages.length > 1" :model-value="viewedStage.id" label="舞台场次"
@@ -211,11 +226,14 @@ const myStageOutcome = computed(() => stages.value.flatMap(stage => stage.player
 const voteChoice = ref<Record<string, string>>({})
 const voting = ref(false)
 const planError = ref('')
+type TeamBallot = PlayerEliminationPlan['ballots'][number]
+const ballotKey = (ballot: TeamBallot) => `ballot-${ballot.stepIndex ?? 'live'}-${ballot.teamId}`
 let stageRequest = 0
 
 function setPlan(value: PlayerEliminationPlan) {
   for (const ballot of value.ballots) {
-    if (voteChoice.value[ballot.teamId] === undefined && ballot.myVote) voteChoice.value[ballot.teamId] = ballot.myVote
+    const key = ballotKey(ballot)
+    if (voteChoice.value[key] === undefined && ballot.myVote) voteChoice.value[key] = ballot.myVote
   }
   plan.value = value
 }
@@ -234,12 +252,13 @@ async function loadStage() {
   }
 }
 
-async function submitVote(teamId: string) {
-  if (!voteChoice.value[teamId] || voting.value) return
+async function submitVote(ballot: TeamBallot) {
+  const choice = voteChoice.value[ballotKey(ballot)]
+  if (!choice || voting.value || isEliminated.value) return
   const targetRound = roundId.value
   voting.value = true
   try {
-    const updated = await submitTeamEliminationVote(targetRound, teamId, voteChoice.value[teamId])
+    const updated = await submitTeamEliminationVote(targetRound, ballot.teamId, choice, ballot.stepIndex)
     if (targetRound === roundId.value) {
       setPlan(updated)
       MessagePlugin.success('内投已提交')
@@ -427,6 +446,27 @@ onMounted(async () => {
 </script>
 
 <style lang="scss" scoped>
+.ballot-candidates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 8px;
+  margin: 10px 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.ballot-person {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.ballot-selected { background: var(--td-brand-color-light); }
+.ballot-person small { display: block; color: var(--ink-muted); }
+
 .elimination-page {
   min-height: 100vh;
   padding: 24px 20px;

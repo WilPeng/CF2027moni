@@ -17,7 +17,7 @@
         </div>
       </div>
       <p v-if="!state.shows && state.locked" class="round-inline-note">本轮已按原有团秀流程结算。</p>
-      <p v-else-if="!state.shows" class="round-inline-note">本轮当前使用原有团秀流程。</p>
+      <p v-else-if="!state.shows" class="round-inline-note">{{ planMode ? '保存赛制后，本轮将使用下方设置。' : '本轮当前使用原有团秀流程。' }}</p>
       <div v-if="planMode && state.shows && state.rulesLocked" class="round-toolbar">
         <p class="round-inline-note">秀型、计分和排名安全规则已锁定。{{ state.lineupPlansEditable ? '未分配的舞台仍可调整选歌与派人策略。' : '' }}</p>
         <router-link v-if="state.matchupsEditable" class="round-inline-link"
@@ -30,10 +30,13 @@
           :to="{ name: 'AdminRoundShowLineup', params: { round: roundNumber } }">额外秀选歌</router-link>
       </div>
       <p v-if="state.shows && (canSaveChanges || canSaveLineupPlans) && dirty" class="round-inline-note">有未保存的修改。</p>
-      <div v-if="planMode && !state.shows && !state.rulesLocked && !state.locked" class="round-toolbar">
-        <span>从模板开始</span>
-        <t-button v-for="template in templates" :key="template.label" size="small" variant="outline"
-          :disabled="busy" @click="applyTemplate(template.kind, template.bonus)">{{ template.label }}</t-button>
+      <div v-if="planMode" class="round-toolbar" role="group" aria-label="额外秀开关">
+        <t-button v-for="show in extraShows" :key="show.kind" size="small"
+          :variant="show.enabled ? 'base' : 'outline'" :theme="show.enabled ? 'primary' : 'default'"
+          :aria-label="showLabels[show.kind]" :aria-pressed="show.enabled"
+          :disabled="busy || !canSaveChanges || settledKinds.has(show.kind)" @click="toggleExtraShow(show)">
+          {{ showLabels[show.kind] }} · {{ show.enabled ? '开启' : '关闭' }}
+        </t-button>
       </div>
       <p v-if="error" class="format-error" role="alert">{{ error }}</p>
     </section>
@@ -77,7 +80,8 @@
 
     <template v-if="planMode || (state.shows && !isPkSection && !state.result && !state.locked)">
       <section v-for="show in planMode ? draft : draft.filter(show => show.enabled && show.kind === workSection)" :key="show.kind"
-        :id="planMode && show.kind === 'team_show' ? 'team-show-scoring' : undefined" class="round-panel">
+        :id="planMode ? planSectionIds[show.kind] : undefined"
+        :tabindex="planMode && show.kind === 'pk_show' ? -1 : undefined" class="round-panel">
         <div class="round-panel-head">
           <h3>{{ showLabels[show.kind] }}</h3>
           <div class="round-toolbar">
@@ -85,7 +89,7 @@
             <template v-else>
               <t-button v-if="!planMode && state.shows && show.enabled" variant="outline" :loading="pending === 'settle-' + show.kind"
                 :disabled="busy || dirty || !canRunShow(show.kind)" @click="settleShow(show.kind)">结算本环节</t-button>
-              <t-switch v-if="planMode" v-model="show.enabled" :label="['开启', '关闭']" :aria-label="'开启' + showLabels[show.kind]" :disabled="busy || !canSaveChanges" />
+              <t-switch v-if="planMode && show.kind === 'team_show'" v-model="show.enabled" :label="['开启', '关闭']" :aria-label="'开启' + showLabels[show.kind]" :disabled="busy || !canSaveChanges" />
             </template>
           </div>
         </div>
@@ -229,7 +233,7 @@
             <div v-for="(entry, index) in scoringEntries(show)" :key="entry.id" class="format-entry">
               <h4>{{ entry.name || (show.kind === 'pk_show' ? '' : teamsById.get(entry.teamId)?.name) || '第 ' + (index + 1) + ' 个舞台' }}</h4>
               <p class="round-inline-note">{{ entry.group }} · {{ songNames.get(entry.songId || '') || '曲目待定' }}</p>
-              <p>{{ entry.playerIds.map(id => playerNames.get(id) || id).join('、') || '待安排选手' }}</p>
+              <p>{{ show.kind === 'captain_show' && show.lineupStrategy?.type === 'shared' ? '本轮各队队长自动参演' : entry.playerIds.map(id => playerNames.get(id) || id).join('、') || '待安排选手' }}</p>
               <label v-if="show.scoreSource === 'manual' && (entry.teamId || show.lineupStrategy)">舞台分
                 <input v-model.number="entry.score" type="number" min="0" max="10000" step="0.01" />
               </label>
@@ -284,7 +288,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import ShowFormatResults from '../common/ShowFormatResults.vue'
 import ShowOverallBoard from '../common/ShowOverallBoard.vue'
@@ -297,6 +301,7 @@ import { deleteShowFormat, getAdminShowFormat, previewShowFormat, revealShowScor
 
 const props = defineProps<{ state: AdminShowFormatState; roundId: string; roundNumber: number; canSettle: boolean; canRunPreShow?: boolean; planMode?: boolean; teamCount?: number }>()
 const emit = defineEmits<{ update: [state: AdminShowFormatState] }>()
+const planSectionIds: Partial<Record<ShowKind, string>> = { team_show: 'team-show-scoring', pk_show: 'pk-show-settings' }
 type AbstainRange = NonNullable<ShowConfig['abstainRange']>
 type DraftShow = ShowConfig & { rankBonuses: number[]; abstainRange: AbstainRange }
 const abstainBounds = [{ key: 'min', label: '下限' }, { key: 'max', label: '上限' }] as const
@@ -369,11 +374,8 @@ const configuredTeams = computed(() => props.teamCount ?? props.state.teams.leng
 const teamsById = computed(() => new Map(availableTeams.value.map(team => [team.id, team])))
 const songNames = computed(() => new Map(props.state.songs.map(song => [song.id, song.name])))
 const playerNames = computed(() => new Map(props.state.teams.flatMap(team => team.players.map(player => [player.id, player.name]))))
-const templates = [
-  { label: '单团秀', kind: 'team_show', bonus: 0 },
-  { label: '团秀＋X 秀', kind: 'x_show', bonus: 20 },
-  { label: '团秀＋PK 秀', kind: 'pk_show', bonus: 5 }
-] as const
+const extraShows = computed(() => (['pre_show', 'x_show', 'captain_show', 'pk_show'] as const)
+  .flatMap(kind => draft.value.filter(show => show.kind === kind)))
 
 function blankEntry(teamId: string, id: string): ShowEntry {
   return { id, teamId, name: '', group: '全场', songId: null, playerIds: [], score: null }
@@ -415,6 +417,7 @@ function stageCountFor(show: ShowConfig) {
 
 function plannedLineupLabel(kind: ShowKind) {
   if (kind === 'pre_show') return '各队派一人共演'
+  if (kind === 'captain_show') return '各队队长共演'
   if (kind === 'x_show') return '每队选歌并独立演出'
   return '各队均分席位，同场跨队共演'
 }
@@ -437,6 +440,7 @@ function lineupError(show: ShowConfig) {
 
 function lineupSummary(show: ShowConfig) {
   const policy = show.lineupStrategy
+  if (policy?.type === 'shared' && show.kind === 'captain_show') return '本轮各队队长自动参演，共同演绎管理员指定的一首歌。'
   if (policy?.type === 'shared') return '每队商定 1 人，共同演绎管理员指定的一首歌。'
   if (policy?.type === 'team') return `每队选 ${policy.stagesPerTeam} 首歌，每首由本队 ${policy.playersPerStage} 人演出。`
   if (policy?.type === 'balanced' && configuredTeams.value && !lineupError(show)) {
@@ -449,21 +453,25 @@ function scoringEntries(show: ShowConfig) {
   return show.lineupStrategy?.type === 'team' ? show.entries.filter(entry => entry.teamId) : show.entries
 }
 
-function applyTemplate(kind: ShowKind, bonus: number) {
-  for (const show of draft.value) {
-    show.enabled = show.kind === 'team_show' || show.kind === kind
-    show.includeScore = show.kind === 'team_show'
-    show.rankBonuses = show.kind === kind && bonus ? [bonus] : []
-    if (show.kind === 'pk_show') show.scoreSource = 'choice'
-    if (show.kind === 'x_show') show.scoreSource = 'stage_choice'
-  }
+async function toggleExtraShow(show: DraftShow) {
+  show.enabled = !show.enabled
+  if (show.kind !== 'pk_show' || !show.enabled) return
+  await nextTick()
+  const settings = document.getElementById(planSectionIds.pk_show!)
+  settings?.focus({ preventScroll: true })
+  settings?.scrollIntoView({ block: 'start' })
 }
 
 watch([() => props.roundId, () => props.state.revision, () => Boolean(props.state.result)], () => {
   const state = props.state
-  const savedShows = state.shows ? JSON.parse(JSON.stringify(state.shows)) as ShowConfig[] : defaultShows()
-  for (const show of defaultShows()) {
-    if (!savedShows.some(saved => saved.kind === show.kind)) savedShows.push(show)
+  const defaults = defaultShows()
+  const savedShows = state.shows ? JSON.parse(JSON.stringify(state.shows)) as ShowConfig[] : defaults
+  for (const show of defaults) {
+    if (savedShows.some(saved => saved.kind === show.kind)) continue
+    // Older rounds may have no captain show. Keep the legacy fallback when saving locked rules.
+    savedShows.push(show.kind === 'captain_show' && state.rulesLocked
+      ? { ...show, scoreSource: 'approval', winnerBonus: 0, rankBonuses: [], lineupStrategy: undefined }
+      : show)
   }
   const shows = savedShows.map(show => ({
     ...show,

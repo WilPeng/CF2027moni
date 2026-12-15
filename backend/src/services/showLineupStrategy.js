@@ -1,7 +1,7 @@
 function normalizeLineupStrategy(kind, strategy, fail) {
   if (strategy == null) return undefined
   const integer = (value, min) => Number.isInteger(value) && value >= min && value <= 200
-  if (kind === 'pre_show' && strategy.type === 'shared') return { type: 'shared' }
+  if (['pre_show', 'captain_show'].includes(kind) && strategy.type === 'shared') return { type: 'shared' }
   if (kind === 'x_show' && strategy.type === 'team' && integer(strategy.stagesPerTeam, 1) &&
       integer(strategy.playersPerStage, 1) && ['open', 'grouped'].includes(strategy.selection)) {
     const { type, stagesPerTeam, playersPerStage, selection } = strategy
@@ -13,10 +13,14 @@ function normalizeLineupStrategy(kind, strategy, fail) {
   throw fail('额外秀的选歌与派人策略无效')
 }
 
+function usesCaptainLineup(show) {
+  return show.kind === 'captain_show' && show.lineupStrategy?.type === 'shared'
+}
+
 function planError(show, teamCount) {
   const policy = show.lineupStrategy
   if (!policy) return ''
-  if (policy.type === 'shared') return show.stageCount === 1 ? '' : '赛前秀须配置 1 个共演舞台'
+  if (policy.type === 'shared') return show.stageCount === 1 ? '' : '共演须配置 1 个舞台'
   if (!Number.isInteger(show.stageCount) || show.stageCount < 1) return '请配置舞台数量'
   if (!teamCount) return '请先配置本轮队伍数量'
   if (policy.type === 'team') {
@@ -201,6 +205,9 @@ function validateLineup(show, entries, context, fail) {
   if (problem) throw fail(problem, 409)
   if (teams.length !== context.teamCount) throw fail('当前参演队伍数量与本轮组队配置不一致，请核对分组名单', 409)
   if (teams.some(team => !teamSongsReady(show, team.id, context))) throw fail('请先完成各队在本秀的曲目安排', 409)
+  if (usesCaptainLineup(show) && teams.some(team => !team.players.some(player => player.id === team.captainId))) {
+    throw fail('请先确认各参演队伍的本轮队长', 409)
+  }
 
   const { type, playersPerStage } = show.lineupStrategy
   for (const entry of entries) {
@@ -215,6 +222,6 @@ function validateLineup(show, entries, context, fail) {
 }
 
 module.exports = {
-  normalizeLineupStrategy, planError, poolNumber, lineupTeamIds, stageQuota, pkRosterError, assertPkSingleStage,
+  normalizeLineupStrategy, usesCaptainLineup, planError, poolNumber, lineupTeamIds, stageQuota, pkRosterError, assertPkSingleStage,
   teamSongsReady, selectStage, castStage, validateLineup
 }

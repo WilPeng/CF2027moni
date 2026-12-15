@@ -446,6 +446,8 @@ export interface AudienceStageState {
   revealedCount: number
   showCast?: boolean
   ruleTeamId?: string
+  stepIndex?: number
+  lockedCast?: boolean
 }
 
 export type AudienceRevealAction =

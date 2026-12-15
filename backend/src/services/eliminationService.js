@@ -854,7 +854,7 @@ async function applyStageDecisions(round, decisions, rules) {
     await records.updateOne({ _id: id }, { $setOnInsert: {
       id, roundId: round.id, roundIndex: round.index, playerId: player.playerId,
       userId: player.playerId, userName: player.playerName, teamId: player.teamId, teamName: player.teamName,
-      reason: reasonByMethod[rule?.method] ?? '舞台揭晓淘汰', eliminated: true,
+      reason: farewell[index].overallStep ? '全场个人喜爱度淘汰' : reasonByMethod[rule?.method] ?? '舞台揭晓淘汰', eliminated: true,
       eliminatedAt: now, createdAt: now, updatedAt: now
     } }, { upsert: true })
     await users.updateOne({ id: player.playerId }, { $set: { status: 'eliminated' } })

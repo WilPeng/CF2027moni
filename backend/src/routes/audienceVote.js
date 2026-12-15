@@ -19,7 +19,9 @@ const {
   stageRoster, stagePlayers, normalizeStageEntries, normalizeStageTheme, readAudienceStages, visibleStages
 } = require('../services/audienceStage')
 const { createRevealPortraitRouter } = require('./revealPortraits')
-const { requirePlan, loadPlanContext, visiblePlan, lockedStagePlayers, updatePlan } = require('../services/eliminationPlan')
+const { requirePlan, loadPlanContext, loadBallotPerformances, visiblePlan, lockedStagePlayers,
+  overallStagePlayers, updatePlan } = require('../services/eliminationPlan')
+const { currentRules, stageForRule, protectStageSurvivors } = require('../services/eliminationSchedule')
 
 const router = express.Router()
 
@@ -169,7 +171,12 @@ async function eliminationPlanRequest(req, res, round, body) {
   const stages = readAudienceStages(session?.reveal)
   const plan = session?.eliminationPlan
   const actor = req.user
-  if (!body && !isAdmin(req)) return res.json({ success: true, data: visiblePlan(plan, stages, null, actor) })
+  const canViewBallot = !isAdmin(req) && plan?.rules.some(rule =>
+    rule.method === 'ballot' && rule.voteStatus !== 'pending' && rule.members.some(member => member.playerId === actor.userId))
+  if (!body && !isAdmin(req)) {
+    const performances = canViewBallot ? await loadBallotPerformances(round, await findShowFormat(round)) : undefined
+    return res.json({ success: true, data: visiblePlan(plan, stages, null, actor, performances) })
+  }
   const filter = { roundId: { $in: roundIds(round) } }
   const [format, final] = await Promise.all([findShowFormat(round), findReleasedRanking(round)])
   const rankings = session ? final?.rankings ?? session.reveal?.rankings ?? await loadVoteResults(filter) : []
@@ -183,7 +190,8 @@ async function eliminationPlanRequest(req, res, round, body) {
   requirePlan(session && rankings.length, '请先生成本轮个人喜爱度投票')
   const progress = session.reveal ?? { rankings, cells: {}, groups: [] }
   const next = await updatePlan(round, session, context, actor, body, progress)
-  return res.json({ success: true, data: visiblePlan(next, stages, context, actor) })
+  const performances = canViewBallot ? await loadBallotPerformances(round, format) : undefined
+  return res.json({ success: true, data: visiblePlan(next, stages, context, actor, performances) })
 }
 
 for (const method of ['get', 'post']) {
@@ -239,6 +247,8 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
       const { action, index, stageId, title } = req.body
       const fail = (status, error) => res.status(status).json({ success: false, error })
       const plan = session?.eliminationPlan
+      const schedule = plan?.schedule
+      const stepPending = schedule && schedule.cursor < schedule.steps.length
       if (final && !plan) return fail(409, '本轮喜爱度已完成揭晓')
       if (plan && plan.phase !== 'arranging') return fail(409, '舞台结果已锁定')
       if (plan) {
@@ -277,27 +287,40 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
         if (stageId !== undefined && stageId !== id) return fail(409, '舞台场次已变更，请刷新后重试')
         if (isStageLive(progress)) return fail(409, '请先完成当前舞台揭晓')
         const rankings = progress?.rankings ?? await loadVoteResults(filter)
-        const { ruleTeamId } = req.body
-        if (ruleTeamId && !plan) return fail(409, '请先开启本轮舞台与淘汰')
-        const context = plan && await loadPlanContext(round, rankings, format)
+        const { ruleTeamId, overallStep, stepIndex } = req.body
+        if ((ruleTeamId || overallStep) && !plan) return fail(409, '请先开启本轮舞台与淘汰')
+        if (stepPending && (!schedule.active || schedule.active.pendingDecisions ||
+            stepIndex !== schedule.cursor || (!ruleTeamId && !overallStep))) {
+          return fail(409, '请按当前预设淘汰步骤开启舞台')
+        }
+        if (overallStep && (!stepPending || ruleTeamId || !schedule.active.resolution)) {
+          return fail(409, '当前步骤未安排个人喜爱度淘汰')
+        }
+        const rule = currentRules(plan).find(item => item.teamId === ruleTeamId)
+        if (rule && stageForRule(stages, rule)) return fail(409, '本团已完成本步骤的上台安排')
+        if (overallStep && stages.some(item => item.stepIndex === stepIndex)) return fail(409, '本步骤已安排舞台')
+        const context = plan && protectStageSurvivors(await loadPlanContext(round, rankings, format), stages, schedule?.cursor)
         const roster = stageRoster(plan ? context.players : rankings)
-        const players = ruleTeamId
+        const players = overallStep ? overallStagePlayers(plan, context, req.body.selected) : ruleTeamId
           ? lockedStagePlayers(plan, context, ruleTeamId, req.body.selected)
           : stageSnapshot(req.body, roster)
         if (!players) return fail(400, '请选择本轮参加揭晓的选手，并设置结果')
         if (title !== undefined && (typeof title !== 'string' || title.trim().length > 80)) {
           return fail(400, '舞台名称须在 80 个字符以内')
         }
-        const rule = plan?.rules.find(item => item.teamId === ruleTeamId)
-        if (plan) validateManagedCast(players, stages, plan, context, ruleTeamId)
+        if (plan) validateManagedCast(players, stages, plan, context, ruleTeamId, stepPending ? stepIndex : undefined)
         return save([...stages, {
-          id, title: title?.trim() || rule?.teamName || `第 ${stages.length + 1} 场`, revealedCount: 0, players,
-          ...(plan && { managed: true }), ...(rule && { ruleTeamId })
+          id, title: title?.trim() || rule?.teamName || (overallStep ? '个人喜爱度淘汰' : `第 ${stages.length + 1} 场`),
+          revealedCount: 0, players, ...(plan && { managed: true }), ...(rule && { ruleTeamId }),
+          ...(stepPending && { stepIndex, lockedCast: true })
         }], rankings)
       }
 
       if (!stage || (stageId === undefined ? stages.length !== 1 : stageId !== stage.id)) {
         return fail(409, '当前舞台已变更，请刷新后重试')
+      }
+      if (stage.stepIndex !== undefined && (stage.stepIndex !== schedule?.cursor || schedule.active?.pendingDecisions)) {
+        return fail(409, '本步骤的舞台结果已锁定')
       }
       const update = patch => save([...stages.slice(0, -1), { ...stage, ...patch }])
       if (action === 'reset') {
@@ -312,15 +335,16 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
       }
       if (stage.revealedCount === stage.players.length) return fail(409, '本场舞台已完成揭晓')
       const editable = action === 'configure' || req.body.players !== undefined
-      const context = stage.managed && editable ? await loadPlanContext(round, progress.rankings, format) : null
+      const context = stage.managed && editable
+        ? protectStageSurvivors(await loadPlanContext(round, progress.rankings, format), stages, schedule?.cursor) : null
       const players = editable ? stageSnapshot(req.body, stageRoster(context?.players ?? progress.rankings)) : stage.players
       if (!players) return fail(400, '请选择本轮参加揭晓的选手，并设置结果')
       if (context) {
-        if (stage.ruleTeamId && (players.length !== stage.players.length || players.some(player => !stage.players.some(previous =>
+        if ((stage.ruleTeamId || stage.lockedCast) && (players.length !== stage.players.length || players.some(player => !stage.players.some(previous =>
           previous.playerId === player.playerId && previous.outcome === player.outcome)))) {
-          return fail(409, '整团舞台只可调整待揭晓顺序，团员与淘汰结果由赛制决定')
+          return fail(409, '本场只可调整待揭晓顺序，名单与结果由赛制决定')
         }
-        validateManagedCast(players, stages.slice(0, -1), plan, context, stage.ruleTeamId)
+        validateManagedCast(players, stages.slice(0, -1), plan, context, stage.ruleTeamId, stage.stepIndex)
       }
       if (stage.players.slice(0, stage.revealedCount).some((player, position) =>
         player.playerId !== players[position]?.playerId || player.outcome !== players[position]?.outcome)) {
@@ -336,9 +360,12 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
   }
 })
 
-function validateManagedCast(players, previous, plan, context, ruleTeamId) {
-  const used = new Set(previous.filter(stage => stage.managed).flatMap(stage => stage.players.map(player => player.playerId)))
-  const reserved = new Set(plan.rules.filter(rule => rule.teamId !== ruleTeamId).flatMap(rule => rule.members.map(member => member.playerId)))
+function validateManagedCast(players, previous, plan, context, ruleTeamId, stepIndex) {
+  const used = new Set(previous.filter(stage => stage.managed).flatMap(stage => stage.players
+    .filter(player => stepIndex === undefined || stage.stepIndex === undefined || stage.stepIndex === stepIndex || player.outcome !== 'safe')
+    .map(player => player.playerId)))
+  const reserved = new Set(currentRules(plan).filter(rule => rule.teamId !== ruleTeamId)
+    .flatMap(rule => rule.members.map(member => member.playerId)))
   requirePlan(!players.some(player => used.has(player.playerId) || reserved.has(player.playerId)),
     '名单包含已参加揭晓或需要随整团上台的选手')
   const eligible = new Set(context.players.filter(player => player.eligible).map(player => player.playerId))

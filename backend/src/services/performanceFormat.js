@@ -3,7 +3,7 @@ const { calcPlayerScore, rollPlayerRating } = require('./playerPerformanceScorin
 const { calcTeamRating } = require('./teamRating')
 const { AUDIENCE_MODES, readGame, contestantInputs, voteForStages, showAbstainRange } = require('./showAudienceScoring')
 const { SHOW_GAME_MODES } = require('./showStageGameConfig')
-const { normalizeLineupStrategy, assertPkSingleStage, validateLineup } = require('./showLineupStrategy')
+const { normalizeLineupStrategy, usesCaptainLineup, assertPkSingleStage, validateLineup } = require('./showLineupStrategy')
 
 const SHOW_LABELS = {
   team_show: '团秀',
@@ -113,6 +113,11 @@ function normalizeShows(input) {
 
 function showEntries(show, context) {
   if (show.lineupStrategy?.type === 'team') return show.entries.filter(entry => entry.teamId)
+  if (usesCaptainLineup(show)) {
+    const playerIds = context.teams.filter(team => team.players.some(player => player.id === team.captainId))
+      .map(team => team.captainId)
+    return show.entries.map(entry => ({ ...entry, playerIds }))
+  }
   if (show.kind !== 'team_show') return show.entries
   const saved = new Map(show.entries.map(entry => [entry.teamId, entry]))
   return context.teams.filter(team => team.players.length).map(team => {

@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto')
-const { isIP } = require('node:net')
+const { BlockList, isIP } = require('node:net')
 const { getCollection } = require('../config/db')
 const { literalSearch } = require('../utils/listQuery')
 
@@ -20,27 +20,37 @@ const apiCategories = new Map([
   ['elimination', 'elimination'], ['chat', 'chat'], ['notifications', 'notification']
 ])
 const categories = new Set(['visit', 'other', ...apiCategories.values()])
+const loopback = new BlockList()
+loopback.addSubnet('127.0.0.0', 8)
+loopback.addAddress('::1', 'ipv6')
 
 function normalizeIp(value) {
   const ip = value?.trim().replace(/^::ffff:(?=\d+\.)/i, '')
   return isIP(ip) ? ip.toLowerCase() : null
 }
 
-function clientIp(req) {
+function isLoopback(ip) {
+  return Boolean(ip) && loopback.check(ip, isIP(ip) === 6 ? 'ipv6' : 'ipv4')
+}
+
+function visitorIp(req) {
   const peer = normalizeIp(req.socket.remoteAddress)
+  if (!isLoopback(peer)) return peer
+
   const header = process.env.SF_AUDIT_PROXY_IP_HEADER?.trim().toLowerCase()
-  if (!header || (peer !== '127.0.0.1' && peer !== '::1')) return peer
-  const value = req.headers[header]
-  if (typeof value !== 'string') return peer
+  const value = header && req.headers[header]
+  if (typeof value !== 'string' || !value) return null
+
   const forwardedIp = header === 'x-forwarded-for' ? value.split(',').at(-1) : value
-  return normalizeIp(forwardedIp) || peer
+  const ip = normalizeIp(forwardedIp)
+  return isLoopback(ip) ? null : ip
 }
 
 async function recordAudit(req, gameId, session, event) {
   const { account, player } = session || {}
   try {
     await auditEntries().insertOne({
-      _id: randomUUID(), gameId, ip: clientIp(req), createdAt: new Date().toISOString(),
+      _id: randomUUID(), gameId, ip: visitorIp(req), createdAt: new Date().toISOString(),
       accountId: account?.id ?? null, accountName: account?.name ?? null,
       playerId: player?.id ?? null, playerName: player?.name ?? null, role: player?.role ?? null,
       ...event
@@ -85,7 +95,12 @@ async function listAccessAudit(gameId, query, { skip, limit }) {
     entries.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).toArray(),
     entries.countDocuments(filter)
   ])
-  return { list: rows.map(({ _id: id, gameId: _, ...entry }) => ({ id, ...entry })), total }
+  return {
+    list: rows.map(({ _id: id, gameId: _, ...entry }) => ({
+      id, ...entry, ip: isLoopback(entry.ip) ? null : entry.ip
+    })),
+    total
+  }
 }
 
 async function initAccessAuditIndexes() {

@@ -105,14 +105,39 @@ export interface DangerQueueEntry {
 }
 
 export type EliminationPhase = 'arranging' | 'applying' | 'pk' | 'confirmed'
-export type EliminationMetric = 'team_show' | 'overall'
+export type EliminationMetric = 'team_show' | 'overall' | 'selected'
 export type EliminationMethod = 'popularity' | 'ballot' | 'manual'
 export interface EliminationMember { playerId: string; playerName: string }
+export interface EliminationResolution { fixed: string[]; tied: string[]; missing: number }
+export type EliminationStep =
+  | { kind: 'teams'; source: 'slots' | 'team_show' | 'overall'; positions: number[]; method: EliminationMethod; quota: number }
+  | { kind: 'overall'; quota: number }
+
+export interface EliminationPreparation {
+  teamCount: number
+  editable: boolean
+  teams: { index: number; name: string }[]
+  steps: EliminationStep[]
+}
+
+export interface EliminationSchedule {
+  steps: EliminationStep[]
+  cursor: number
+  active: null | {
+    teamIds?: string[]
+    resolution?: EliminationResolution
+    members?: EliminationMember[]
+    applying: boolean
+    stageId: string | null
+  }
+  completed: { eliminated: EliminationMember[]; stageIds: string[]; skipped?: boolean }[]
+}
 
 export interface EliminationRule {
   teamId: string
   teamName: string
-  metric: EliminationMetric
+  metric: EliminationMetric | 'slots'
+  stepIndex?: number
   method: EliminationMethod
   quota: number
   members: EliminationMember[]
@@ -121,16 +146,18 @@ export interface EliminationRule {
   voters: string[]
   voteStatus: 'pending' | 'open' | 'closed'
   submitted: number
+  ballots: { voterId: string; targetId: string; defaulted?: boolean }[]
   counts: Record<string, number>
   stageId: string | null
-  resolution: { fixed: string[]; tied: string[]; missing: number } | null
+  resolution: EliminationResolution | null
 }
 
 export interface EliminationPlan {
   phase: EliminationPhase | null
   teams: { teamId: string; name: string }[]
-  bottomTeams: Record<EliminationMetric, string[]>
+  bottomTeams: Record<Exclude<EliminationMetric, 'selected'>, string[]>
   rules: EliminationRule[]
+  schedule: EliminationSchedule | null
   decisions: (EliminationMember & { outcome: import('./performance').AudienceStageOutcome })[] | null
 }
 
@@ -139,17 +166,23 @@ export interface PlayerEliminationPlan {
   ballots: {
     teamId: string
     teamName: string
+    stepIndex?: number
     status: 'open' | 'closed'
-    candidates: EliminationMember[]
+    candidates: (EliminationMember & { protected: boolean; performances: {
+      stage: string; show?: string; rating: string | null; score: number | null
+    }[] })[]
     myVote: string | null
+    myVoteDefaulted?: boolean
   }[]
 }
 
 export type EliminationPlanAction =
   | { action: 'start' | 'apply' | 'finish' }
   | { action: 'saveRule'; teamId: string; metric: EliminationMetric; method: EliminationMethod; quota: number }
-  | { action: 'saveOrder'; teamId: string; order: string[] }
-  | { action: 'removeRule' | 'openVote' | 'closeVote'; teamId: string }
+  | { action: 'saveRules'; teamIds: string[]; metric: EliminationMetric; method: EliminationMethod; quota: number }
+  | { action: 'beginStep' | 'completeStep' | 'skipStep'; stepIndex: number }
+  | { action: 'saveOrder'; teamId: string; stepIndex?: number; order: string[] }
+  | { action: 'removeRule' | 'openVote' | 'closeVote'; teamId: string; stepIndex?: number }
 
 // 危险名单状态
 export interface DangerStatus {

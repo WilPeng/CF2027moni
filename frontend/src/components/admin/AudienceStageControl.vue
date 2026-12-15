@@ -60,7 +60,7 @@
       <div class="stage-heading">
         <div>
           <h3 id="order-title" ref="stepHeading" tabindex="-1">揭晓顺序与结果</h3>
-          <p>{{ stage?.ruleTeamId ? '团员和结果已由赛制锁定，可调整待揭晓顺序。' : '按列表从上到下揭晓。可拖动调序，也可用每行的排序按钮。' }}</p>
+          <p>{{ castLocked ? '名单和结果已由赛制锁定，可调整待揭晓顺序。' : '按列表从上到下揭晓。可拖动调序，也可用每行的排序按钮。' }}</p>
         </div>
         <t-button size="small" variant="outline" :disabled="busy || !rankings.length || draft.length - revealedCount < 2"
           @click="sortByPopularity">按喜爱度从高到低排</t-button>
@@ -75,7 +75,7 @@
             {{ entry.playerName }}
             <t-tag v-if="index < revealedCount" size="small" theme="success" variant="light">已揭晓</t-tag>
           </span>
-          <span v-if="stage?.ruleTeamId || index < revealedCount" :data-outcome="entry.outcome" class="outcome-label">
+          <span v-if="castLocked || index < revealedCount" :data-outcome="entry.outcome" class="outcome-label">
             {{ outcomeLabels[entry.outcome] }}
           </span>
           <t-radio-group v-else v-model="entry.outcome" size="small" :disabled="busy" :aria-label="entry.playerName + '的结果'">
@@ -131,16 +131,20 @@
     <section v-else-if="stage" class="stage-content" aria-label="现场揭晓">
       <AudienceStageBoard :key="stage.id" :state="stage" :round-id="roundId" :theme="themeSource">
         <template #fullscreen-controls>
-          <t-button v-if="canOperate && isCurrent && nextPlayer" theme="primary" :loading="busy"
+          <t-button v-if="canOperate && isCurrent && nextPlayer && !stageLocked" theme="primary" :loading="busy"
             @click="publishNext">揭晓 {{ nextPlayer.playerName }}</t-button>
         </template>
       </AudienceStageBoard>
     </section>
+    <div v-else-if="plannedStep" class="stage-actions">
+      <p class="stage-note">本轮按预设顺序执行，请从当前淘汰步骤安排上台。</p>
+      <t-button theme="primary" @click="emit('reviewResults')">前往当前淘汰步骤</t-button>
+    </div>
     <p v-else-if="!publishAllowed" class="stage-note">开启本轮舞台后可安排上台名单。</p>
     <p v-else class="stage-note">当前可查看已开放的舞台。</p>
 
     <p v-if="error" class="stage-error" role="alert">{{ error }}</p>
-    <footer v-if="canOperate && (!stage || isCurrent)" class="stage-actions" aria-label="当前步骤操作">
+    <footer v-if="canOperate && (!stage || isCurrent) && (!plannedStep || stage)" class="stage-actions" aria-label="当前步骤操作">
       <div class="stage-action-summary" aria-live="polite">
         <template v-if="activeStep === 'live' && nextPlayer">
           <strong>下一位 · {{ nextPlayer.playerName }}</strong>
@@ -152,7 +156,7 @@
       <div class="stage-action-buttons">
         <t-button v-if="activeStep === 'cast' && stage" variant="text" :disabled="busy" @click="cancelEdit">取消调整</t-button>
         <t-button v-if="activeStep === 'order' || activeStep === 'review'" variant="outline" :disabled="busy" @click="goBack">
-          {{ activeStep === 'order' && stage?.ruleTeamId ? '取消调整' : '上一步' }}
+          {{ activeStep === 'order' && castLocked ? '取消调整' : '上一步' }}
         </t-button>
         <t-button v-if="activeStep === 'cast'" theme="primary" :disabled="busy || !draft.length"
           @click="goToStep('order')">下一步 · 排顺序</t-button>
@@ -161,14 +165,16 @@
         <t-button v-else-if="activeStep === 'review'" theme="primary" :loading="busy" :disabled="!draft.length"
           @click="commitReview">{{ stage ? '保存并回到现场' : '开启舞台揭晓' }}</t-button>
         <template v-else>
-          <t-button v-if="nextPlayer" variant="outline" :disabled="busy" @click="goToStep(stage?.ruleTeamId ? 'order' : 'cast')">
+          <t-button v-if="nextPlayer && !stageLocked" variant="outline" :disabled="busy" @click="goToStep(castLocked ? 'order' : 'cast')">
             调整待揭晓
           </t-button>
-          <t-button v-if="revealedCount > 0" variant="text" :disabled="busy" @click="resetOpen = true">重新揭晓</t-button>
-          <t-button v-if="nextPlayer" theme="primary" :loading="busy" @click="publishNext">揭晓 {{ nextPlayer.playerName }}</t-button>
+          <t-button v-if="revealedCount > 0 && !stageLocked" variant="text" :disabled="busy" @click="resetOpen = true">重新揭晓</t-button>
+          <t-button v-if="nextPlayer && !stageLocked" theme="primary" :loading="busy" @click="publishNext">揭晓 {{ nextPlayer.playerName }}</t-button>
           <template v-else>
-            <t-button variant="outline" :disabled="busy" @click="selectStage('new')">准备下一场</t-button>
-            <t-button theme="primary" :disabled="busy" @click="emit('reviewResults')">前往淘汰确认</t-button>
+            <t-button v-if="!plannedStep" variant="outline" :disabled="busy" @click="selectStage('new')">准备下一场</t-button>
+            <t-button theme="primary" :disabled="busy" @click="emit('reviewResults')">
+              {{ plannedStep ? '返回当前淘汰步骤' : '前往淘汰确认' }}
+            </t-button>
           </template>
         </template>
       </div>
@@ -211,6 +217,8 @@ const props = defineProps<{
   released: boolean
   disabled: boolean
   reservedIds?: string[]
+  plannedStep?: boolean
+  lockedStageIds?: string[]
 }>()
 const emit = defineEmits<{ update: [state: AudienceRevealState]; refresh: []; reviewResults: [] }>()
 const steps: { key: StageStep; label: string }[] = [
@@ -240,21 +248,24 @@ const latestLive = computed(() => Boolean(latestStage.value &&
 watch(() => latestStage.value?.id, id => {
   if (id && latestLive.value) selectedId.value = id
 })
-const stage = computed(() => selectedId.value === 'new' && !latestLive.value
+const stage = computed(() => selectedId.value === 'new' && !latestLive.value && !props.plannedStep
   ? undefined
   : props.stages.find(item => item.id === selectedId.value) ?? latestStage.value)
 const stageSections = computed(() => [
   ...props.stages.map(item => ({ key: item.id, label: item.title })),
-  ...(!props.released && !latestLive.value && props.publishAllowed ? [{ key: 'new', label: '新场草稿' }] : [])
+  ...(!props.released && !latestLive.value && !props.plannedStep && props.publishAllowed ? [{ key: 'new', label: '新场草稿' }] : [])
 ])
 const isCurrent = computed(() => stage.value?.id === latestStage.value?.id)
+const castLocked = computed(() => !!(stage.value?.ruleTeamId || stage.value?.lockedCast))
+const stageLocked = computed(() => !!stage.value && props.lockedStageIds?.includes(stage.value.id))
 const canOperate = computed(() => props.publishAllowed && !props.released && !props.disabled)
 const nextStageId = computed(() => `stage-${props.stages.length + 1}`)
 const defaultTitle = computed(() => `第 ${props.stages.length + 1} 场`)
 const revealedCount = computed(() => stage.value?.revealedCount ?? 0)
 const nextPlayer = computed(() => stage.value?.players[revealedCount.value])
 const activeStep = computed<StageStep>(() =>
-  !canOperate.value || (stage.value && (!isCurrent.value || !nextPlayer.value)) ? 'live' : step.value)
+  !canOperate.value || stageLocked.value || (!stage.value && props.plannedStep) ||
+  (stage.value && (!isCurrent.value || !nextPlayer.value)) ? 'live' : step.value)
 const activeStepIndex = computed(() => steps.findIndex(item => item.key === activeStep.value))
 const draft = computed({
   get: () => (stage.value ? stageDraft.value : newDraft.value),
@@ -369,7 +380,7 @@ function cancelEdit() {
 
 function goBack() {
   if (activeStep.value === 'review') void goToStep('order')
-  else if (stage.value?.ruleTeamId) cancelEdit()
+  else if (castLocked.value) cancelEdit()
   else void goToStep('cast')
 }
 
@@ -524,26 +535,26 @@ function sortByPopularity() {
 }
 
 async function commitReview() {
-  if (!canOperate.value || busy.value || !draft.value.length) return
+  if (!canOperate.value || stageLocked.value || busy.value || !draft.value.length) return
   const current = stage.value
   const players = stageEntries()
   if (!await persistTheme()) return
   if (current) {
     if (!isCurrent.value) return
     if (!dirty.value || await run({ action: 'configure', players }, current.id)) await goToStep('live')
-  } else if (!latestLive.value) {
+  } else if (!latestLive.value && !props.plannedStep) {
     await run({ action: 'open', title: title.value, players }, nextStageId.value)
   }
 }
 
 function resetReveal() {
-  if (!canOperate.value || !stage.value || !isCurrent.value || stage.value.revealedCount === 0) return
+  if (!canOperate.value || stageLocked.value || !stage.value || !isCurrent.value || stage.value.revealedCount === 0) return
   void run({ action: 'reset' }, stage.value.id)
 }
 
 async function publishNext() {
   const current = stage.value
-  if (!current || !isCurrent.value || !nextPlayer.value || busy.value || !canOperate.value) return
+  if (!current || !isCurrent.value || !nextPlayer.value || busy.value || !canOperate.value || stageLocked.value) return
   await run({ action: 'next', index: current.revealedCount }, current.id)
 }
 

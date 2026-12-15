@@ -19,7 +19,7 @@ const DangerConfirm = require('../models/DangerConfirm')
 const { roundIds, findShowFormat, canEditShowRules, showTeamRatingRules, withRoundMutation, replaceRoundData } = require('../services/performanceMutation')
 const { ensureRoundAudience, generateAudienceVoteForRound } = require('../services/audienceVoteService')
 const { SHOW_LABELS, formatError, normalizeShows, showEntries, calculateShow, calculateFormat, rankBy, rankShowTeamsByGroup } = require('../services/performanceFormat')
-const { planError, pkRosterError, assertPkSingleStage, poolNumber, lineupTeamIds, stageQuota, teamSongsReady, selectStage, castStage } = require('../services/showLineupStrategy')
+const { planError, pkRosterError, assertPkSingleStage, poolNumber, lineupTeamIds, stageQuota, teamSongsReady, selectStage, castStage, usesCaptainLineup } = require('../services/showLineupStrategy')
 const { assertSongBallotAllows, ballotKinds, fixedSongSeats, readSongBallot, reserveSongSeat } = require('../services/songBallot')
 const { createSongBallotRouter } = require('./songBallot')
 const {
@@ -133,14 +133,18 @@ function lineupView(format, context, round, actor, ballot, teamWorkspace = false
   const songsOpen = current && ['concurrent', 'song_select'].includes(season?.currentStage) && round.songReleased
   const strategyCastOpen = castOpen || (current && season.currentStage === 'song_select' && round.songReleased)
   const availableTeams = context.teams.filter(team => team.players.length)
-  const settled = new Set(settledShows(format).map(show => show.kind))
+  const settled = new Map(settledShows(format).map(show => [show.kind, show]))
   return {
     castEditable: Boolean(!format?.result && (adminEditable || (!admin && castOpen))),
     songsEditable: Boolean(!format?.result && (adminEditable || (!admin && songsOpen))),
     captainTeamId: (teamWorkspace ? memberTeam : captain)?.id ?? null, revision: format?.revision ?? 0,
     shows: (format?.shows ?? []).filter(show => show.enabled && show.kind !== 'team_show').map(show => {
       const { kind, scoreSource, stageCount, lineupStrategy } = show
-      const locked = Boolean(format.result || settled.has(kind))
+      const settledShow = settled.get(kind)
+      const locked = Boolean(format.result || settledShow)
+      const autoCast = usesCaptainLineup(show)
+      const settledStages = autoCast ? settledShow?.stages : undefined
+      const entries = autoCast && !settledStages ? showEntries(show, context) : show.entries
       const ballotManaged = Boolean(ballot?.kinds.includes(kind))
       const activeDecision = ballotManaged && ballot.status !== 'settled'
       const fixedSeats = admin && activeDecision ? fixedSongSeats(ballot).filter(seat => ballot.pools.some(pool => pool.id === seat.poolId && pool.kind === kind)) : []
@@ -154,15 +158,17 @@ function lineupView(format, context, round, actor, ballot, teamWorkspace = false
         songsEditable: Boolean(!locked && !ballotManaged && adminEditable),
         ...(lineupStrategy && {
           lineupStrategy, ballotManaged, planError: planError(show, context.teamCount), stageQuota: stageQuota(show, context.teamCount),
-          castEditable: Boolean(!locked && (adminEditable || (!admin && (strategyCastOpen || songsConfirmed)))),
+          castEditable: Boolean(!autoCast && !locked && (adminEditable || (!admin && (strategyCastOpen || songsConfirmed)))),
           readyTeams: availableTeams.filter(team => teamSongsReady(show, team.id, context)).map(team => team.id),
           stageCapacity: lineupStrategy.type === 'shared' ? context.teamCount :
             lineupStrategy.type === 'balanced' ? lineupStrategy.playersPerStage : 1
         }),
-        entries: show.entries.map(({ score, ...entry }, index) => {
+        entries: entries.map(({ score, ...entry }, index) => {
           const fixed = fixedSeats.filter(seat => seat.stageId === entry.id)
           const song = context.songsById.get(entry.songId)
           const stage = { ...entry, songName: song?.name }
+          const settledStage = settledStages?.find(row => row.id === entry.id)
+          if (settledStage) stage.playerIds = settledStage.members.map(member => member.playerId)
           if (kind === 'pk_show' && song) {
             const { id, name, artist, style, difficulty, mainAttribute, baseVocal, baseDance, risk, description } = song
             stage.song = { id, name, artist, style, difficulty, mainAttribute, baseVocal, baseDance, risk, description, type: kind }
@@ -498,9 +504,10 @@ function createPerformanceFormatRouter(resolveRound) {
     const showBoard = board.shows.find(show => show.kind === kind)
     const admin = req.user.role === 'admin'
     if (!admin && mode === 'selection') {
-      if (show?.lineupStrategy?.type === 'shared') throw formatError('赛前秀由各队共演管理员指定的歌曲')
+      if (show?.lineupStrategy?.type === 'shared') throw formatError(`${SHOW_LABELS[kind]}由各队共演管理员指定的歌曲`)
       throw formatError('请在队内聊天室填写选歌决策，舞台将统一分配', 409)
     }
+    if (show && mode === 'cast' && usesCaptainLineup(show)) throw formatError('队长秀自动采用本轮各队队长名单', 409)
     if (teamWorkspace && (mode !== 'cast' || remove === true)) throw formatError('这里只能编辑本队的参演名单', 403)
     const permissions = show?.lineupStrategy ? showBoard : board
     const editable = mode === 'selection' ? showBoard?.assignmentEditable : mode === 'cast' ? permissions?.castEditable : permissions?.songsEditable

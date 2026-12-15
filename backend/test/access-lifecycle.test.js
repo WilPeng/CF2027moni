@@ -122,10 +122,11 @@ function launch(t) {
     if (previousSecret === undefined) delete process.env.JWT_SECRET
     else process.env.JWT_SECRET = previousSecret
   })
-  return async (path, { token, method = 'GET', body, remoteAddress = '127.0.0.1', forwardedFor } = {}) => {
+  return async (path, { token, method = 'GET', body, remoteAddress = '127.0.0.1', forwardedFor, realIp } = {}) => {
     const head = [`${method} /api/shengfeng2027${path} HTTP/1.1`, 'Host: localhost', 'Connection: close']
     if (token) head.push(`Authorization: Bearer ${token}`)
     if (forwardedFor) head.push(`X-Forwarded-For: ${forwardedFor}`)
+    if (realIp) head.push(`X-Real-IP: ${realIp}`)
     const payload = body === undefined ? '' : JSON.stringify(body)
     if (body !== undefined) {
       head.push('Content-Type: application/json', `Content-Length: ${Buffer.byteLength(payload)}`)
@@ -544,6 +545,38 @@ test('access audit filters visits and operations without mixing accounts on a sh
   assert.equal(failed.json.data.total, 1)
   assert.equal(failed.json.data.list[0].status, 403)
   assert.equal(data.AccessAudit.find(row => row.operation === '退出登录').ip, '203.0.113.210')
+})
+
+test('access audit reports the visitor address and omits the local proxy address', async t => {
+  resetFixtures()
+  const previousHeader = process.env.SF_AUDIT_PROXY_IP_HEADER
+  delete process.env.SF_AUDIT_PROXY_IP_HEADER
+  t.after(() => {
+    if (previousHeader === undefined) delete process.env.SF_AUDIT_PROXY_IP_HEADER
+    else process.env.SF_AUDIT_PROXY_IP_HEADER = previousHeader
+  })
+
+  const request = launch(t)
+  const admin = await login(request, 'fixture-admin')
+  const visit = async options => {
+    const result = await request('/logs/page-visit', {
+      method: 'POST', body: { path: '/games/shengfeng2027/login' }, ...options
+    })
+    assert.equal(result.status, 200)
+    return data.AccessAudit.at(-1).ip
+  }
+
+  assert.equal(await visit({ realIp: '198.51.100.5' }), null)
+  process.env.SF_AUDIT_PROXY_IP_HEADER = 'x-real-ip'
+  assert.equal(await visit({ realIp: '2001:db8::5', remoteAddress: '::ffff:7f00:1' }), '2001:db8::5')
+  assert.equal(await visit({ realIp: '198.51.100.5', remoteAddress: '203.0.113.5' }), '203.0.113.5')
+  assert.equal(await visit({ realIp: '198.51.100.5, 203.0.113.5' }), null)
+  assert.equal(await visit({ realIp: '::ffff:127.0.0.1' }), null)
+  assert.equal(await visit({}), null)
+
+  data.AccessAudit.at(-1).ip = '127.0.0.1'
+  const legacy = await request('/logs/access?keyword=127.0.0.1', { token: admin })
+  assert.equal(legacy.json.data.list[0].ip, null)
 })
 
 test('admins can move contestants from either table and retain empty login accounts', async t => {
@@ -1328,8 +1361,10 @@ test('guided extra shows confirm songs before casting and preserve balanced PK c
     request(path + subpath, { token, method, body: { roundId, ...body } })
   const shows = [
     { kind: 'team_show', enabled: false },
-    { kind: 'pre_show', lineupStrategy: { type: 'shared' } },
-    { kind: 'x_show', stageCount: 9, lineupStrategy: { type: 'team', selection: 'open', stagesPerTeam: 2, playersPerStage: 2 } },
+    ...['pre_show', 'captain_show'].map(kind => ({
+      kind, lineupStrategy: { type: 'shared' }, scoreSource: 'choice', includeScore: false, rankBonuses: [50, 40]
+    })),
+    { kind: 'x_show', scoreSource: 'stage_choice', stageCount: 9, lineupStrategy: { type: 'team', selection: 'open', stagesPerTeam: 2, playersPerStage: 2 } },
     { kind: 'pk_show', stageCount: 4, lineupStrategy: { type: 'balanced', playersPerStage: 2 } }
   ].map(show => ({ enabled: true, entries: [], scoreSource: 'simulated', includeScore: true, winnerBonus: 0, tieAward: 'all', ...show }))
   const invalid = shows.map(show => show.kind === 'pk_show' ? { ...show, stageCount: 3 } : show)
@@ -1338,6 +1373,7 @@ test('guided extra shows confirm songs before casting and preserve balanced PK c
   assert.equal(saved.status, 200, saved.json.error)
   const stages = Object.fromEntries(saved.json.data.shows.map(show => [show.kind, show.entries]))
   assert.equal(stages.pre_show.length, 1)
+  assert.equal(stages.captain_show.length, 1)
   let revision = saved.json.data.revision
   const update = async (kind, index, mode, token, fields = {}, expected = 200, remove = false, previous = revision) => {
     const result = await write('/lineup', { revision: previous, kind, mode, entry: { id: stages[kind][index].id, ...fields }, remove }, token, 'PUT')
@@ -1370,6 +1406,18 @@ test('guided extra shows confirm songs before casting and preserve balanced PK c
   const sharedStage = preShow.json.data.stageResults[0].stages[0]
   assert.equal(sharedStage.teamId, '')
   assert.deepEqual(sharedStage.credits.map(credit => credit.teamId), teamIds)
+  assert.ok(sharedStage.credits.every(credit => credit.scorePoints === 0))
+  assert.deepEqual(preShow.json.data.stageResults[0].teamAwards.map(award => award.bonusPoints),
+    preShow.json.data.stageResults[0].teamAwards.map(award => [50, 40][award.rank - 1] ?? 0))
+
+  const captainLineup = board => board.data.shows.find(show => show.kind === 'captain_show')
+  const captainSong = await update('captain_show', 0, 'songs', admin, { songId: 'song-0' })
+  assert.deepEqual(captainLineup(captainSong).entries[0].playerIds, teamIds)
+  assert.equal(captainLineup(captainSong).castEditable, false)
+  await update('captain_show', 0, 'cast', admin, { teamId: 'a', playerIds: ['a2'] }, 409)
+  await update('captain_show', 0, 'songs', admin, { songId: 'song-1' })
+  const captainSchedule = await request(path + '?roundId=' + roundId, { token: captains.a })
+  assert.equal(captainSchedule.json.data.schedule.find(show => show.kind === 'captain_show').stages[0].songName, '曲目 1')
 
   for (const kind of ['x_show', 'pk_show']) {
     for (const index of stages[kind].keys()) await update(kind, index, 'songs', admin, { songId: 'song-' + index })
@@ -1434,12 +1482,19 @@ test('guided extra shows confirm songs before casting and preserve balanced PK c
   assert.match((await update('pk_show', 1, 'cast', captains.a, { playerIds: ['a'] }, 409)).error, /只能参加一个/)
   assert.match((await update('pk_show', 0, 'cast', admin, { teamId: 'a', playerIds: ['a2'] }, 409)).error, /只能参加一个/)
   data.Season[0].currentStage = 'performance'
+  data.RoundTeam.find(team => team.id === 'a').captainId = 'a2'
   const result = await write('/settle', { revision })
   assert.equal(result.status, 200, result.json.error)
   const x = result.json.data.result.shows.find(show => show.kind === 'x_show')
   const pk = result.json.data.result.shows.find(show => show.kind === 'pk_show')
+  const captain = result.json.data.result.shows.find(show => show.kind === 'captain_show')
+  assert.equal(captain.stages.length, 1)
+  assert.deepEqual(captain.stages[0].members.map(member => member.playerId), ['a2', 'b', 'c', 'd'])
+  assert.ok(captain.stages[0].credits.every(credit => credit.scorePoints === 0))
+  assert.deepEqual(captain.teamAwards.map(award => award.bonusPoints), captain.teamAwards.map(award => [50, 40][award.rank - 1] ?? 0))
   assert.equal(x.stages.length, 8)
   assert.ok(x.stages.every(stage => stage.members.length === 2 && stage.members.every(member => member.teamId === stage.teamId)))
+  assert.ok(x.stages.every(stage => stage.credits[0].scorePoints === stage.votes))
   assert.ok(pk.stages.every(stage => stage.teamId === '' && stage.members.length === 2 && stage.credits.length === 2))
   assert.equal(new Set(pk.stages.flatMap(stage => stage.members.map(member => member.playerId))).size, 8)
 })

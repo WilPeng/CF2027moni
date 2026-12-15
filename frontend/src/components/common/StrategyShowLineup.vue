@@ -1,11 +1,12 @@
 <template>
   <div class="strategy-lineup">
     <div class="round-toolbar">
-      <label v-if="admin && mode === 'cast'" class="round-toolbar">
+      <label v-if="admin && mode === 'cast' && !autoCast" class="round-toolbar">
         操作队伍
         <t-select v-model="adminTeamId" :options="teamOptions" clearable filterable placeholder="选择本轮队伍" />
       </label>
-      <span v-if="strategy?.type === 'shared'">各队商定 1 人，在同一个舞台共演管理员指定的歌曲。</span>
+      <span v-if="autoCast">本轮各队队长自动参演，共同演绎管理员指定的歌曲。</span>
+      <span v-else-if="strategy?.type === 'shared'">各队商定 1 人，在同一个舞台共演管理员指定的歌曲。</span>
       <span v-else-if="strategy?.type === 'team'">
         每队选 {{ show.stageQuota }} 首，每场派 {{ strategy.playersPerStage }} 人。{{ strategy.selection === 'grouped' ? '每个分区选一首。' : '每场舞台分给一支队伍。' }}
       </span>
@@ -15,7 +16,7 @@
     <p v-if="show.ballotManaged" class="round-inline-note">本秀舞台由选歌决策统一确认。</p>
     <p v-if="show.planError" role="alert">{{ show.planError }}</p>
     <p v-else-if="show.locked" class="round-inline-note">本环节已结算。</p>
-    <p v-else-if="teamId && show.stageQuota" class="round-inline-note">
+    <p v-else-if="!autoCast && teamId && show.stageQuota" class="round-inline-note">
       {{ strategy?.type === 'shared' ? '共演曲目' : '本队已选曲目' }} {{ confirmed.length }} / {{ show.stageQuota }}。
       {{ ready ? (show.castEditable ? '可以安排参演选手。' : '参演名单目前不可编辑。') :
         strategy?.type === 'shared' ? '等待管理员指定歌曲。' : '确认全部曲目后即可安排参演选手。' }}
@@ -44,7 +45,7 @@
             </td>
             <td>
               {{ entry.playerIds.map(id => playerLabels.get(id) ?? id).join('、') || '待安排' }}
-              <span v-if="selected(entry) && ownCast(entry).length" class="round-inline-note">
+              <span v-if="!autoCast && selected(entry) && ownCast(entry).length" class="round-inline-note">
                 本队已派 {{ ownCast(entry).length }} / {{ castCount }} 人
               </span>
             </td>
@@ -122,6 +123,7 @@ const editor = ref<{ mode: ShowLineupMode; entry: ShowLineupStage; revision: num
 const saving = ref(false)
 const error = ref('')
 const strategy = computed(() => props.show.lineupStrategy)
+const autoCast = computed(() => props.show.kind === 'captain_show' && strategy.value?.type === 'shared')
 const teamId = computed(() => props.admin ? adminTeamId.value : props.board.captainTeamId)
 const activeTeams = computed(() => props.board.teams.filter(team => team.players.length))
 const teamNames = computed(() => new Map(props.board.teams.map(team => [team.id, team.name])))
@@ -177,7 +179,7 @@ function hasTeamCast(id: string) {
 }
 
 function songLocked(entry: ShowLineupStage) {
-  return entry.playerIds.length > 0 || (strategy.value?.type !== 'shared' && Boolean(entry.selectedTeamIds?.length))
+  return !autoCast.value && (entry.playerIds.length > 0 || (strategy.value?.type !== 'shared' && Boolean(entry.selectedTeamIds?.length)))
 }
 
 function edit(entry: ShowLineupStage, mode: ShowLineupMode) {

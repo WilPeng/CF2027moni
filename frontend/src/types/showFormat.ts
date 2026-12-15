@@ -364,17 +364,23 @@ export interface PlayerShowFormatState {
 }
 
 export function defaultLineupStrategy(kind: ShowKind): ShowLineupStrategy | undefined {
-  if (kind === 'pre_show') return { type: 'shared' }
-  if (kind === 'x_show') return { type: 'team', stagesPerTeam: 1, playersPerStage: 1, selection: 'open' }
+  if (kind === 'pre_show' || kind === 'captain_show') return { type: 'shared' }
+  if (kind === 'x_show') return { type: 'team', stagesPerTeam: 1, playersPerStage: 2, selection: 'open' }
   if (kind === 'pk_show') return { type: 'balanced', playersPerStage: 2 }
 }
 
 export function defaultShows(): ShowConfig[] {
-  return (Object.keys(showLabels) as ShowKind[]).map(kind => ({
-    kind, enabled: kind === 'team_show', scoreSource: kind === 'pk_show' ? 'choice' : 'approval',
-    includeScore: kind === 'team_show', winnerBonus: 0, rankBonuses: [], abstainRange: { min: 0.05, max: 0.05 }, gameMode: 'none',
-    filmEnabled: true, teamRankBy: 'best', tieAward: 'all', entries: [], lineupStrategy: defaultLineupStrategy(kind),
-    ...(kind === 'pk_show' && { singleStagePerPlayer: true })
-  }))
+  return (Object.keys(showLabels) as ShowKind[]).map(kind => {
+    const soloRanking = kind === 'pre_show' || kind === 'captain_show'
+    return {
+      kind, enabled: kind === 'team_show' || kind === 'pre_show',
+      scoreSource: kind === 'x_show' ? 'stage_choice' : soloRanking || kind === 'pk_show' ? 'choice' : 'approval',
+      includeScore: kind === 'team_show' || kind === 'x_show',
+      winnerBonus: soloRanking ? 50 : 0, rankBonuses: soloRanking ? [50, 40] : [],
+      abstainRange: { min: 0.05, max: 0.05 }, gameMode: 'none',
+      filmEnabled: true, teamRankBy: 'best', tieAward: 'all', entries: [],
+      lineupStrategy: kind === 'pk_show' ? undefined : defaultLineupStrategy(kind)
+    }
+  })
 }
 
