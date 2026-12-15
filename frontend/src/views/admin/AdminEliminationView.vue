@@ -17,9 +17,11 @@
     <ShowSafetySummary :teams="store.dangerStatus?.safeTeams ?? []" />
     <EliminationStageWorkspace v-show="activeSection === 'stage'" :key="currentRound" :round-id="`round-${currentRound}`"
       :editable="seasonStore.getStageStatus(currentRound, 'elimination') === 'current'"
+      :prefer-rules="route.query.tab === 'team-elimination'"
       :queue-size="pkQueue.length" :pending-pk="!!currentPk"
       :eliminated-names="store.records.map(record => record.userName)"
       :ranking-link="{ name: 'AdminRoundPerformance', params: { round: currentRound }, query: { tab: 'audience-vote' } }"
+      :handoff-link="{ name: 'AdminRoundPerformance', params: { round: currentRound }, query: { tab: 'elimination' } }"
       @phase="eliminationPhase = $event" @change="loadAll" @open-pk="activeSection = 'live'" />
     <!-- ===== PK 淘汰控制中心 ===== -->
     <div v-show="activeSection === 'live'" class="pk-section">
@@ -1124,6 +1126,7 @@ watch(currentRound, () => {
   eliminationPhase.value = null
   void loadAll()
 })
+watch(() => route.query.tab, tab => { if (tab === 'team-elimination') activeSection.value = 'stage' })
 useSfRefresh(() => { loadAll() }, /\/(?:elimination|audience-vote\/reveal\/elimination)(?:\/|\?|$)/)
 </script>
 

@@ -369,9 +369,14 @@
           </div>
           <div class="round-toolbar">
             <t-button variant="outline" @click="handleGoToAudienceVote">查看个人喜爱度</t-button>
+            <t-button variant="outline"
+              :disabled="!showReadyForElimination || seasonStore.currentRoundNumber !== currentRoundNumber || advancingToDanger"
+              @click="handleGoToEliminationPage('team-elimination')">
+              设置团内淘汰与内投
+            </t-button>
             <t-button theme="primary"
               :disabled="!showReadyForElimination || seasonStore.currentRoundNumber !== currentRoundNumber"
-              :loading="advancingToDanger" @click="handleGoToEliminationPage">
+              :loading="advancingToDanger" @click="handleGoToEliminationPage()">
               进入舞台与淘汰
             </t-button>
           </div>
@@ -1030,14 +1035,16 @@ async function handleRestartPerformance() {
   }
 }
 
-async function handleGoToEliminationPage() {
+async function handleGoToEliminationPage(tab?: 'team-elimination') {
   if (advancingToDanger.value || !showReadyForElimination.value) return
   if (!canRunPerformance.value && seasonStore.currentStage !== 'danger_confirm' && seasonStore.currentStage !== 'elimination') return
   if (seasonStore.currentRoundNumber !== currentRoundNumber.value) return
   advancingToDanger.value = true
   try {
     if (seasonStore.currentStage !== 'elimination') await seasonStore.setStage(currentRoundNumber.value, 'elimination')
-    await router.push({ name: 'AdminRoundElimination', params: { round: currentRoundNumber.value } })
+    await router.push({
+      name: 'AdminRoundElimination', params: { round: currentRoundNumber.value }, query: tab ? { tab } : undefined
+    })
   } catch (error) {
     MessagePlugin.error(error instanceof Error ? error.message : '进入舞台与淘汰失败')
   } finally { advancingToDanger.value = false }

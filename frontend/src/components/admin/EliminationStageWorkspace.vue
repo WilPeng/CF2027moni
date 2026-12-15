@@ -2,65 +2,80 @@
   <section ref="workspaceRoot" class="round-stack">
     <t-alert v-if="error" theme="error" :message="error" />
     <t-loading v-if="!plan && loading" text="正在读取淘汰工作区…" />
-    <div v-if="plan && !plan.phase" class="round-panel">
-      <h2>舞台与淘汰</h2>
-      <p>开启后可安排整团或个人上台。确认淘汰名单后继续揭晓个人喜爱度。</p>
-      <t-button v-if="editable" theme="primary" :loading="busy" @click="change({ action: 'start' })">
-        开启舞台与淘汰
-      </t-button>
-      <p v-else>进入本轮淘汰环节后可开启。</p>
-    </div>
-
-    <template v-if="plan?.phase">
+    <template v-if="plan">
       <RoundSections :model-value="workspace" :sections="workspaceSections" label="舞台与淘汰流程"
         @update:model-value="selectWorkspace" />
-      <section v-if="plan.phase === 'arranging'" v-show="workspace === 'rules'" class="round-panel" data-workspace-panel="rules">
+      <section v-show="workspace === 'rules'" class="round-panel" data-workspace-panel="rules">
         <div class="round-panel-head">
           <div>
-            <h2 tabindex="-1">团内淘汰赛制</h2>
-            <p>选择赛制后，可一键安排整团上台。已获公演安全资格的选手保留安全资格。</p>
+            <h2 tabindex="-1">团内淘汰与内投</h2>
+            <p>按团秀或公演总分锁定垫底团的淘汰名额。已获公演安全资格的选手保留安全资格。</p>
           </div>
-          <t-button variant="outline" @click="selectWorkspace('control')">前往舞台控制</t-button>
+          <t-button v-if="workspaceSections.some(section => section.key === 'control')"
+            variant="outline" @click="selectWorkspace('control')">前往舞台控制</t-button>
         </div>
-        <form v-if="editable" class="rule-fields" @submit.prevent="saveRule">
-          <label>垫底依据
-            <select v-model="metric" @change="editingTeam = ''">
-              <option value="team_show">团秀得分</option>
-              <option value="overall">公演总分</option>
-            </select>
-          </label>
-          <label>锁定团
-            <select v-model="editingTeam">
-              <option value="" disabled>{{ bottomTeams.length ? '请选择垫底团' : '此榜单暂无可用成绩' }}</option>
-              <option v-for="team in bottomTeams" :key="team.teamId" :value="team.teamId">{{ team.name }}</option>
-            </select>
-          </label>
-          <label>淘汰名额
-            <input v-model.number="quota" type="number" min="1" step="1" required />
-          </label>
-          <label>淘汰方式
-            <select v-model="method">
-              <option v-for="(label, value) in methods" :key="value" :value="value">{{ label }}</option>
-            </select>
-          </label>
-          <t-button type="submit" theme="primary" :loading="busy" :disabled="!editingTeam">保存规则</t-button>
-        </form>
-        <p v-if="bottomTeams.length > 1">榜单垫底并列，请选择本条规则适用的队伍。</p>
-
-        <article v-for="rule in plan.rules" :key="rule.teamId" class="rule-card">
+        <div v-if="!plan.phase" class="rule-entry">
           <div>
-            <h3>{{ rule.teamName }}</h3>
-            <p>{{ rule.metric === 'team_show' ? '团秀' : '总分' }}垫底 · 锁定 {{ rule.quota }} 人 · {{ methods[rule.method] }}</p>
+            <strong>开启本轮后可设置赛制和内投</strong>
+            <p v-if="editable">开启后会暂停尚未公开的个人喜爱度揭晓，直到确认最终淘汰名单。</p>
+            <p v-else>请先完成公演揭晓，再从「公演 → 淘汰交接」进入本轮淘汰。</p>
           </div>
-          <template v-if="rule.stageId">
-            <t-tag theme="success" variant="light">已安排整团上台</t-tag>
-          </template>
-          <template v-else-if="editable">
+          <t-button v-if="editable" theme="primary" :loading="busy" @click="startWorkspace('rules')">开启并设置规则</t-button>
+          <router-link v-else :to="handoffLink">前往淘汰交接</router-link>
+        </div>
+        <div v-else-if="editable && plan.phase === 'arranging'" class="rule-editor">
+          <form class="rule-fields" @submit.prevent="saveRule">
+            <label>垫底依据
+              <select ref="metricField" v-model="metric" :disabled="busy" @change="chooseBottomTeam">
+                <option value="team_show" :disabled="!plan.bottomTeams.team_show.length">团秀得分</option>
+                <option value="overall" :disabled="!plan.bottomTeams.overall.length">公演总分</option>
+              </select>
+            </label>
+            <label>锁定团
+              <select v-model="editingTeam" :disabled="busy">
+                <option value="" disabled>{{ bottomTeams.length ? '请选择垫底团' : '此榜单暂无可用成绩' }}</option>
+                <option v-for="team in bottomTeams" :key="team.teamId" :value="team.teamId">{{ team.name }}</option>
+              </select>
+            </label>
+            <label>淘汰名额
+              <input v-model.number="quota" type="number" min="1" step="1" :disabled="busy" required />
+            </label>
+            <label>淘汰方式
+              <select v-model="method" :disabled="busy" aria-describedby="ballot-help">
+                <option v-for="(label, value) in methods" :key="value" :value="value">{{ label }}</option>
+              </select>
+            </label>
+            <t-button type="submit" theme="primary" :loading="busy" :disabled="!editingTeam || formLocked">
+              保存锁定规则
+            </t-button>
+          </form>
+          <p v-if="formLocked">该团已开启内投或已安排上台，规则已锁定。</p>
+          <p v-else-if="bottomTeams.length > 1">榜单垫底并列，请选择适用队伍。</p>
+          <p id="ballot-help">要让团员投票，请选择「团内投票淘汰」，保存后点「开启内投淘汰」。</p>
+        </div>
+        <p v-else-if="plan.phase !== 'arranging'">本轮舞台结果已确认，赛制和内投记录可在此查看。</p>
+        <p v-else>进入本轮淘汰环节后可修改团内赛制。</p>
+
+        <article v-for="rule in plan.rules" :key="rule.teamId" :data-team-rule="rule.teamId" class="rule-card">
+          <div class="rule-card-head">
+            <div>
+              <h3 tabindex="-1">{{ rule.teamName }}</h3>
+              <p>{{ rule.metric === 'team_show' ? '团秀' : '总分' }}垫底 · 锁定 {{ rule.quota }} 个淘汰名额 · {{ methods[rule.method] }}</p>
+            </div>
+            <t-tag v-if="rule.stageId" theme="success" variant="light">已安排整团上台</t-tag>
+            <t-tag v-else-if="rule.method === 'ballot'" variant="light"
+              :theme="rule.voteStatus === 'open' ? 'warning' : 'default'">{{ voteStatusLabels[rule.voteStatus] }}</t-tag>
+          </div>
+          <div v-if="rule.voteStatus === 'closed'" class="rule-tally">
+            内投结果 · {{ rule.members.filter(member => member.playerId in rule.counts)
+              .map(member => member.playerName + ' ' + rule.counts[member.playerId] + ' 票').join('、') }}
+          </div>
+          <template v-if="!rule.stageId && editable && plan.phase === 'arranging'">
             <div class="rule-actions">
-              <t-button v-if="rule.method === 'ballot' && rule.voteStatus === 'pending'" :disabled="busy"
-                @click="change({ action: 'openVote', teamId: rule.teamId })">开启团内投票</t-button>
+              <t-button v-if="rule.method === 'ballot' && rule.voteStatus === 'pending'" theme="primary" :disabled="busy"
+                data-open-vote @click="change({ action: 'openVote', teamId: rule.teamId })">开启内投淘汰</t-button>
               <template v-if="rule.voteStatus === 'open'">
-                <span>已投 {{ rule.submitted }} / {{ rule.voters.length }}</span>
+                <span>已投 {{ rule.submitted }} / {{ rule.voters.length }} 人，团员可在本轮「舞台与淘汰」投票。</span>
                 <t-button :disabled="busy || rule.submitted < rule.voters.length"
                   @click="change({ action: 'closeVote', teamId: rule.teamId })">截止并计票</t-button>
               </template>
@@ -70,10 +85,6 @@
                 @confirm="change({ action: 'removeRule', teamId: rule.teamId })">
                 <t-button theme="danger" variant="text" :disabled="busy">移除</t-button>
               </t-popconfirm>
-            </div>
-            <div v-if="rule.voteStatus === 'closed'" class="rule-tally">
-              内投结果 · {{ rule.members.filter(member => member.playerId in rule.counts)
-                .map(member => member.playerName + ' ' + rule.counts[member.playerId] + ' 票').join('、') }}
             </div>
             <details>
               <summary>预排全团揭晓顺序</summary>
@@ -118,16 +129,31 @@
         </article>
       </section>
 
-      <section v-if="plan.phase === 'arranging' || reveal?.stages?.length" v-show="workspace === 'control'"
+      <section v-if="!plan.phase" v-show="workspace === 'control'" class="round-panel" data-workspace-panel="control">
+        <h2 tabindex="-1">开启舞台与淘汰</h2>
+        <p>可以安排个人上台，也可以先为垫底团锁定淘汰名额并开启内投。</p>
+        <div class="rule-actions">
+          <t-button v-if="editable" theme="primary" :loading="busy" @click="startWorkspace('control')">开启舞台控制</t-button>
+          <router-link v-else :to="handoffLink">前往淘汰交接</router-link>
+          <t-button variant="outline" @click="selectWorkspace('rules')">设置团内淘汰与内投</t-button>
+        </div>
+      </section>
+      <section v-if="plan.phase && (plan.phase === 'arranging' || reveal?.stages?.length)" v-show="workspace === 'control'"
         class="round-panel stage-workspace" data-workspace-panel="control">
-        <h2 tabindex="-1">舞台控制</h2>
+        <div class="round-panel-head">
+          <div>
+            <h2 tabindex="-1">舞台控制</h2>
+            <p v-if="plan.phase === 'arranging'">团内淘汰规则 {{ plan.rules.length }} 条，内投进行中 {{ openBallotCount }} 团</p>
+          </div>
+          <t-button variant="outline" @click="selectWorkspace('rules')">团内淘汰与内投</t-button>
+        </div>
         <AudienceStageControl :round-id="roundId" :stages="reveal?.stages ?? []" :rankings="rankings"
           :theme="reveal?.stageTheme" :publish-allowed="plan.phase === 'arranging'"
           :released="plan.phase !== 'arranging'" :disabled="!editable || busy"
           :reserved-ids="reservedIds" @update="setReveal" @refresh="refresh" @review-results="selectWorkspace('results')" />
       </section>
 
-      <section v-show="workspace === 'results'" class="round-panel" data-workspace-panel="results">
+      <section v-if="plan.phase" v-show="workspace === 'results'" class="round-panel" data-workspace-panel="results">
         <div class="round-panel-head">
           <div>
             <h2 tabindex="-1">{{ plan.phase === 'confirmed' ? '淘汰名单已确认' : '确认淘汰名单' }}</h2>
@@ -160,7 +186,7 @@
           </div>
           <div v-if="plan.rules.some(rule => !rule.stageId)">
             <span>还有锁定淘汰名额的团尚未上台。</span>
-            <t-button variant="text" @click="selectWorkspace('rules')">前往团内赛制</t-button>
+            <t-button variant="text" @click="selectWorkspace('rules')">前往团内淘汰与内投</t-button>
           </div>
         </div>
         <p v-if="plan.phase === 'pk' && pendingPk">请先裁定或撤回进行中的 PK。</p>
@@ -190,11 +216,14 @@ const props = defineProps<{
   pendingPk: boolean
   eliminatedNames: string[]
   rankingLink: RouteLocationRaw
+  handoffLink: RouteLocationRaw
+  preferRules?: boolean
 }>()
 const emit = defineEmits<{ phase: [phase: EliminationPhase | null]; change: []; openPk: [] }>()
 type Workspace = 'rules' | 'control' | 'results'
-const workspace = ref<Workspace>('control')
+const workspace = ref<Workspace>(props.preferRules ? 'rules' : 'control')
 const workspaceRoot = ref<HTMLElement | null>(null)
+const metricField = ref<HTMLSelectElement | null>(null)
 const plan = ref<EliminationPlan | null>(null)
 const reveal = ref<AudienceRevealState | null>(null)
 const rankings = ref<AudienceVoteRankingItem[]>([])
@@ -207,14 +236,19 @@ const quota = ref(1)
 const editingTeam = ref('')
 const selection = ref<Record<string, string[]>>({})
 const orderDraft = ref<Record<string, string[]>>({})
-const methods = { popularity: '个人喜爱度最低', ballot: '内投最高票', manual: '管理员指定' }
+const methods = { popularity: '个人喜爱度最低', ballot: '团内投票淘汰', manual: '管理员指定' }
+const voteStatusLabels = { pending: '内投待开启', open: '内投进行中', closed: '内投已计票' }
 const bottomTeams = computed(() => plan.value?.teams.filter(team => plan.value?.bottomTeams[metric.value].includes(team.teamId)) ?? [])
+const editTarget = computed(() => plan.value?.rules.find(rule => rule.teamId === editingTeam.value))
+const formLocked = computed(() => !!editTarget.value && (editTarget.value.voteStatus !== 'pending' || !!editTarget.value.stageId))
+const openBallotCount = computed(() => plan.value?.rules.filter(rule => rule.voteStatus === 'open').length ?? 0)
 const stageLive = computed(() => !!reveal.value?.stage && reveal.value.stage.revealedCount < reveal.value.stage.players.length)
 const reservedIds = computed(() => plan.value?.rules.flatMap(rule => rule.members.map(member => member.playerId)) ?? [])
 const workspaceSections = computed<{ key: Workspace; label: string }[]>(() => [
-  ...(plan.value?.phase === 'arranging' ? [{ key: 'rules' as const, label: '团内赛制' }] : []),
-  ...(plan.value?.phase === 'arranging' || reveal.value?.stages?.length ? [{ key: 'control' as const, label: '舞台控制' }] : []),
-  { key: 'results', label: '淘汰确认' }
+  { key: 'rules', label: '团内淘汰与内投' },
+  ...(!plan.value?.phase || plan.value.phase === 'arranging' || reveal.value?.stages?.length
+    ? [{ key: 'control' as const, label: '舞台控制' }] : []),
+  ...(plan.value?.phase ? [{ key: 'results' as const, label: '淘汰确认' }] : [])
 ])
 let request = 0
 
@@ -239,8 +273,11 @@ function setPlan(value: EliminationPlan) {
       orders[rule.teamId] = rule.order?.length ? [...rule.order] : rule.members.map(member => member.playerId)
     }
   }
+  if (!plan.value && !value.bottomTeams[metric.value].length && value.bottomTeams.overall.length) metric.value = 'overall'
   plan.value = value
-  if (previousPhase !== value.phase && value.phase && value.phase !== 'arranging') workspace.value = 'results'
+  if (previousPhase !== value.phase && value.phase && value.phase !== 'arranging' && (previousPhase || !props.preferRules)) {
+    workspace.value = 'results'
+  }
   selection.value = updated
   orderDraft.value = orders
   emit('phase', value.phase)
@@ -272,7 +309,7 @@ async function refresh() {
 }
 
 async function change(action: EliminationPlanAction) {
-  if (busy.value) return
+  if (busy.value) return false
   busy.value = true
   error.value = ''
   request += 1
@@ -280,12 +317,22 @@ async function change(action: EliminationPlanAction) {
     setPlan(await updateEliminationPlan(props.roundId, action))
     await refresh()
     emit('change')
+    return true
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : '淘汰工作区操作失败'
     await refresh()
+    return false
   } finally {
     busy.value = false
   }
+}
+
+async function startWorkspace(next: 'rules' | 'control') {
+  if (await change({ action: 'start' })) await selectWorkspace(next)
+}
+
+function chooseBottomTeam() {
+  editingTeam.value = bottomTeams.value.length === 1 ? bottomTeams.value[0].teamId : ''
 }
 
 function editRule(rule: EliminationRule) {
@@ -293,11 +340,19 @@ function editRule(rule: EliminationRule) {
   editingTeam.value = rule.teamId
   method.value = rule.method
   quota.value = rule.quota
+  metricField.value?.focus()
 }
 
-function saveRule() {
-  if (editingTeam.value) void change({ action: 'saveRule', teamId: editingTeam.value, metric: metric.value,
-    method: method.value, quota: quota.value })
+async function saveRule() {
+  const teamId = editingTeam.value
+  if (!teamId || formLocked.value) return
+  const saved = await change({ action: 'saveRule', teamId, metric: metric.value, method: method.value, quota: quota.value })
+  if (!saved) return
+  await nextTick()
+  const card = [...(workspaceRoot.value?.querySelectorAll<HTMLElement>('[data-team-rule]') ?? [])]
+    .find(item => item.dataset.teamRule === teamId)
+  const nextControl = card?.querySelector<HTMLElement>('[data-open-vote]') ?? card?.querySelector<HTMLElement>('h3')
+  nextControl?.focus()
 }
 
 function names(rule: EliminationRule, ids: string[]) {
@@ -324,16 +379,24 @@ async function openTeam(rule: EliminationRule) {
 }
 
 watch(() => props.roundId, async roundId => {
-  workspace.value = 'control'
+  workspace.value = props.preferRules ? 'rules' : 'control'
   plan.value = null
   reveal.value = null
   rankings.value = []
+  metric.value = 'team_show'
+  method.value = 'popularity'
+  editingTeam.value = ''
+  quota.value = 1
   loading.value = true
   error.value = ''
   await refresh()
   const result = await getAudienceVoteRanking(roundId).catch(() => null)
   if (roundId === props.roundId) rankings.value = result?.rankings ?? []
 }, { immediate: true })
+watch(bottomTeams, teams => {
+  if (!teams.some(team => team.teamId === editingTeam.value)) chooseBottomTeam()
+})
+watch(() => props.preferRules, prefer => { if (prefer) void selectWorkspace('rules') })
 useSfRefresh(async () => { if (!busy.value) await refresh() }, /\/(?:audience-vote\/reveal|elimination)(?:\/|\?|$)/)
 </script>
 
@@ -342,10 +405,13 @@ h2, h3 { margin: 0 0 8px; }
 p { margin: 6px 0; }
 .stage-workspace { display: grid; gap: 12px; }
 .stage-workspace h2 { margin: 0; }
+.stage-workspace .round-panel-head { margin: 0; }
+.rule-entry, .rule-editor { padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-muted); }
+.rule-entry, .rule-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .result-blockers { padding: 8px 10px; border-radius: 8px; background: var(--surface-muted); }
 .result-blockers > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rule-fields, .rule-actions, fieldset { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-.rule-fields { margin: 14px 0; }
+.rule-fields { margin-bottom: 8px; }
 .rule-fields label { display: grid; gap: 5px; font-size: 13px; }
 .rule-fields input, .rule-fields select {
   min-height: 32px;
