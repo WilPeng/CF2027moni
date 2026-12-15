@@ -19,6 +19,7 @@ const {
   stageRoster, stagePlayers, normalizeStageEntries, normalizeStageTheme, readAudienceStages, visibleStages
 } = require('../services/audienceStage')
 const { createRevealPortraitRouter } = require('./revealPortraits')
+const { requirePlan, loadPlanContext, visiblePlan, lockedStagePlayers, updatePlan } = require('../services/eliminationPlan')
 
 const router = express.Router()
 
@@ -90,12 +91,13 @@ function visibleReveal(rankings, progress, released = false) {
   }
 }
 
-async function revealWithStage(gameId, rankings, progress, released = false, admin = false, theme) {
+async function revealWithStage(gameId, rankings, progress, released = false, admin = false, theme, eliminationPlan) {
   const state = visibleReveal(rankings, progress, released)
   const stages = await visibleStages(gameId, readAudienceStages(progress), admin)
   state.stages = stages
   if (stages.length) state.stage = stages[stages.length - 1]
   state.stageTheme = normalizeStageTheme(theme)
+  state.eliminationPhase = eliminationPlan?.phase ?? null
   return state
 }
 
@@ -146,7 +148,7 @@ router.get('/reveal', auth, async (req, res) => {
       findReleasedRanking(round), AudienceVoteSession.findOne(filter)
     ])
     if (final) {
-      const state = await revealWithStage(req.gameId, final.rankings, session?.reveal, true, isAdmin(req), session?.stageTheme)
+      const state = await revealWithStage(req.gameId, final.rankings, session?.reveal, true, isAdmin(req), session?.stageTheme, session?.eliminationPlan)
       const own = final.rankings.find(row => row.playerId === req.user.userId)
       if (own) state.myRank = own.rank
       return res.json({ success: true, data: state })
@@ -154,13 +156,56 @@ router.get('/reveal', auth, async (req, res) => {
     const progress = session?.reveal
     return res.json({
       success: true,
-      data: await revealWithStage(req.gameId, progress?.rankings ?? [], progress, false, isAdmin(req), session?.stageTheme)
+      data: await revealWithStage(req.gameId, progress?.rankings ?? [], progress, false, isAdmin(req), session?.stageTheme, session?.eliminationPlan)
     })
   } catch (error) {
     console.error('Get audience reveal error:', error)
     res.status(500).json({ success: false, error: '获取喜爱度揭晓进度失败', code: 'SERVER_ERROR' })
   }
 })
+
+async function eliminationPlanRequest(req, res, round, body) {
+  const session = await AudienceVoteSession.findOne({ roundId: { $in: roundIds(round) } })
+  const stages = readAudienceStages(session?.reveal)
+  const plan = session?.eliminationPlan
+  const actor = req.user
+  if (!body && !isAdmin(req)) return res.json({ success: true, data: visiblePlan(plan, stages, null, actor) })
+  const filter = { roundId: { $in: roundIds(round) } }
+  const [format, final] = await Promise.all([findShowFormat(round), findReleasedRanking(round)])
+  const rankings = session ? final?.rankings ?? session.reveal?.rankings ?? await loadVoteResults(filter) : []
+  const context = body || session ? await loadPlanContext(round, rankings, format) : null
+  if (!body) return res.json({ success: true, data: visiblePlan(plan, stages, context, actor) })
+
+  const season = await getCurrentSeason(req.gameId) ?? await getCurrentSeason()
+  requirePlan(season?.id === round.seasonId && season.currentRound === round.index &&
+    season.currentStage === 'elimination', '请先进入本轮舞台与淘汰环节')
+  requirePlan(!format || format.published, '请先公布本轮公演总榜')
+  requirePlan(session && rankings.length, '请先生成本轮个人喜爱度投票')
+  const progress = session.reveal ?? { rankings, cells: {}, groups: [] }
+  const next = await updatePlan(round, session, context, actor, body, progress)
+  return res.json({ success: true, data: visiblePlan(next, stages, context, actor) })
+}
+
+for (const method of ['get', 'post']) {
+  router[method]('/reveal/elimination', auth, async (req, res) => {
+    try {
+      res.set('Cache-Control', 'no-store')
+      const body = method === 'post' ? req.body ?? {} : null
+      if (body && !isAdmin(req) && body.action !== 'vote') {
+        return res.status(403).json({ success: false, error: '仅管理员可设置淘汰赛制' })
+      }
+      const round = body ? await resolveRoundFromBody(req) : await resolveRoundFromQuery(req)
+      if (!round) return res.status(404).json({ success: false, error: '未找到轮次' })
+      return body
+        ? await withRoundMutation(round, () => eliminationPlanRequest(req, res, round, body))
+        : await eliminationPlanRequest(req, res, round, null)
+    } catch (error) {
+      if (error.status === 409) return res.status(409).json({ success: false, error: error.message })
+      console.error('Elimination plan failed:', error)
+      return res.status(500).json({ success: false, error: '淘汰工作区操作失败，请重试' })
+    }
+  })
+}
 
 router.get('/reveal/stage-preview', auth, requireAdmin, async (req, res) => {
   try {
@@ -170,7 +215,10 @@ router.get('/reveal/stage-preview', auth, requireAdmin, async (req, res) => {
     const filter = { roundId: { $in: roundIds(round) } }
     const session = await AudienceVoteSession.findOne(filter)
     const rankings = session && (session.reveal?.rankings ?? await loadVoteResults(filter))
-    const roster = stageRoster(rankings ?? [])
+    const context = session?.eliminationPlan && await loadPlanContext(round, rankings ?? [], await findShowFormat(round))
+    const roster = stageRoster(context ? context.players.map(player => ({
+      ...player, teamName: context.teamNames.get(player.teamId)
+    })) : rankings ?? [])
     const players = await stagePlayers(req.gameId, [...roster.values()])
     return res.json({ success: true, data: players.map(player => ({ ...roster.get(player.playerId), ...player })) })
   } catch (error) {
@@ -190,7 +238,15 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
       ])
       const { action, index, stageId, title } = req.body
       const fail = (status, error) => res.status(status).json({ success: false, error })
-      if (final) return fail(409, '本轮喜爱度已完成揭晓')
+      const plan = session?.eliminationPlan
+      if (final && !plan) return fail(409, '本轮喜爱度已完成揭晓')
+      if (plan && plan.phase !== 'arranging') return fail(409, '舞台结果已锁定')
+      if (plan) {
+        const season = await getCurrentSeason(req.gameId) ?? await getCurrentSeason()
+        if (season?.id !== round.seasonId || season.currentRound !== round.index || season.currentStage !== 'elimination') {
+          return fail(409, '只能在本轮淘汰环节调整舞台')
+        }
+      }
       if (!session) return fail(409, '请先生成大众评审投票')
       if (format && !format.published) return fail(409, '请先公布本轮公演总榜')
 
@@ -200,7 +256,7 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
       const collection = getCollection('AudienceVoteSession')
       const sessionFilter = { ...filter, id: session.id }
       const respond = async next => res.json({
-        success: true, data: await revealWithStage(req.gameId, next.rankings, next, false, true, session.stageTheme)
+        success: true, data: await revealWithStage(req.gameId, next.rankings, next, Boolean(final), true, session.stageTheme, plan)
       })
       async function save(nextStages, rankings) {
         const next = { ...(progress ?? { rankings, cells: {}, groups: [] }), stages: nextStages }
@@ -221,12 +277,23 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
         if (stageId !== undefined && stageId !== id) return fail(409, '舞台场次已变更，请刷新后重试')
         if (isStageLive(progress)) return fail(409, '请先完成当前舞台揭晓')
         const rankings = progress?.rankings ?? await loadVoteResults(filter)
-        const players = stageSnapshot(req.body, stageRoster(rankings))
+        const { ruleTeamId } = req.body
+        if (ruleTeamId && !plan) return fail(409, '请先开启本轮舞台与淘汰')
+        const context = plan && await loadPlanContext(round, rankings, format)
+        const roster = stageRoster(plan ? context.players : rankings)
+        const players = ruleTeamId
+          ? lockedStagePlayers(plan, context, ruleTeamId, req.body.selected)
+          : stageSnapshot(req.body, roster)
         if (!players) return fail(400, '请选择本轮参加揭晓的选手，并设置结果')
         if (title !== undefined && (typeof title !== 'string' || title.trim().length > 80)) {
           return fail(400, '舞台名称须在 80 个字符以内')
         }
-        return save([...stages, { id, title: title?.trim() || `第 ${stages.length + 1} 场`, revealedCount: 0, players }], rankings)
+        const rule = plan?.rules.find(item => item.teamId === ruleTeamId)
+        if (plan) validateManagedCast(players, stages, plan, context, ruleTeamId)
+        return save([...stages, {
+          id, title: title?.trim() || rule?.teamName || `第 ${stages.length + 1} 场`, revealedCount: 0, players,
+          ...(plan && { managed: true }), ...(rule && { ruleTeamId })
+        }], rankings)
       }
 
       if (!stage || (stageId === undefined ? stages.length !== 1 : stageId !== stage.id)) {
@@ -245,8 +312,16 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
       }
       if (stage.revealedCount === stage.players.length) return fail(409, '本场舞台已完成揭晓')
       const editable = action === 'configure' || req.body.players !== undefined
-      const players = editable ? stageSnapshot(req.body, stageRoster(progress.rankings)) : stage.players
+      const context = stage.managed && editable ? await loadPlanContext(round, progress.rankings, format) : null
+      const players = editable ? stageSnapshot(req.body, stageRoster(context?.players ?? progress.rankings)) : stage.players
       if (!players) return fail(400, '请选择本轮参加揭晓的选手，并设置结果')
+      if (context) {
+        if (stage.ruleTeamId && (players.length !== stage.players.length || players.some(player => !stage.players.some(previous =>
+          previous.playerId === player.playerId && previous.outcome === player.outcome)))) {
+          return fail(409, '整团舞台只可调整待揭晓顺序，团员与淘汰结果由赛制决定')
+        }
+        validateManagedCast(players, stages.slice(0, -1), plan, context, stage.ruleTeamId)
+      }
       if (stage.players.slice(0, stage.revealedCount).some((player, position) =>
         player.playerId !== players[position]?.playerId || player.outcome !== players[position]?.outcome)) {
         return fail(409, '已揭晓的选手不能更改')
@@ -255,10 +330,21 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
       return update({ players, revealedCount: action === 'next' ? index + 1 : stage.revealedCount })
     })
   } catch (error) {
+    if (error.status === 409) return res.status(409).json({ success: false, error: error.message })
     console.error('Update audience stage failed:', error)
     res.status(500).json({ success: false, error: '更新舞台揭晓失败' })
   }
 })
+
+function validateManagedCast(players, previous, plan, context, ruleTeamId) {
+  const used = new Set(previous.filter(stage => stage.managed).flatMap(stage => stage.players.map(player => player.playerId)))
+  const reserved = new Set(plan.rules.filter(rule => rule.teamId !== ruleTeamId).flatMap(rule => rule.members.map(member => member.playerId)))
+  requirePlan(!players.some(player => used.has(player.playerId) || reserved.has(player.playerId)),
+    '名单包含已参加揭晓或需要随整团上台的选手')
+  const eligible = new Set(context.players.filter(player => player.eligible).map(player => player.playerId))
+  requirePlan(players.every(player => player.outcome === 'safe' || eligible.has(player.playerId)),
+    '已获安全资格的选手只能揭晓为安全')
+}
 
 router.post('/reveal/stage-theme', auth, requireAdmin, async (req, res) => {
   try {
@@ -279,7 +365,7 @@ router.post('/reveal/stage-theme', auth, requireAdmin, async (req, res) => {
       }
       return res.json({
         success: true,
-        data: await revealWithStage(req.gameId, session.reveal?.rankings ?? [], session.reveal, false, true, theme)
+        data: await revealWithStage(req.gameId, session.reveal?.rankings ?? [], session.reveal, false, true, theme, session.eliminationPlan)
       })
     })
   } catch (error) {
@@ -298,17 +384,20 @@ router.post('/reveal', auth, requireAdmin, async (req, res) => {
         findReleasedRanking(round), AudienceVoteSession.findOne(filter), findShowFormat(round)
       ])
       if (final) {
-        return res.json({ success: true, data: await revealWithStage(req.gameId, final.rankings, session?.reveal, true, true, session?.stageTheme) })
+        return res.json({ success: true, data: await revealWithStage(req.gameId, final.rankings, session?.reveal, true, true, session?.stageTheme, session?.eliminationPlan) })
       }
       if (format && !format.published) {
         return res.status(409).json({ success: false, error: '请先公布本轮公演总榜', code: 'SHOW_FORMAT_UNPUBLISHED' })
       }
       const { action, fields, ranks, teamId, rank, votes } = req.body
+      if (session?.eliminationPlan && session.eliminationPlan.phase !== 'confirmed') {
+        return res.status(409).json({ success: false, error: '请先确认本轮淘汰名单，再继续揭晓个人喜爱度' })
+      }
       if (action !== 'open' && !session?.reveal) {
         return res.status(409).json({ success: false, error: '请先发布喜爱度揭晓', code: 'AUDIENCE_UNPUBLISHED' })
       }
       if (action === 'open' && session?.reveal) {
-        return res.json({ success: true, data: await revealWithStage(req.gameId, session.reveal.rankings, session.reveal, false, true, session.stageTheme) })
+        return res.json({ success: true, data: await revealWithStage(req.gameId, session.reveal.rankings, session.reveal, false, true, session.stageTheme, session.eliminationPlan) })
       }
       if (isStageLive(session?.reveal)) {
         return res.status(409).json({ success: false, error: '请先完成舞台揭晓', code: 'STAGE_REVEAL_IN_PROGRESS' })
@@ -359,7 +448,7 @@ router.post('/reveal', auth, requireAdmin, async (req, res) => {
       if (!saved.matchedCount) {
         return res.status(409).json({ success: false, error: '本轮投票已变更，请刷新后重试', code: 'SESSION_CHANGED' })
       }
-      return res.json({ success: true, data: await revealWithStage(req.gameId, rankings, progress, false, true, session?.stageTheme) })
+      return res.json({ success: true, data: await revealWithStage(req.gameId, rankings, progress, false, true, session?.stageTheme, session?.eliminationPlan) })
     })
   } catch (error) {
     console.error('Update audience reveal error:', error)
@@ -658,6 +747,9 @@ router.post('/release', auth, requireAdmin, async (req, res) => {
 
       const filter = { roundId: { $in: roundIds(round) } }
       const session = await AudienceVoteSession.findOne(filter)
+      if (session?.eliminationPlan && session.eliminationPlan.phase !== 'confirmed') {
+        return res.status(409).json({ success: false, error: '请先确认本轮淘汰名单，再完成个人喜爱度揭晓' })
+      }
       if (isStageLive(session?.reveal)) {
         return res.status(409).json({ success: false, error: '请先完成舞台揭晓', code: 'STAGE_REVEAL_IN_PROGRESS' })
       }

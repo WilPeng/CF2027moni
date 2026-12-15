@@ -1,11 +1,11 @@
 <template>
   <Teleport to="body" :disabled="!viewportFullscreen">
     <section ref="screen" class="stage-screen" :class="{ 'stage-viewport-fullscreen': viewportFullscreen }"
-      :style="themeStyle" aria-label="喜爱度揭晓舞台">
+      :style="themeStyle" aria-label="舞台揭晓">
       <header class="stage-header">
         <div>
           <p>{{ preview ? '后台预览' : state.revealedCount === state.players.length ? '揭晓完成' : '现场揭晓' }}</p>
-          <h2>{{ state.title || '喜爱度揭晓舞台' }}</h2>
+          <h2>{{ state.title || '舞台揭晓' }}</h2>
         </div>
         <div class="stage-buttons">
           <slot />
@@ -21,7 +21,7 @@
             :data-color="isSettled(index) ? player.outcome : undefined"
             :data-fresh="index === animatedIndex ? '' : undefined"
             :data-current="!preview && index === state.revealedCount - 1 ? '' : undefined">
-            <div class="stage-flip" :class="{ flipped: isRevealed(index) }">
+            <div class="stage-flip" :class="{ flipped: state.showCast || isRevealed(index) }">
               <div class="stage-face stage-face-back" aria-hidden="true">
                 <span class="stage-concealed-mark">?</span>
               </div>
@@ -30,9 +30,9 @@
                 <!-- 提前挂载并解码所有公示照，翻牌时无需再等待图片加载。 -->
                 <AudienceStagePortrait :round-id="roundId" :player-id="player.playerId || ''"
                   :version="player.portraitVersion ?? null" />
-                <template v-if="isRevealed(index)">
+                <template v-if="state.showCast || isRevealed(index)">
                   <span class="stage-name" :title="player.playerName">{{ player.playerName }}</span>
-                  <strong v-if="player.outcome" :key="player.outcome" class="stage-verdict">
+                  <strong v-if="isRevealed(index) && player.outcome" :key="player.outcome" class="stage-verdict">
                     {{ outcomeLabel(player.outcome) }}
                   </strong>
                   <span v-else class="stage-waiting">待揭晓</span>

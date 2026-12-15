@@ -51,7 +51,7 @@ const STAGE_ORDER = [
   'concurrent',      // 2  并发行动（组队/选歌/训练）
   'performance',     // 3  公演结算与结果展示
   'danger_confirm',  // 4  确认危险名单
-  'elimination'      // 5  淘汰（PK淘汰）
+  'elimination'      // 5  舞台与淘汰
 ]
 
 const STAGE_NAME = {
@@ -60,7 +60,7 @@ const STAGE_NAME = {
   concurrent: '并发行动',
   performance: '公演',
   danger_confirm: '确认危险名单',
-  elimination: '淘汰'
+  elimination: '舞台与淘汰'
 }
 
 // 并发阶段内包含的子行动（用于前端页面兼容与完成状态推断）
@@ -114,6 +114,7 @@ const getStageIndex = (stage) => STAGE_ORDER.indexOf(stage)
  * 获取下一阶段（返回 stage 字符串，如果已经是最后一个阶段则返回 null）
  */
 const getNextStage = (stage) => {
+  if (stage === 'performance') return 'elimination'
   const idx = STAGE_ORDER.indexOf(stage)
   if (idx < 0 || idx >= STAGE_ORDER.length - 1) return null
   return STAGE_ORDER[idx + 1]

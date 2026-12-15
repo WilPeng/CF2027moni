@@ -127,6 +127,9 @@
             公布全部并完成揭晓
           </t-button>
           <t-tag v-else theme="success" variant="light" size="large">揭晓完成</t-tag>
+          <router-link :to="{ name: 'AdminRoundPerformance', params: { round: currentRoundNumber }, query: { tab: 'elimination' } }">
+            前往淘汰交接
+          </router-link>
         </div>
       </div>
       <div v-else class="embedded-actions">
@@ -147,9 +150,16 @@
             公布全部并完成揭晓
           </t-button>
           <t-tag v-else theme="success" variant="light">揭晓完成</t-tag>
+          <t-button v-if="eliminationAllowed && !eliminationPending" size="small" variant="outline"
+            :loading="enteringElimination" @click="emit('enterElimination')">进入舞台与淘汰</t-button>
         </t-space>
       </div>
 
+      <t-alert v-if="eliminationPending" theme="info" message="舞台与淘汰正在进行。确认淘汰名单后，可从当前进度继续揭晓。">
+        <template #operation>
+          <router-link :to="{ name: 'AdminRoundElimination', params: { round: currentRoundNumber } }">前往淘汰工作区</router-link>
+        </template>
+      </t-alert>
       <!-- 顶部统计 -->
       <div class="stats-section">
         <div class="stats-grid">
@@ -255,11 +265,6 @@
         <t-loading v-else-if="!revealState" text="正在读取揭晓进度…" />
         <t-empty v-else description="发布后，选手端将显示待揭晓的名次。" />
       </t-card>
-      <AudienceStageControl v-else-if="resultSection === 'stage'" :key="currentRoundId"
-        :round-id="currentRoundId" :stages="revealState?.stages ?? []" :rankings="store.audienceRankings"
-        :theme="revealState?.stageTheme" :publish-allowed="props.publishAllowed"
-        :released="released" :disabled="!canOperate || !props.publishAllowed"
-        @update="applyStageUpdate" @refresh="refreshReveal(currentRoundId)" />
       <div v-else-if="resultSection === 'weights'">
           <t-card title="喜爱度权重榜（只读）" class="weight-card">
             <div class="weight-list">
@@ -304,7 +309,6 @@ import { ref, computed, onMounted, watch } from 'vue'
 import RoundSections from '../../components/common/RoundSections.vue'
 import AudienceRevealBoard from '../../components/common/AudienceRevealBoard.vue'
 import AudienceReviewerSeats from '../../components/common/AudienceReviewerSeats.vue'
-import AudienceStageControl from '../../components/admin/AudienceStageControl.vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { getAudienceReveal, getAudienceVoteDetail, revealAudienceResults } from '../../services/api'
 import { useSfRefresh } from '../../composables/useSfRefresh'
@@ -317,17 +321,19 @@ const props = withDefaults(defineProps<{
   roundId?: string
   embedded?: boolean
   publishAllowed?: boolean
+  eliminationAllowed?: boolean
+  enteringElimination?: boolean
 }>(), { publishAllowed: true })
 
 const emit = defineEmits<{
   (e: 'release'): void
+  (e: 'enterElimination'): void
 }>()
 
 const store = usePerformanceStore()
-const resultSection = ref<'rankings' | 'stage' | 'weights' | 'seats'>('rankings')
+const resultSection = ref<'rankings' | 'weights' | 'seats'>('rankings')
 const resultSections = [
   { key: 'rankings', label: '喜爱度揭晓' },
-  { key: 'stage', label: '舞台揭晓' },
   { key: 'weights', label: '权重榜' },
   { key: 'seats', label: '查看评审席' }
 ] as const
@@ -338,6 +344,7 @@ const releasing = ref(false)
 const savingSeat = ref(false)
 
 const currentRoundId = computed(() => props.roundId || seasonStore.currentRoundId || '')
+const currentRoundNumber = computed(() => Number(currentRoundId.value.match(/\d+$/)?.[0]) || seasonStore.currentRoundNumber)
 const revealState = ref<AudienceRevealState | null>(null)
 const loadingRound = ref(true)
 const revealError = ref('')
@@ -348,6 +355,7 @@ const privatePreview = ref(false)
 const selectedRanks = ref<number[]>([])
 const selectedTeam = ref('')
 const released = computed(() => !!revealState.value?.released)
+const eliminationPending = computed(() => !!revealState.value?.eliminationPhase && revealState.value.eliminationPhase !== 'confirmed')
 const canEditVotes = computed(() => revealState.value?.started === false && !revealError.value)
 const canOperate = computed(() => !!revealState.value && store.audienceRankings.length > 0 && !revealError.value &&
   !loadingRound.value && !store.audienceVoteLoading && !revealing.value && !releasing.value && !savingSeat.value)
@@ -356,7 +364,8 @@ const stageLive = computed(() => {
   const stage = revealState.value?.stage
   return stage && stage.revealedCount < stage.players.length
 })
-const canReveal = computed(() => canOperate.value && !!revealState.value?.started && !released.value && !stageLive.value)
+const canReveal = computed(() => canOperate.value && !!revealState.value?.started && !released.value &&
+  !stageLive.value && !eliminationPending.value)
 const privateVotesByRank = computed(() => new Map(store.audienceRankings.map(row => [row.rank, row.votes])))
 const previewState = computed<AudienceRevealState>(() => ({
   started: false, released: false, rows: store.audienceRankings, groups: []
@@ -375,15 +384,6 @@ const teamsForReveal = computed(() => {
   return [...teams].sort((a, b) => a[1].localeCompare(b[1], 'zh-CN'))
 })
 let revealRequest = 0
-
-function applyStageUpdate(state: AudienceRevealState) {
-  const current = revealState.value?.stage
-  if (current && state.stage?.id === current.id && state.stage.revealedCount !== 0 &&
-      current.revealedCount > state.stage.revealedCount) return
-  revealRequest++
-  revealState.value = state
-  revealError.value = ''
-}
 
 async function refreshReveal(roundId: string) {
   const request = ++revealRequest

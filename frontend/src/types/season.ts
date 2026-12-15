@@ -8,7 +8,7 @@ export type StageType =
   | 'concurrent'      // 并发行动（组队/选歌/训练/抽取发挥值）
   | 'performance'     // 公演结算与结果展示
   | 'danger_confirm'  // 确认危险名单
-  | 'elimination'     // 淘汰（PK淘汰）
+  | 'elimination'     // 舞台与淘汰
   | 'teaming'         // 组队（并发子行动，兼容页面）
   | 'song_select'     // 选歌（并发子行动，兼容页面）
   | 'training'        // 训练（并发子行动，兼容页面）
@@ -35,7 +35,7 @@ export const STAGE_NAMES: Record<StageType, string> = {
   concurrent: '并发行动',
   performance: '公演',
   danger_confirm: '确认危险名单',
-  elimination: '淘汰',
+  elimination: '舞台与淘汰',
   teaming: '组队',
   song_select: '选歌',
   captain_choice: '意向匹配',
@@ -132,6 +132,7 @@ export interface ConcurrentReleaseStatusResponse {
   roundId: string
   roundIndex: number
   groupingMode?: string
+  recruitmentComplete?: boolean
   teamReleased: boolean
   songReleased: boolean
   trainingReleased: boolean
@@ -263,6 +264,7 @@ export function calculateStageStatus(
  * 获取下一个阶段
  */
 export function getNextStage(currentStage: StageType): StageType | null {
+  if (currentStage === 'performance') return 'elimination'
   const currentIndex = STAGE_ORDER.indexOf(currentStage)
   if (currentIndex < STAGE_ORDER.length - 1) {
     return STAGE_ORDER[currentIndex + 1]

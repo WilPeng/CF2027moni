@@ -64,7 +64,7 @@ function readAudienceStages(progress) {
 async function visibleStages(gameId, stages, admin) {
   const cast = new Map()
   for (const stage of stages) {
-    const visible = admin ? stage.players : stage.players.slice(0, stage.revealedCount)
+    const visible = admin || stage.ruleTeamId ? stage.players : stage.players.slice(0, stage.revealedCount)
     for (const player of visible) cast.set(player.playerId, player)
   }
   const players = await stagePlayers(gameId, [...cast.values()])
@@ -73,9 +73,12 @@ async function visibleStages(gameId, stages, admin) {
     id: stage.id,
     title: stage.title,
     revealedCount: stage.revealedCount,
+    ...(stage.ruleTeamId && { showCast: true }),
+    ...(admin && stage.ruleTeamId && { ruleTeamId: stage.ruleTeamId }),
     players: stage.players.map(({ playerId, playerName, outcome }, index) =>
-      admin || index < stage.revealedCount
-        ? { playerId, playerName, outcome, portraitVersion: portraits.get(playerId) ?? null }
+      admin || stage.ruleTeamId || index < stage.revealedCount
+        ? { playerId, playerName, portraitVersion: portraits.get(playerId) ?? null,
+          ...(admin || index < stage.revealedCount ? { outcome } : {}) }
         : {})
   }))
 }

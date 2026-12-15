@@ -26,7 +26,8 @@ function createRevealPortraitRouter(resolveRound) {
         const round = await resolveRound(req)
         const session = round && await AudienceVoteSession.findOne({ roundId: { $in: roundIds(round) } })
         if (!readAudienceStages(session?.reveal).some(stage =>
-          stage.players.slice(0, stage.revealedCount).some(player => player.playerId === req.params.playerId))) {
+          (stage.ruleTeamId ? stage.players : stage.players.slice(0, stage.revealedCount))
+            .some(player => player.playerId === req.params.playerId))) {
           return res.json({ success: true, data: null })
         }
       }

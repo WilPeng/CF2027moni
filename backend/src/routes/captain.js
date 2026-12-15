@@ -7,6 +7,7 @@ const RoundTeam = require('../models/RoundTeam')
 const RoundTeamMember = require('../models/RoundTeamMember')
 const Round = require('../models/Round')
 const User = require('../models/User')
+const { guardRecruitmentRosterWrite } = require('./recruitment')
 
 const router = express.Router()
 
@@ -33,6 +34,13 @@ async function getRound(roundId) {
   if (!season) return null
   return await Round.findOne({ seasonId: season.id, index: season.currentRound })
 }
+
+const checkCaptainWrite = guardRecruitmentRosterWrite(async req => {
+  const teamId = req.body?.teamId
+  const team = typeof teamId === 'string' ? await RoundTeam.findOne({ id: teamId }) : null
+  const roundId = team?.roundId || req.body?.roundId
+  return typeof roundId === 'string' || roundId == null ? getRound(roundId) : null
+})
 
 // ===== POST /api/captain/vote - 队长投票（每人每轮 2 票）=====
 router.post('/vote', auth, async (req, res) => {
@@ -182,7 +190,7 @@ router.delete('/votes', auth, requireAdmin, async (req, res) => {
 })
 
 // ===== POST /api/captain/admin/assign - 管理员指定队长 =====
-router.post('/admin/assign', auth, requireAdmin, async (req, res) => {
+router.post('/admin/assign', auth, requireAdmin, checkCaptainWrite, async (req, res) => {
   try {
     const { roundId, userId, playerId, teamId } = req.body
     const pid = playerId || userId
@@ -233,7 +241,7 @@ router.post('/admin/assign', auth, requireAdmin, async (req, res) => {
 })
 
 // ===== POST /api/captain/admin/unassign - 取消队长（roundId 必填）=====
-router.post('/admin/unassign', auth, requireAdmin, async (req, res) => {
+router.post('/admin/unassign', auth, requireAdmin, checkCaptainWrite, async (req, res) => {
   try {
     const { roundId, userId, playerId, teamId } = req.body
     if (!roundId) return res.status(400).json({ success: false, error: 'roundId 必填', code: 'MISSING_ROUND_ID' })

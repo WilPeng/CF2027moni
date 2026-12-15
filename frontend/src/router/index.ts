@@ -34,7 +34,8 @@ const routes: RouteRecordRaw[] = [
           { path: 'free-team', name: 'PlayerFreeTeam', component: () => import('../views/player/PlayerFreeTeamView.vue') },
           { path: 'song-group', name: 'PlayerSongGroup', component: () => import('../views/player/PlayerSongGroupView.vue') },
           { path: 'captain-choice', name: 'PlayerCaptainChoice', component: () => import('../views/player/PlayerCaptainChoiceView.vue') },
-          { path: 'captain-draft', name: 'PlayerCaptainDraft', component: () => import('../views/player/PlayerCaptainDraftView.vue') }
+          { path: 'captain-draft', name: 'PlayerCaptainDraft', component: () => import('../views/player/PlayerCaptainDraftView.vue') },
+          { path: 'recruitment', name: 'PlayerRecruitment', component: () => import('../views/player/PlayerRecruitmentView.vue') }
         ]
       },
       { path: 'round/:round/song-selection', name: 'PlayerSongSelection', component: () => import('../views/player/PlayerSongSelectionView.vue') },

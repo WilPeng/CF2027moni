@@ -5,6 +5,9 @@ const teamPages: Record<string, string> = {
   captain_choice: 'captain-choice',
   free: 'free-team',
   captain_draft: 'captain-draft',
+  blind_door: 'recruitment',
+  seat_challenge: 'recruitment',
+  card_recruitment: 'recruitment',
 }
 
 export function playerStagePath(prefix: string, round: number, stage: StageType, groupingMode = 'captain'): string {

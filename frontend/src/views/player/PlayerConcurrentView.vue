@@ -46,6 +46,8 @@ import type { GroupingMode } from '../../services/api'
 import type { ConcurrentReleaseStatusResponse } from '../../types/season'
 import type { PerformanceGenerationMode } from '../../types/performance'
 import type { ScheduledStage } from '../../types/showFormat'
+import { playerStagePath } from '../../router/playerStage'
+import { RECRUITMENT_OPTIONS } from '../../types/recruitment'
 
 const route = useRoute()
 const authStore = useAuthStore()
@@ -85,18 +87,10 @@ const perfValueDrawn = ref(false)
 const releaseStatus = ref<ConcurrentReleaseStatusResponse | null>(null)
 const isPerformanceReleased = computed(() => !!releaseStatus.value?.performanceReleased)
 const groupingMode = ref<GroupingMode>('captain')
-const groupingTeamPath = computed(() => {
-  const base = `${gamePrefix.value}/player/round/${currentRound.value}`
-  switch (groupingMode.value) {
-    case 'song': return `${base}/song-group`
-    case 'captain_choice': return `${base}/captain-choice`
-    case 'free': return `${base}/free-team`
-    case 'captain_draft': return `${base}/captain-draft`
-    default: return `${base}/team`
-  }
-})
-const groupingTitle = computed(() => ({ song: '按歌分组', captain_choice: '选择意向队长', free: '自由组建', captain_draft: '队长蛇形选人' } as Record<string, string>)[groupingMode.value] || '组队')
-const groupingDesc = computed(() => ({ song: '选手直接选歌，同歌自动成组', captain_choice: '选择你的意向队长', free: '按歌曲自由加入队伍', captain_draft: '队长轮流选人' } as Record<string, string>)[groupingMode.value] || '申请入队或管理队伍')
+const groupingTeamPath = computed(() => playerStagePath(gamePrefix.value, currentRound.value, 'teaming', groupingMode.value))
+const recruitmentOption = computed(() => RECRUITMENT_OPTIONS.find(option => option.value === groupingMode.value))
+const groupingTitle = computed(() => recruitmentOption.value?.name || ({ song: '按歌分组', captain_choice: '选择意向队长', free: '自由组建', captain_draft: '队长蛇形选人' } as Record<string, string>)[groupingMode.value] || '组队')
+const groupingDesc = computed(() => recruitmentOption.value?.desc || ({ song: '选手直接选歌，同歌自动成组', captain_choice: '选择你的意向队长', free: '按歌曲自由加入队伍', captain_draft: '队长轮流选人' } as Record<string, string>)[groupingMode.value] || '申请入队或管理队伍')
 let releaseTimer: number | undefined
 let progressTimer: number | undefined
 
@@ -127,8 +121,9 @@ const base = computed(() => gamePrefix.value + '/player/round/' + currentRound.v
 const tasks = computed(() => {
   const state = releaseStatus.value
   const ballot = songBallot.value
+  const groupingDone = hasTeam.value && (!recruitmentOption.value || state?.recruitmentComplete === true)
   const items = [
-    { title: groupingTitle.value, detail: groupingDesc.value, to: groupingTeamPath.value, done: hasTeam.value, open: state?.teamReleased || (groupingMode.value === 'song' && state?.songReleased) },
+    { title: groupingTitle.value, detail: groupingDesc.value, to: groupingTeamPath.value, done: groupingDone, open: state?.teamReleased || (groupingMode.value === 'song' && state?.songReleased) },
     { title: '训练', detail: '抽卡提升属性，完成后确认训练', to: base.value + '/training', done: trainingCompleted.value, open: state?.trainingReleased },
     { title: '抽取发挥值', detail: '完成本轮小游戏并保存成绩', to: base.value + '/performance-draw', done: perfValueDrawn.value, open: state?.performanceReleased },
   ]

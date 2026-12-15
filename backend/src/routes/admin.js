@@ -27,6 +27,9 @@ const RoundCaptain = require('../models/RoundCaptain')
 const { findShowFormat, lockShowRulesForStage, withRoundMutation } = require('../services/performanceMutation')
 const { readSongBallot } = require('../services/songBallot')
 const { guardTeamSongWrite } = require('./songBallot')
+const { eliminationProgressError } = require('../services/eliminationPlan')
+const { GROUPING_MODES, RECRUITMENT_MODES, isRecruiting, readRecruitment, recruitmentProgressError } = require('../services/recruitment')
+const { guardRecruitmentRosterWrite } = require('./recruitment')
 
 // ===== 辅助函数 =====
 
@@ -78,6 +81,8 @@ router.post('/progress/set', auth, requireAdmin, async (req, res) => {
     const season = await ensureSeason()
     const prevRound = season.currentRound
     const prevStage = season.currentStage
+    const handoffError = await recruitmentProgressError(season, round, stage) || await eliminationProgressError(season, round, stage)
+    if (handoffError) return res.status(409).json({ success: false, error: handoffError })
     if (round !== prevRound || stage === 'preparation') await lockShowRulesForStage(season.id, prevRound, prevStage)
     await lockShowRulesForStage(season.id, round, stage)
     season.currentRound = round
@@ -100,6 +105,11 @@ router.post('/progress/next', auth, requireAdmin, async (req, res) => {
     const nextStage = getNextStage(season.currentStage)
     const prevRound = season.currentRound
     const prevStage = season.currentStage
+    const nextRound = nextStage ? prevRound : prevRound + 1
+    const destination = nextStage ?? 'preparation'
+    const handoffError = await recruitmentProgressError(season, nextRound, destination) ||
+      await eliminationProgressError(season, nextRound, destination)
+    if (handoffError) return res.status(409).json({ success: false, error: handoffError })
     await lockShowRulesForStage(season.id, prevRound, nextStage ?? prevStage)
     if (nextStage === null) {
       const newRound = season.currentRound + 1
@@ -230,10 +240,15 @@ router.post('/round/:round/preparation', auth, requireAdmin, async (req, res) =>
     round.eliminationCount = eliminationCount !== undefined ? eliminationCount : 5
     round.dangerLineRatio = dangerLineRatio !== undefined ? dangerLineRatio : 0.2
     round.teamStructures = Array.isArray(teamStructures) ? teamStructures : []
-    round.groupingMode = ['captain', 'song', 'captain_choice', 'random', 'balanced', 'captain_draft', 'free'].includes(groupingMode) ? groupingMode : 'captain'
+    round.groupingMode = GROUPING_MODES.includes(groupingMode) ? groupingMode : 'captain'
     round.updatedAt = new Date().toISOString()
 
-    await round.save()
+    const saved = await withRoundMutation(round, async () => {
+      if (isRecruiting(await readRecruitment(round))) return false
+      await round.save()
+      return true
+    })
+    if (!saved) return res.status(409).json({ success: false, error: '组队玩法进行中，请先完成本轮组队。' })
 
     res.json({
       success: true,
@@ -323,7 +338,7 @@ router.post('/round/:round/captains', auth, requireAdmin, async (req, res) => {
 // ================================================================
 
 // POST /api/admin/team/assign
-router.post('/team/assign', auth, requireAdmin, async (req, res) => {
+router.post('/team/assign', auth, requireAdmin, guardRecruitmentRosterWrite(legacySongRound), async (req, res) => {
   try {
     const { roundId, assignments } = req.body
     if (!roundId || !Array.isArray(assignments)) {
@@ -388,7 +403,7 @@ router.post('/team/assign', auth, requireAdmin, async (req, res) => {
 })
 
 // POST /api/admin/team/random
-router.post('/team/random', auth, requireAdmin, async (req, res) => {
+router.post('/team/random', auth, requireAdmin, guardRecruitmentRosterWrite(legacySongRound), async (req, res) => {
   try {
     const { roundId } = req.body
     if (!roundId) return res.status(400).json({ success: false, error: '缺少 roundId', code: 'MISSING_PARAM' })
@@ -832,6 +847,13 @@ router.post('/concurrent/publish', auth, requireAdmin, (req, res) => queueTraini
       }
     }
     if (!round) return res.status(400).json({ success: false, error: '轮次不存在', code: 'NO_ROUND' })
+
+    if (RECRUITMENT_MODES.includes(round.groupingMode)) {
+      const state = await readRecruitment(round)
+      if (state?.mode !== round.groupingMode || state.phase !== 'completed') {
+        return res.status(409).json({ success: false, error: '请先在队伍管理中完成本轮组队玩法。', code: 'RECRUITMENT_ACTIVE' })
+      }
+    }
 
     const ballot = await readSongBallot(round)
     if (ballot && ballot.status !== 'settled') {

@@ -19,6 +19,8 @@ const { getCollection } = require('../config/db')
 const { findShowFormat, lockShowRulesForStage, roundIds } = require('../services/performanceMutation')
 const { visibleFormatResults, hiddenTeamRatingPlayers } = require('../services/performanceFormatReveal')
 const { changeSeason, LifecycleBusyError } = require('../services/seasonLifecycle')
+const { eliminationProgressError } = require('../services/eliminationPlan')
+const { recruitmentProgressError } = require('../services/recruitment')
 const {
   InitialAttributesError, getInitialAttributesStatus, configureInitialAttributes, claimInitialAttributes,
   rerollInitialAttribute, reopenInitialAttributes, closeInitialAttributes
@@ -106,16 +108,6 @@ async function clearRoundData(roundIndex) {
   return
 }
 
-async function showHandoffError(season, roundIndex, stage) {
-  if (!['danger_confirm', 'elimination'].includes(stage)) return null
-  const round = await Round.findOne({ seasonId: season.id, index: roundIndex })
-  const format = round && await findShowFormat(round, { projection: { published: 1 } })
-  if (!format) return null
-  if (!format.published) return '请先公布本轮公演总榜'
-  const released = await AudienceVoteFinalRanking.findOne({ roundId: { $in: roundIds(round) } })
-  return released ? null : '请先发布本轮喜爱度'
-}
-
 // ===== GET /api/season =====
 router.get('/', auth, async (req, res) => {
   try {
@@ -187,7 +179,7 @@ router.post('/set', auth, requireAdmin, async (req, res) => {
 
     const prevRound = season.currentRound
     const prevStage = season.currentStage
-    const handoffError = await showHandoffError(season, round, stage)
+    const handoffError = await recruitmentProgressError(season, round, stage) || await eliminationProgressError(season, round, stage)
     if (handoffError) return res.status(409).json({ success: false, error: handoffError })
     if (round !== prevRound || stage === 'preparation') await lockShowRulesForStage(season.id, prevRound, prevStage)
     await lockShowRulesForStage(season.id, round, stage)
@@ -231,7 +223,10 @@ router.post('/next', auth, requireAdmin, async (req, res) => {
     const nextStage = getNextStage(season.currentStage)
     const prevRound = season.currentRound
     const prevStage = season.currentStage
-    const handoffError = await showHandoffError(season, prevRound, nextStage)
+    const nextRound = nextStage ? prevRound : prevRound + 1
+    const destination = nextStage ?? 'preparation'
+    const handoffError = await recruitmentProgressError(season, nextRound, destination) ||
+      await eliminationProgressError(season, nextRound, destination)
     if (handoffError) return res.status(409).json({ success: false, error: handoffError })
     await lockShowRulesForStage(season.id, prevRound, nextStage ?? prevStage)
 

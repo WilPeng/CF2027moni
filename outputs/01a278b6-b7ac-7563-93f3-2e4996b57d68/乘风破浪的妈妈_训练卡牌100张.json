@@ -1,0 +1,1156 @@
+{
+  "type": "shengfeng-training-cards",
+  "version": 1,
+  "exportedAt": "2026-12-15T08:11:45.837Z",
+  "cards": [
+    {
+      "name": "校门口的红毯",
+      "type": "charm",
+      "weight": 14,
+      "effect": {
+        "charm": 5
+      },
+      "description": "校门口家长们穿着拖鞋，你还穿着亮片。女儿把书包递给你，拉着你走完地砖画出的红毯。",
+      "enabled": true
+    },
+    {
+      "name": "家长群误发",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "charm": -4,
+        "randomOne": 6
+      },
+      "description": "给闺蜜的吐槽发进了家长群。最先回复你的那位家长，原来也是半夜在车里背台词的人。",
+      "enabled": true
+    },
+    {
+      "name": "运动会替跑",
+      "type": "mixed",
+      "weight": 13,
+      "effect": {
+        "dance": 5,
+        "charm": 1
+      },
+      "description": "家长接力缺了一棒，你踩着孩子喊的一二一冲过终点。第二天学新走位，腿比脑子先动。",
+      "enabled": true
+    },
+    {
+      "name": "半夜测体温",
+      "type": "event",
+      "weight": 9,
+      "effect": {
+        "teamAll": -2,
+        "charm": 3
+      },
+      "description": "孩子退烧时天已亮。采访时你困得错过开场词，只说了一句“她今天能吃饭了”，全场安静下来。",
+      "enabled": true
+    },
+    {
+      "name": "妈妈上电视",
+      "type": "vocal",
+      "weight": 15,
+      "effect": {
+        "vocal": 5
+      },
+      "description": "外婆没学会投票，倒把你的片段录成了铃声。她来电话时，你听出自己那句尾音还可以再稳一点。",
+      "enabled": true
+    },
+    {
+      "name": "生日错过一拍",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "dance": -4,
+        "charm": 7
+      },
+      "description": "你赶到时蛋糕已经切完。孩子给你留了第一口，还把你排练时常念的八拍编成了生日歌。",
+      "enabled": true
+    },
+    {
+      "name": "谁来接孩子",
+      "type": "self_select",
+      "weight": 8,
+      "effect": {
+        "attributeChoice": {
+          "mode": "add",
+          "value": 8,
+          "attributes": [
+            "dance",
+            "charm"
+          ]
+        }
+      },
+      "description": "两个家长的排班撞在了一起。邻居接走孩子，换来的半小时由你决定拿去练步法还是练镜头。",
+      "enabled": true
+    },
+    {
+      "name": "小票背面的歌",
+      "type": "mixed",
+      "weight": 12,
+      "effect": {
+        "vocal": 4,
+        "charm": 2
+      },
+      "description": "妈妈把你儿时哼的旋律记在超市小票背面。她从镇上寄来一盒旧小票，你在最后一张找到了副歌。",
+      "enabled": true
+    },
+    {
+      "name": "前任来接班",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "lowest": 7,
+        "charm": -2
+      },
+      "description": "前任第一次准时出现在学校门口。你把吵了一路的腹稿删掉，关掉手机去补最薄弱的那门课。",
+      "enabled": true
+    },
+    {
+      "name": "署名是我妈",
+      "type": "event",
+      "weight": 4,
+      "effect": {
+        "lucky": 10,
+        "vocal": 1
+      },
+      "description": "孩子作文里没提你拿过第几名，只写你每次摔倒都会站起来。老师当着全班把最后一句读了两遍。",
+      "enabled": true
+    },
+    {
+      "name": "下班不打卡",
+      "type": "mixed",
+      "weight": 13,
+      "effect": {
+        "vocal": 2,
+        "dance": 4
+      },
+      "description": "同事把你剩下的值班换走。你脱下制服就赶去训练，到了才发现她在口袋里塞了张拍子表。",
+      "enabled": true
+    },
+    {
+      "name": "工牌还没摘",
+      "type": "mixed",
+      "weight": 13,
+      "effect": {
+        "dance": 2,
+        "charm": 4
+      },
+      "description": "你戴着工牌误闯花絮镜头。化妆师说别摘，顺手给你补了口红，办公室的同事第二天把这一帧设成群头像。",
+      "enabled": true
+    },
+    {
+      "name": "竞业那一页",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "highest": 10,
+        "lowest": -5
+      },
+      "description": "旧东家翻出合同要你撤下副业短片。你砍掉两个练习时段，把仅剩的资源押在能独立完成的拿手节目上。",
+      "enabled": true
+    },
+    {
+      "name": "被裁的周五",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "lowest": 8,
+        "teamAll": -1
+      },
+      "description": "离职邮件下午五点整发来。你把原来通勤的一个小时拿回来练短板，在第一节课上连椅子都忘了搬。",
+      "enabled": true
+    },
+    {
+      "name": "赞助有条件",
+      "type": "self_select",
+      "weight": 4,
+      "effect": {
+        "attributeChoice": {
+          "mode": "focus",
+          "value": 4,
+          "attributes": [
+            "vocal",
+            "charm"
+          ]
+        }
+      },
+      "description": "赞助方给你两种片约，一份锁定录音棚，一份包所有镜头。合同要求独家，其他训练时间都得让路。",
+      "enabled": true
+    },
+    {
+      "name": "摆摊练胆",
+      "type": "charm",
+      "weight": 16,
+      "effect": {
+        "charm": 4
+      },
+      "description": "雨天摊位要收，你从棚底冲出来喊最后一锅热汤。晚上采访，三台摄像机一起靠近也没能把你逼退。",
+      "enabled": true
+    },
+    {
+      "name": "发薪日爽约",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "randomOne": -5,
+        "vocal": 2
+      },
+      "description": "说好到账的酬劳又被推迟。你取消了私教课，最后在银行排队时用耳机跟唱了四十分钟。",
+      "enabled": true
+    },
+    {
+      "name": "报价单摊开",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "balance": 3,
+        "charm": 4
+      },
+      "description": "主办方开出“妈妈价”。你把每小时报价和工作量投上大屏，对方第一次开始逐条谈分工。",
+      "enabled": true
+    },
+    {
+      "name": "转账被退回",
+      "type": "mixed",
+      "weight": 11,
+      "effect": {
+        "teamAll": 2,
+        "dance": 1
+      },
+      "description": "女儿把你打给她的夏令营钱退了回来，说她已经申请到助学名额。你把退款拿去缴了三节基础课。",
+      "enabled": true
+    },
+    {
+      "name": "婚礼临时工",
+      "type": "mixed",
+      "weight": 12,
+      "effect": {
+        "vocal": 3,
+        "dance": 2,
+        "charm": 1
+      },
+      "description": "婚礼乐手堵在高速上，你唱完新人进场曲，又替伴娘带了场暖场舞。红包上写的是“谢谢你稳住全场”。",
+      "enabled": true
+    },
+    {
+      "name": "旧录像带",
+      "type": "vocal",
+      "weight": 12,
+      "effect": {
+        "vocal": 6
+      },
+      "description": "父亲把当年弃赛的录像转成了数字文件。你反复听到那一秒吸气声，终于知道十年前丢掉的高音卡在哪里。",
+      "enabled": true
+    },
+    {
+      "name": "体检单折角",
+      "type": "event",
+      "weight": 7,
+      "effect": {
+        "dance": -5,
+        "charm": 5
+      },
+      "description": "报告出来，你决定换掉最吃力的段落。第一次可以坐着彩排，你给自己留了一个正面特写。",
+      "enabled": true
+    },
+    {
+      "name": "离婚照重拍",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "dance": -2,
+        "charm": 9
+      },
+      "description": "摄影师问想把旧合照修成什么样。你预约了重拍，原来两个人站的位置，这次你一个人走满。",
+      "enabled": true
+    },
+    {
+      "name": "学位服借我",
+      "type": "self_select",
+      "weight": 7,
+      "effect": {
+        "attributeChoice": {
+          "mode": "add",
+          "value": 7,
+          "attributes": [
+            "vocal",
+            "dance",
+            "charm"
+          ]
+        }
+      },
+      "description": "儿子把学位服借你穿一天，陪你走进当年没敢报名的进修班。你得先挑一门课，把第一张作业交上去。",
+      "enabled": true
+    },
+    {
+      "name": "老同学认领",
+      "type": "event",
+      "weight": 7,
+      "effect": {
+        "roundUp": 10,
+        "charm": 1
+      },
+      "description": "老同学带来一件印着旧队名的校服。你们对着记忆里不大齐的出场式重来一遍，谁先踩准谁请奶茶。",
+      "enabled": true
+    },
+    {
+      "name": "房门换锁",
+      "type": "event",
+      "weight": 9,
+      "effect": {
+        "randomTwo": -3,
+        "charm": 4
+      },
+      "description": "搬家后第一晚，你隔着新锁听见旧钥匙掉进纸箱。折腾两天的腰酸背痛，换来独居采访里一段难得的坦白。",
+      "enabled": true
+    },
+    {
+      "name": "给青春回信",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "balance": 5,
+        "vocal": 2
+      },
+      "description": "你拆开十七岁写给三十七岁的信，发现她最想学的是你一直绕开的那项。第二天，你给那门课多留了五分钟。",
+      "enabled": true
+    },
+    {
+      "name": "奖杯垫桌脚",
+      "type": "mixed",
+      "weight": 12,
+      "effect": {
+        "dance": 3,
+        "charm": 3
+      },
+      "description": "老奖杯在饭桌底下垫了十年，你把它取出来才发现桌子根本不晃。饭后你扶着那张桌子重新练转身。",
+      "enabled": true
+    },
+    {
+      "name": "重返少年宫",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "lowest": 10,
+        "vocal": -2
+      },
+      "description": "第一位老师认出了你，连当年的短板都背得出。你取消惯常的练声，在她的旧教室里从第一课补起。",
+      "enabled": true
+    },
+    {
+      "name": "第一次签自己",
+      "type": "event",
+      "weight": 3,
+      "effect": {
+        "multiplyAll": 1.12
+      },
+      "description": "旧合约到期，你在新作品的署名栏写下本名。家里没人见过你对着一张纸笑这么久。",
+      "enabled": true
+    },
+    {
+      "name": "凌晨末班车",
+      "type": "event",
+      "weight": 9,
+      "effect": {
+        "randomOne": -3,
+        "dance": 5
+      },
+      "description": "司机提前收了车，你一路追到始发站扑了空。走回去的时候，你把路灯之间的距离踩成了节拍。",
+      "enabled": true
+    },
+    {
+      "name": "行李去了海岛",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "lowest": 6,
+        "highest": -3
+      },
+      "description": "箱子跟错航班，到了千里之外。你借到一套不合身的衣服，干脆把最熟的节目换成薄弱项的小样。",
+      "enabled": true
+    },
+    {
+      "name": "顺风车合唱",
+      "type": "mixed",
+      "weight": 12,
+      "effect": {
+        "vocal": 4,
+        "dance": 1
+      },
+      "description": "车里坐着三位赶夜班的乘客。司机开错出口，大家就把重唱当导航，一路唱到收费站。",
+      "enabled": true
+    },
+    {
+      "name": "隧道里的灯",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "randomOne": 5,
+        "randomTwo": 2
+      },
+      "description": "列车停摆，孩子们开始怕黑。你教全车用手机灯打拍子，车动起来时连乘务员都舍不得关灯。",
+      "enabled": true
+    },
+    {
+      "name": "民宿只剩一床",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "vocal": -3,
+        "dance": 4,
+        "charm": 2
+      },
+      "description": "民宿弄错了订单，你和关系最僵的队友轮流睡折叠床。早上嗓子有点哑，她倒主动约你对了遍走位。",
+      "enabled": true
+    },
+    {
+      "name": "暴雨洗了妆",
+      "type": "event",
+      "weight": 7,
+      "effect": {
+        "charm": -3,
+        "vocal": 7
+      },
+      "description": "暴雨把睫毛冲掉半边，露天环节临时取消。咖啡店老板借你一支麦，客人收伞坐下听了两首。",
+      "enabled": true
+    },
+    {
+      "name": "错站见故人",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "roundUp": 15,
+        "dance": 2
+      },
+      "description": "你提前一站下车，碰见二十年没见的同桌。她说你走路还跟当年一样急，于是陪你把剩下一站慢慢走完。",
+      "enabled": true
+    },
+    {
+      "name": "高速路堵死",
+      "type": "event",
+      "weight": 9,
+      "effect": {
+        "roundDown": 10,
+        "vocal": 3
+      },
+      "description": "高架堵到车窗起雾。教练改成远程连线，你能做的只剩一套坐着完成的声乐练习。",
+      "enabled": true
+    },
+    {
+      "name": "丢了回程票",
+      "type": "self_select",
+      "weight": 6,
+      "effect": {
+        "attributeChoice": {
+          "mode": "add",
+          "value": 9,
+          "attributes": [
+            "vocal",
+            "dance"
+          ]
+        }
+      },
+      "description": "售票机吞掉最后一张回程票。你在异地多出一晚，小剧场恰好空出教室，只能约到一门课。",
+      "enabled": true
+    },
+    {
+      "name": "过桥掉头",
+      "type": "event",
+      "weight": 4,
+      "effect": {
+        "multiply": 0.85,
+        "charm": 6
+      },
+      "description": "你过桥后看见助理发来的求助定位，决定掉头。原定课赶不上了，她坐进车里时终于肯告诉你发生了什么。",
+      "enabled": true
+    },
+    {
+      "name": "话筒还开着",
+      "type": "event",
+      "weight": 4,
+      "effect": {
+        "charm": -7,
+        "vocal": 8
+      },
+      "description": "台下那句“我怕得要命”被全场听见。你没来得及解释，下一句没颤的清唱替你接住了现场。",
+      "enabled": true
+    },
+    {
+      "name": "撤回键失灵",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "balance": -4,
+        "charm": 2
+      },
+      "description": "匿名投稿忘了匿名。制作人把你和被吐槽的主角安排到同一桌，两人只能各自用最擅长的方式面对镜头。",
+      "enabled": true
+    },
+    {
+      "name": "她没推我",
+      "type": "event",
+      "weight": 4,
+      "effect": {
+        "charm": 10,
+        "highest": -3
+      },
+      "description": "热搜说队友把你推下台阶。你放出完整录像，她伸手是来接你的，最后那轮个人展示被你拿来给她解释。",
+      "enabled": true
+    },
+    {
+      "name": "评论区家访",
+      "type": "event",
+      "weight": 9,
+      "effect": {
+        "vocal": -2,
+        "charm": 6
+      },
+      "description": "记者追着“孩子没人管”的评论找到家门口。女儿给自己盛好饭，问镜头能不能先拍她贴满一墙的平面设计。",
+      "enabled": true
+    },
+    {
+      "name": "字幕反着写",
+      "type": "event",
+      "weight": 3,
+      "effect": {
+        "swapDigits": 1,
+        "charm": 2
+      },
+      "description": "“我同意”被打成“我不同意”。补录时你坚持逐字看校样，可节目发出去前最后一次预览还是倒着播。",
+      "enabled": true
+    },
+    {
+      "name": "账号突然冻结",
+      "type": "event",
+      "weight": 7,
+      "effect": {
+        "charm": -6,
+        "lowest": 5
+      },
+      "description": "社交账号被系统误判，宣传排期全部空出来。你关掉提醒，把空下来的下午交给一直不好意思练的项目。",
+      "enabled": true
+    },
+    {
+      "name": "匿名信有署名",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "highest": 6,
+        "charm": -3
+      },
+      "description": "那封说你靠关系的信，寄件人竟是当年给你保送名额的老师。你没争辩，在返场只演了自己写的那一段。",
+      "enabled": true
+    },
+    {
+      "name": "原片不打码",
+      "type": "self_select",
+      "weight": 4,
+      "effect": {
+        "attributeChoice": {
+          "mode": "focus",
+          "value": 5,
+          "attributes": [
+            "vocal",
+            "dance",
+            "charm"
+          ]
+        }
+      },
+      "description": "你同意放出自己的失误原片，保留了从头来过的附加段。重拍只够聚焦一项，剩下的破绽会跟着原片播出。",
+      "enabled": true
+    },
+    {
+      "name": "十秒静音",
+      "type": "vocal",
+      "weight": 16,
+      "effect": {
+        "vocal": 4
+      },
+      "description": "花絮里你那十秒被消了音。录音师让你重新念一遍，你把上一遍吞掉的字全找了回来。",
+      "enabled": true
+    },
+    {
+      "name": "辟谣晚一晚",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "randomOne": -4,
+        "charm": 8
+      },
+      "description": "你把声明压到孩子睡着才发。第二天热度降了一半，愿意把四分钟澄清看完的人却多了起来。",
+      "enabled": true
+    },
+    {
+      "name": "队长票平局",
+      "type": "self_select",
+      "weight": 6,
+      "effect": {
+        "attributeChoice": {
+          "mode": "focus",
+          "value": 3,
+          "attributes": [
+            "dance",
+            "charm"
+          ]
+        }
+      },
+      "description": "票数打平，你主动退出队长竞选，换来排一段自己的节目。队里只批了一个方向，另一份排练单得自己撤。",
+      "enabled": true
+    },
+    {
+      "name": "主唱位换人",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "vocal": -6,
+        "dance": 8
+      },
+      "description": "联排前主唱换成新来的姐姐。你把录好的和音留给她，自己去学前排那段最难的齐舞。",
+      "enabled": true
+    },
+    {
+      "name": "结盟写在背面",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "highest": 7,
+        "lowest": -4
+      },
+      "description": "选队表背面留着三个人的名字，写的是“万一我们被拆”。你们共享各自的拿手段落，基础课只好各自改期。",
+      "enabled": true
+    },
+    {
+      "name": "她替我垫场",
+      "type": "mixed",
+      "weight": 12,
+      "effect": {
+        "teamAll": 1,
+        "charm": 3
+      },
+      "description": "你的拉链坏了，两分钟没法出场。最不爱发言的队友抓起麦，说了一个从没人听过的冷笑话。",
+      "enabled": true
+    },
+    {
+      "name": "排练室贴收据",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "balance": 4,
+        "dance": 2
+      },
+      "description": "有人觉得出力多少全靠喊。你把每个人垫付的费用和留过的时长一并贴上墙，第二天补课终于按短板排班。",
+      "enabled": true
+    },
+    {
+      "name": "姐妹真退群",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "randomTwo": -2,
+        "highest": 5
+      },
+      "description": "两句玩笑直接把队内群说散了。你只来得及守住拿手段落，合练的另外两块一起欠了进度。",
+      "enabled": true
+    },
+    {
+      "name": "替补坐首排",
+      "type": "event",
+      "weight": 7,
+      "effect": {
+        "lowest": 6,
+        "charm": 2
+      },
+      "description": "所有人都以为被换下的姐姐会缺席。她坐第一排看完，还把你站错的那三个点圈在票根背面。",
+      "enabled": true
+    },
+    {
+      "name": "同桌撕协议",
+      "type": "event",
+      "weight": 4,
+      "effect": {
+        "highest": 9,
+        "lowest": -6,
+        "charm": 1
+      },
+      "description": "说好一起上的搭档临时改了主意。你撕掉双人分镜，拿最熟的一段顶上，最没把握的衔接留在了现场。",
+      "enabled": true
+    },
+    {
+      "name": "更衣室和解",
+      "type": "mixed",
+      "weight": 13,
+      "effect": {
+        "teamAll": 3
+      },
+      "description": "她把抢拍的那一遍录音完整发来，也留了自己错的半拍。你们在空衣架底下重对一轮，结束后她约你吃饭。",
+      "enabled": true
+    },
+    {
+      "name": "彩排匿名投票",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "balance": -5,
+        "vocal": 3
+      },
+      "description": "匿名票把最敢开口的人推到前面。最后两轮都留给个人强项自由发挥，你额外捞到一句独唱。",
+      "enabled": true
+    },
+    {
+      "name": "耳返全断",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "vocal": -5,
+        "dance": 6
+      },
+      "description": "开场第一拍，耳返集体失声。你唱丢了两句，靠盯住队友后脚跟把全段走位接了下来。",
+      "enabled": true
+    },
+    {
+      "name": "灯光追错人",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "multiply": 1.15,
+        "charm": 3
+      },
+      "description": "追光扫向空位，你顺手接过那个空位的动作。导播来不及切镜头，只能把误拍当这一段的主画面。",
+      "enabled": true
+    },
+    {
+      "name": "裙摆卡升降台",
+      "type": "event",
+      "weight": 6,
+      "effect": {
+        "dance": -7,
+        "charm": 9
+      },
+      "description": "裙边夹住的一秒，你把停顿演成和观众对视。台下开始鼓掌，舞监在暗处蹲着解扣子。",
+      "enabled": true
+    },
+    {
+      "name": "提词屏翻页",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "vocal": -4,
+        "charm": 5
+      },
+      "description": "提词器跳过整段副歌。你改成跟观众轮唱，漏掉的词被他们接上，现场有了一场临时合唱。",
+      "enabled": true
+    },
+    {
+      "name": "鼓手早进两拍",
+      "type": "mixed",
+      "weight": 12,
+      "effect": {
+        "dance": 6,
+        "vocal": -1
+      },
+      "description": "鼓从前奏里提前闯出来。你先用脚下的变化把队伍带进正拍，自己的换气只来得及做一半。",
+      "enabled": true
+    },
+    {
+      "name": "开麦前四秒",
+      "type": "self_select",
+      "weight": 6,
+      "effect": {
+        "attributeChoice": {
+          "mode": "multiply",
+          "value": 1.18,
+          "attributes": [
+            "vocal",
+            "charm"
+          ]
+        }
+      },
+      "description": "导演只剩四秒问你开原声还是走独白。两个版本都彩排过，这回返场只有一次推子的机会。",
+      "enabled": true
+    },
+    {
+      "name": "停电后的清唱",
+      "type": "event",
+      "weight": 4,
+      "effect": {
+        "vocal": 10,
+        "dance": -4
+      },
+      "description": "舞台黑了，伴奏也断了。你让大家原地站稳，借观众席几盏手机灯，把剩下的一整段唱完。",
+      "enabled": true
+    },
+    {
+      "name": "伴奏寄错版本",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "multiply": 0.9,
+        "dance": 7
+      },
+      "description": "现场放的是旧版速度。连着两次走位打乱，你索性用听过一次的鼓组重新领拍。",
+      "enabled": true
+    },
+    {
+      "name": "机位只剩底角",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "roundUp": 20,
+        "charm": -2
+      },
+      "description": "主机位黑屏，备用机只拍得到台口一角。没人能靠特写兜底，你得把一项优势补到那台镜头能看见。",
+      "enabled": true
+    },
+    {
+      "name": "把尖叫还回去",
+      "type": "mixed",
+      "weight": 10,
+      "effect": {
+        "vocal": 3,
+        "charm": 5
+      },
+      "description": "最后一排有人喊“我也是刚下班”。你把麦递向那片看台，再带着回应唱完最后一个长音。",
+      "enabled": true
+    },
+    {
+      "name": "改规则的夜",
+      "type": "event",
+      "weight": 4,
+      "effect": {
+        "lowest": 9,
+        "highest": -4
+      },
+      "description": "深夜通知说第二天改成个人展示。你把编给四个人的队形划掉，把原先交给队友的难点补回自己身上。",
+      "enabled": true
+    },
+    {
+      "name": "复活席空着",
+      "type": "self_select",
+      "weight": 5,
+      "effect": {
+        "attributeChoice": {
+          "mode": "multiply",
+          "value": 1.22,
+          "attributes": [
+            "vocal",
+            "dance"
+          ]
+        }
+      },
+      "description": "复活席突然空出一个名额。规则只让报声乐或舞蹈一个赛道，你在开门前一刻交了报名表。",
+      "enabled": true
+    },
+    {
+      "name": "评委没看懂",
+      "type": "event",
+      "weight": 7,
+      "effect": {
+        "balance": 6,
+        "charm": -1
+      },
+      "description": "有位评委以为你故意落半拍。你用下一轮换掉观众最熟悉的招式，回头把最基本的那一拍做给她看。",
+      "enabled": true
+    },
+    {
+      "name": "台本划掉我",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "charm": -8,
+        "lowest": 9
+      },
+      "description": "你的独白在直播台本上被红笔划掉。留下的两分钟得全靠动作和声音，你把最拿不准的一处练到场务来催。",
+      "enabled": true
+    },
+    {
+      "name": "第零号出场",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "randomTwo": 5,
+        "vocal": -2
+      },
+      "description": "新流程把你排到正式开场之前。没轮到调麦，你领着服装还没扣好的队友走完了一轮热场。",
+      "enabled": true
+    },
+    {
+      "name": "同分重来",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "roundDown": 12,
+        "highest": 5
+      },
+      "description": "大屏出现同分，追加节目只能即兴。赛务清掉预彩排的保底段落，你把记得最牢的那一段拎上台。",
+      "enabled": true
+    },
+    {
+      "name": "耳边有人计票",
+      "type": "event",
+      "weight": 3,
+      "effect": {
+        "swapDigits": 1,
+        "lowest": 4
+      },
+      "description": "有人提前念出倒过来的票数。跟着欢呼了半秒后，你回后台找教练补了一堂原以为不用上的课。",
+      "enabled": true
+    },
+    {
+      "name": "赌下一封信",
+      "type": "event",
+      "weight": 3,
+      "effect": {
+        "randomOne": 11,
+        "randomTwo": -4
+      },
+      "description": "信封里只有一个保留项目，其余训练资源挪给候补。你签字时信封还没拆，手倒稳得出奇。",
+      "enabled": true
+    },
+    {
+      "name": "复议还没完",
+      "type": "event",
+      "weight": 7,
+      "effect": {
+        "teamAll": -1,
+        "highest": 6
+      },
+      "description": "复议一拖再拖，全体错过暖场。你对着休息室窗户做最后一遍拿手动作，嗓子和腿都已经凉透了。",
+      "enabled": true
+    },
+    {
+      "name": "弃权书没签",
+      "type": "event",
+      "weight": 2,
+      "effect": {
+        "multiplyAll": 1.18
+      },
+      "description": "那张表被你折了四次，笔从始至终没落下。晚上你换回汗湿的练习服，把三项基础课各补一轮。",
+      "enabled": true
+    },
+    {
+      "name": "菜市场走秀",
+      "type": "charm",
+      "weight": 15,
+      "effect": {
+        "charm": 6
+      },
+      "description": "卖鱼的大姐借你她的雨靴，摊主把地上的水一把扫开。你绕着三筐菜走了一圈，市场没有一个人催你快点。",
+      "enabled": true
+    },
+    {
+      "name": "楼上敲暖气",
+      "type": "mixed",
+      "weight": 12,
+      "effect": {
+        "vocal": 2,
+        "dance": 3
+      },
+      "description": "楼上嫌你夜里练歌，把暖气管敲出了固定节奏。你停了声带练习，按他投诉的拍子走完了三遍步。",
+      "enabled": true
+    },
+    {
+      "name": "社区喇叭点歌",
+      "type": "vocal",
+      "weight": 15,
+      "effect": {
+        "vocal": 7
+      },
+      "description": "小区喇叭第一次没播停水通知。保安请你唱一段，楼下广场舞和楼上做饭的人都停下来听。",
+      "enabled": true
+    },
+    {
+      "name": "电梯困了六层",
+      "type": "event",
+      "weight": 9,
+      "effect": {
+        "dance": -3,
+        "vocal": 6
+      },
+      "description": "停电十分钟，电梯里有个孩子开始哭。你把楼层号编进童谣，一层一层唱到门打开。",
+      "enabled": true
+    },
+    {
+      "name": "广场舞抢地盘",
+      "type": "event",
+      "weight": 7,
+      "effect": {
+        "dance": 7,
+        "charm": -2
+      },
+      "description": "两队都说广场正中间是自己的。你用两套台步画出共同动线，算赢了场地，也被吐槽管得太宽。",
+      "enabled": true
+    },
+    {
+      "name": "免费补鞋摊",
+      "type": "mixed",
+      "weight": 13,
+      "effect": {
+        "dance": 4,
+        "charm": 2
+      },
+      "description": "鞋匠看一眼就知道你习惯哪只脚先发力。他修好鞋跟让你当场试走，你踩了十遍，最后一次没有晃。",
+      "enabled": true
+    },
+    {
+      "name": "冰箱里的饭盒",
+      "type": "mixed",
+      "weight": 14,
+      "effect": {
+        "teamAll": 2,
+        "vocal": 1
+      },
+      "description": "夜里回家，冰箱里有邻居留的饭，盖上写着“吃完再练”。你乖乖照做，隔天三堂课全赶上。",
+      "enabled": true
+    },
+    {
+      "name": "球场借半边",
+      "type": "dance",
+      "weight": 16,
+      "effect": {
+        "dance": 5
+      },
+      "description": "篮球场四点到五点给你半边，条件是别挡底线。每次有人快攻，你都得临时改完一套过场。",
+      "enabled": true
+    },
+    {
+      "name": "盲人按摩店",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "lowest": 7,
+        "vocal": 2
+      },
+      "description": "店主听你念了两句歌词，问舞台上那么用力的人怎么下台就缩着肩。教练第二天换了一个你最需要的起手练习。",
+      "enabled": true
+    },
+    {
+      "name": "清晨包子局",
+      "type": "mixed",
+      "weight": 12,
+      "effect": {
+        "vocal": 2,
+        "dance": 1,
+        "charm": 3
+      },
+      "description": "四点帮老板包完第一笼，你学会了边做边招呼。街坊问上节目紧不紧张，你手里捏着褶，半天没想起要紧张。",
+      "enabled": true
+    },
+    {
+      "name": "独自买花",
+      "type": "charm",
+      "weight": 16,
+      "effect": {
+        "charm": 3
+      },
+      "description": "卖花的人问替谁庆祝。你说今天没人过生日，剪下来的这一束写自己的名。",
+      "enabled": true
+    },
+    {
+      "name": "体重秤关机",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "balance": 2,
+        "dance": 4
+      },
+      "description": "你拔掉化妆间的体重秤，把同样的时间还给一直没练熟的转身。舞蹈老师说这遍脚落下去更实了。",
+      "enabled": true
+    },
+    {
+      "name": "再学一遍告别",
+      "type": "event",
+      "weight": 8,
+      "effect": {
+        "lowest": 8,
+        "highest": -2
+      },
+      "description": "最后一堂课结束，你把明星导师的合影让给别人，留下来问助教第一遍就问过的那个问题。",
+      "enabled": true
+    },
+    {
+      "name": "把掌声退回",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "charm": -5,
+        "teamAll": 3
+      },
+      "description": "节目组要你独自接受全队奖，你把证书退回去补每个人的名字。个人采访取消，省出的时间正好够补一轮基础。",
+      "enabled": true
+    },
+    {
+      "name": "剪掉二十厘米",
+      "type": "self_select",
+      "weight": 7,
+      "effect": {
+        "attributeChoice": {
+          "mode": "add",
+          "value": 10,
+          "attributes": [
+            "dance",
+            "charm"
+          ]
+        }
+      },
+      "description": "一剪刀下去，头上轻了一大截。造型师让你先试一个新动作或一个新机位，你把通告纸折起一边。",
+      "enabled": true
+    },
+    {
+      "name": "镜子终于转身",
+      "type": "event",
+      "weight": 5,
+      "effect": {
+        "balance": 7,
+        "charm": 2
+      },
+      "description": "你转过镜子，把舞蹈教室只留给自己和音乐。前半小时没看线条，回放时才发现另一项欠了很久的功课跟上了。",
+      "enabled": true
+    },
+    {
+      "name": "最后一张合照",
+      "type": "mixed",
+      "weight": 11,
+      "effect": {
+        "vocal": 1,
+        "dance": 3,
+        "charm": 4
+      },
+      "description": "杀青照片上你眼线晕开，手还牢牢搭在队友肩上。摄影师说再来一张，你们已经笑得谁也站不回原位。",
+      "enabled": true
+    },
+    {
+      "name": "旧沙发认主人",
+      "type": "event",
+      "weight": 9,
+      "effect": {
+        "roundUp": 8,
+        "vocal": 2
+      },
+      "description": "回到家，沙发还认得你半躺时留下的凹痕。你扒出遥控器，把开场录像回放三次，第一次看到自己的节奏有多稳。",
+      "enabled": true
+    },
+    {
+      "name": "再给一年时间",
+      "type": "event",
+      "weight": 4,
+      "effect": {
+        "multiply": 1.2,
+        "lowest": 4
+      },
+      "description": "你在下一季报名表上写下同一个名字，训练计划比去年早开整整一页。第一格留给短板，第二格写着“还想试”。",
+      "enabled": true
+    },
+    {
+      "name": "海边不谢幕",
+      "type": "event",
+      "weight": 3,
+      "effect": {
+        "teamAll": 4,
+        "charm": 2
+      },
+      "description": "杀青后大家约去看海。没人喊倒数，你们光着脚走过涨潮线，又把那段没能演完的舞跳了一遍。",
+      "enabled": true
+    }
+  ]
+}

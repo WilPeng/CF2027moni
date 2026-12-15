@@ -13,6 +13,8 @@
 
     <RoundSections v-model="teamView" :sections="teamViews" label="队伍管理工作区" />
     <template v-if="teamView === 'manage'">
+    <RecruitmentPanel v-if="currentRoundId && isRecruitmentMode(groupingMode)" :key="currentRoundId"
+      :round-id="currentRoundId" admin @roster-change="teamStore.fetchTeams(currentRoundId)" />
     <!-- 操作按钮区 -->
     
 
@@ -454,7 +456,9 @@ import { useTeamStore } from '../../stores/teamStore'
 import { usePlayerStore } from '../../stores/playerStore'
 import { useSeasonStore } from '../../stores/seasonStore'
 import { getAvatarUrl, getTeamSongs, getCurrentCaptains, matchCaptainPreferences, getAllCaptainPreferences, getGroupingMode, autoFormTeams, getSongGroupOptions, assignFreeTeamSongs, getCaptainDraft, startCaptainDraft, resetCaptainDraft, pickCaptainDraft } from '../../services/api'
-import type { SongGroupOption } from '../../services/api'
+import type { GroupingMode, SongGroupOption } from '../../services/api'
+import RecruitmentPanel from '../../components/common/RecruitmentPanel.vue'
+import { isRecruitmentMode } from '../../types/recruitment'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { getTeams as dsGetTeams } from '../../services/dataService'
 import type { RoundTeam, RoundTeamMember } from '../../types/round'
@@ -497,7 +501,7 @@ const currentRoundId = computed(() => {
 const loading = computed(() => teamStore.loading)
 
 // 分组模式（意向队长匹配）
-const groupingMode = ref<'captain' | 'song' | 'captain_choice' | 'random' | 'balanced' | 'captain_draft' | 'free'>('captain')
+const groupingMode = ref<GroupingMode>('captain')
 const matchingPreferences = ref(false)
 const preferenceCount = ref(0)
 

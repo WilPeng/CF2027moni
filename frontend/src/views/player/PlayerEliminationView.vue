@@ -1,13 +1,41 @@
 <template>
   <div class="elimination-page work-view" data-layout="results" data-view="PlayerEliminationView">
-    <header class="view-intro"><div><h1>淘汰环节</h1><p>第 {{ currentRound }} 公演</p></div></header>
+    <header class="view-intro"><div><h1>舞台与淘汰</h1><p>第 {{ currentRound }} 公演</p></div></header>
+    <section v-for="ballot in plan?.ballots ?? []" :key="ballot.teamId" class="round-panel" aria-label="团内投票">
+      <h2>{{ ballot.teamName }} · 团内投票</h2>
+      <p v-if="ballot.status === 'open'">选择一位本团淘汰候选人。投票截止前可修改选择。</p>
+      <p v-else>本团内投已结束，结果将在舞台揭晓。</p>
+      <t-space v-if="ballot.status === 'open'">
+        <t-select v-model="voteChoice[ballot.teamId]" :options="ballot.candidates.map(member => ({
+          label: member.playerName, value: member.playerId
+        }))" placeholder="选择一位团员" aria-label="淘汰候选人" />
+        <t-button theme="primary" :loading="voting" :disabled="!voteChoice[ballot.teamId] || voteChoice[ballot.teamId] === ballot.myVote"
+          @click="submitVote(ballot.teamId)">提交内投</t-button>
+      </t-space>
+      <p v-if="ballot.myVote">你已投给 {{ ballot.candidates.find(member => member.playerId === ballot.myVote)?.playerName }}。</p>
+    </section>
+    <section v-if="viewedStage" class="round-panel" aria-label="舞台揭晓">
+      <RoundSections v-if="stages.length > 1" :model-value="viewedStage.id" label="舞台场次"
+        :sections="stages.map(stage => ({ key: stage.id, label: stage.title }))"
+        @update:model-value="viewedStageId = $event" />
+      <AudienceStageBoard :round-id="roundId" :state="viewedStage" :theme="reveal?.stageTheme" />
+    </section>
+    <t-alert v-if="planError" theme="error" :message="planError" />
     <section class="round-panel" aria-label="我的淘汰状态">
       <div class="round-panel-head"><div>
         <h2 v-if="isEliminated">你在本轮被淘汰</h2>
         <h2 v-else-if="isShowSafe">你已获得本轮安全资格</h2>
+        <h2 v-else-if="plan?.phase === 'confirmed'">本轮淘汰名单已确认</h2>
+        <h2 v-else-if="isPkSafe">你已在 PK 中获得安全资格</h2>
+        <h2 v-else-if="myStageOutcome === 'safe'">你已在舞台揭晓为安全</h2>
+        <h2 v-else-if="myStageOutcome === 'farewell'">你已在舞台揭晓为暂别</h2>
         <h2 v-else-if="isInDanger">你在危险队列第 {{ myDangerRank }} 位</h2>
         <h2 v-else-if="dangerConfirmed">你当前不在危险队列</h2>
-        <h2 v-else>等待管理员确认危险名单</h2>
+        <h2 v-else-if="myStageOutcome === 'danger'">你已在舞台揭晓为危险</h2>
+        <h2 v-else>等待本轮舞台与淘汰结果</h2>
+        <router-link v-if="plan?.phase === 'confirmed'" :to="{ name: 'PlayerPerformance', params: { round: currentRound }, query: { tab: 'audience' } }">
+          查看个人喜爱度揭晓
+        </router-link>
         <p v-if="pendingPk">{{ pendingPk.status === 'proposed' ? 'PK 申请已提交，等待管理员发起。' : '现场 PK 正在进行，可查看实时进度。' }}</p>
         <p v-else-if="canChooseOpponents">轮到你选择 PK 对手。</p>
         <p v-else-if="isMeChallenger && isInDanger && dangerQueue.length < pkSize">当前队列人数不足以开启 {{ pkSize }} 人 PK。</p>
@@ -114,7 +142,7 @@
             </span>
             <span class="danger-team">{{ entry.teamName || '未组队' }} · 第{{ idx + 1 }}名</span>
           </div>
-          <span class="danger-votes">{{ entry.popularityVotes }}票</span>
+          <span v-if="entry.popularityVotes !== undefined" class="danger-votes">{{ entry.popularityVotes }}票</span>
         </div>
       </div>
       <t-empty v-if="dangerQueue.length === 0" description="危险队列已清空" />
@@ -145,6 +173,12 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import RoundSections from '../../components/common/RoundSections.vue'
+import AudienceStageBoard from '../../components/common/AudienceStageBoard.vue'
+import { getAudienceReveal } from '../../services/api'
+import { getPlayerEliminationPlan, submitTeamEliminationVote } from '../../services/audienceStageService'
+import type { PlayerEliminationPlan } from '../../types/elimination'
+import type { AudienceRevealState } from '../../types/performance'
 import VoteRevealDigits from '../../components/common/VoteRevealDigits.vue'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useRoute } from 'vue-router'
@@ -163,8 +197,60 @@ const store = useEliminationStore()
 const seasonStore = useSeasonStore()
 
 const currentRound = computed(() => Number(route.params.round) || 1)
+const roundId = computed(() => `round-${currentRound.value}`)
 const currentUserId = computed(() => authStore.currentUser?.id || '')
 const isShowSafe = computed(() => store.dangerStatus?.safeTeams?.some(team => team.playerIds.includes(currentUserId.value)))
+const plan = ref<PlayerEliminationPlan | null>(null)
+const reveal = ref<AudienceRevealState | null>(null)
+const viewedStageId = ref<string | null>(null)
+const stages = computed(() => reveal.value?.stages ?? [])
+const viewedStage = computed(() => stages.value.find(stage => stage.id === viewedStageId.value) ??
+  stages.value[stages.value.length - 1])
+const myStageOutcome = computed(() => stages.value.flatMap(stage => stage.players).reverse()
+  .find(player => player.playerId === currentUserId.value && player.outcome)?.outcome)
+const voteChoice = ref<Record<string, string>>({})
+const voting = ref(false)
+const planError = ref('')
+let stageRequest = 0
+
+function setPlan(value: PlayerEliminationPlan) {
+  for (const ballot of value.ballots) {
+    if (voteChoice.value[ballot.teamId] === undefined && ballot.myVote) voteChoice.value[ballot.teamId] = ballot.myVote
+  }
+  plan.value = value
+}
+
+async function loadStage() {
+  const request = ++stageRequest
+  try {
+    const [nextPlan, nextReveal] = await Promise.all([getPlayerEliminationPlan(roundId.value), getAudienceReveal(roundId.value)])
+    if (request !== stageRequest) return
+    if (nextReveal.stage?.id !== reveal.value?.stage?.id) viewedStageId.value = nextReveal.stage?.id ?? null
+    setPlan(nextPlan)
+    reveal.value = nextReveal
+    planError.value = ''
+  } catch (reason) {
+    if (request === stageRequest) planError.value = reason instanceof Error ? reason.message : '读取舞台状态失败'
+  }
+}
+
+async function submitVote(teamId: string) {
+  if (!voteChoice.value[teamId] || voting.value) return
+  const targetRound = roundId.value
+  voting.value = true
+  try {
+    const updated = await submitTeamEliminationVote(targetRound, teamId, voteChoice.value[teamId])
+    if (targetRound === roundId.value) {
+      setPlan(updated)
+      MessagePlugin.success('内投已提交')
+    }
+  } catch (reason) {
+    MessagePlugin.error(reason instanceof Error ? reason.message : '提交内投失败')
+  } finally {
+    voting.value = false
+    await loadStage()
+  }
+}
 
 const opponentIds = ref<string[]>([])
 const pkStarting = ref(false)
@@ -189,6 +275,8 @@ const dangerConfirmed = computed(() => !!store.dangerStatus?.confirmed)
 const dangerQueue = computed(() => store.pkQueue)
 const pendingPk = computed(() => store.currentPk)
 const pkHistory = computed(() => store.pkHistory)
+const isPkSafe = computed(() => pkHistory.value.some(pk => pk.status === 'resolved' &&
+  pk.players.some(player => player.playerId === currentUserId.value && player.decision === 'safe')))
 
 const myDangerRank = computed(() => {
   const idx = dangerQueue.value.findIndex(e => e.playerId === currentUserId.value)
@@ -311,7 +399,8 @@ async function loadAll() {
       store.fetchDangerStatus(currentRound.value),
       store.fetchPkQueue(currentRound.value),
       store.fetchPkHistory(currentRound.value),
-      store.fetchRecords(currentRound.value)
+      store.fetchRecords(currentRound.value),
+      loadStage()
     ])
   } catch (e) {
     console.warn('[PlayerElimination] 加载失败:', e)
@@ -319,7 +408,14 @@ async function loadAll() {
 }
 
 // websocket：管理员揭晓 PK 票数时选手端实时刷新
-useSfRefresh(() => { loadAll() }, /\/(?:elimination|performance)\//)
+useSfRefresh(() => { loadAll() }, /\/(?:elimination|performance|audience-vote\/reveal)(?:\/|\?|$)/)
+watch(roundId, () => {
+  plan.value = null
+  reveal.value = null
+  viewedStageId.value = null
+  voteChoice.value = {}
+  void loadAll()
+})
 
 onMounted(async () => {
   await Promise.all([

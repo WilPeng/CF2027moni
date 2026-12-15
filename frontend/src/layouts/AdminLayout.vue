@@ -187,6 +187,7 @@ import { useSeasonStore } from '../stores/seasonStore'
 import { useSfRealtimeStore } from '../stores/sfRealtimeStore'
 import { STAGE_ORDER, CONCURRENT_ACTIONS } from '../types/season'
 import type { StageType } from '../types/season'
+import type { GroupingMode } from '../services/api'
 
 const authStore = useAuthStore()
 const seasonStore = useSeasonStore()
@@ -268,7 +269,7 @@ const stageConfig: Record<StageType, { icon: string; text: string }> = {
   concurrent: { icon: '⚡', text: '并发行动' },
   performance: { icon: '🌟', text: '公演' },
   danger_confirm: { icon: '⚠️', text: '危险名单' },
-  elimination: { icon: '📝', text: '淘汰' },
+  elimination: { icon: '📝', text: '舞台与淘汰' },
   teaming: { icon: '👥', text: '队伍管理' },
   song_select: { icon: '🎵', text: '选歌' },
   captain_choice: { icon: '🤝', text: '意向匹配' },
@@ -298,7 +299,7 @@ const STAGE_TO_ACTION: Record<string, 'team' | 'song' | 'training' | 'performanc
 }
 
 // 各轮次的分组模式缓存（按歌分组时组队入口指向选歌分组页，不显示独立选歌）
-const groupingModeCache = ref<Record<number, 'captain' | 'song' | 'captain_choice' | 'random' | 'balanced' | 'captain_draft' | 'free'>>({})
+const groupingModeCache = ref<Record<number, GroupingMode>>({})
 
 async function loadGroupingMode(round: number) {
   try {
@@ -309,7 +310,7 @@ async function loadGroupingMode(round: number) {
   }
 }
 
-function getGroupingMode(round: number): 'captain' | 'song' | 'captain_choice' | 'random' | 'balanced' | 'captain_draft' | 'free' {
+function getGroupingMode(round: number): GroupingMode {
   const cached = groupingModeCache.value[round]
   if (cached) return cached
   // 批量开放状态接口已携带每轮分组模式，无需再逐轮请求
@@ -356,6 +357,7 @@ function getRoundStageList(round: number): { key: StageType; icon: string; text:
 
   const ordered: StageType[] = []
   for (const stage of stageList.value) {
+    if (stage.key === 'danger_confirm' && seasonStore.getStageStatus(round, stage.key) !== 'current') continue
     ordered.push(stage.key)
     if (stage.key === 'concurrent') {
       ordered.push(...releasedKeys)

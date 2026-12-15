@@ -184,6 +184,7 @@ import type { StageType } from '../types/season'
 import type { AccountPlayer } from '../types/user'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { getAccountPlayers, getAvatarUrl, getCurrentUser } from '../services/api'
+import type { GroupingMode } from '../services/api'
 import { playerStagePath } from '../router/playerStage'
 
 const authStore = useAuthStore()
@@ -324,7 +325,7 @@ const stageConfig: Record<StageType, { icon: string; name: string }> = {
   performance_draw: { icon: '🎲', name: '抽取发挥值' },
   performance: { icon: '🌟', name: '公演结果' },
   danger_confirm: { icon: '⚠️', name: '危险名单' },
-  elimination: { icon: '📊', name: '淘汰结果' }
+  elimination: { icon: '📊', name: '舞台与淘汰' }
 }
 
 // 并发子行动 → 菜单阶段的映射
@@ -336,7 +337,7 @@ const ACTION_TO_STAGE: Record<string, StageType> = {
 }
 
 // 各轮次的分组模式（按歌分组时组队入口指向选歌页，不显示独立选歌）
-const groupingModeCache = ref<Record<number, 'captain' | 'song' | 'captain_choice' | 'random' | 'balanced' | 'captain_draft' | 'free'>>({})
+const groupingModeCache = ref<Record<number, GroupingMode>>({})
 
 async function loadGroupingMode(round: number) {
   try {
@@ -347,7 +348,7 @@ async function loadGroupingMode(round: number) {
   }
 }
 
-function getGroupingMode(round: number): 'captain' | 'song' | 'captain_choice' | 'random' | 'balanced' | 'captain_draft' | 'free' {
+function getGroupingMode(round: number): GroupingMode {
   const cached = groupingModeCache.value[round]
   if (cached) return cached
   // 批量开放状态接口已携带每轮分组模式，无需再逐轮请求
@@ -376,6 +377,7 @@ function getRoundStages(round: number): { type: StageType; icon: string; name: s
 
   const ordered: StageType[] = []
   for (const stage of MAIN_STAGES) {
+    if (stage === 'danger_confirm' && seasonStore.getStageStatus(round, stage) !== 'current') continue
     ordered.push(stage)
     if (stage === 'concurrent') {
       ordered.push(...releasedStages)
@@ -485,7 +487,7 @@ async function handleLogout() {
 
 // 初始化：加载赛季进度和菜单
 // 参与类环节路径（已淘汰选手不可进入）
-const PARTICIPATION_PATHS = ['/team', '/free-team', '/song-group', '/song-selection', '/training', '/performance-draw', '/captain-choice', '/captain-draft', '/concurrent', '/captain']
+const PARTICIPATION_PATHS = ['/team', '/free-team', '/song-group', '/song-selection', '/training', '/performance-draw', '/captain-choice', '/captain-draft', '/recruitment', '/concurrent', '/captain']
 function isParticipationPath(p: string): boolean {
   return PARTICIPATION_PATHS.some(seg => p.includes(seg))
 }

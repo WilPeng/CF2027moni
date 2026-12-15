@@ -5,9 +5,9 @@
     <AudienceStageBoard v-if="stage" :state="stage" :round-id="roundId" :theme="themeDraft">
       <t-button v-if="isCurrent && nextPlayer && !released" theme="primary" :loading="busy"
         :disabled="disabled || draft.length <= revealedCount" @click="publishNext">
-        公布下一位
+        揭晓 {{ draft[revealedCount]?.playerName ?? nextPlayer.playerName }}
       </t-button>
-      <t-button v-if="isCurrent && !released && revealedCount > 0" variant="outline" :disabled="busy"
+      <t-button v-if="isCurrent && !released && revealedCount > 0" variant="outline" :disabled="busy || disabled"
         @click="resetOpen = true">
         重新揭晓
       </t-button>
@@ -22,9 +22,13 @@
             舞台名称
             <input v-model="title" maxlength="80" :placeholder="defaultTitle" :disabled="busy" />
           </label>
-          <fieldset class="stage-cast" :disabled="busy || disabled">
+          <fieldset v-if="!stage?.ruleTeamId" class="stage-cast" :disabled="busy || disabled">
             <legend>上台选手 · 已选 {{ draft.length }} 人</legend>
             <div class="stage-cast-actions">
+              <label>
+                搜索选手
+                <input v-model="search" type="search" placeholder="输入姓名" />
+              </label>
               <label>
                 按团筛选
                 <select v-model="teamFilter">
@@ -59,7 +63,7 @@
                 按本轮喜爱度从高到低排序
               </t-button>
             </div>
-            <p>可自由调整顺序，并设置每位选手揭晓后显示的结果。未揭晓前，舞台只显示背面卡片。</p>
+            <p>{{ stage?.ruleTeamId ? '整团已上台。可拖动或用按钮调整待揭晓顺序，结果按赛制锁定。' : '拖动选手或用按钮调整顺序。也可以直接把选手排到下一位。' }}</p>
             <div class="stage-theme">
               <label v-for="field in themeFields" :key="field.key" class="stage-theme-field">
                 <input type="color" :value="themeDraft[field.key]" :disabled="disabled || busy"
@@ -77,6 +81,8 @@
           </div>
           <ol class="stage-order">
             <li v-for="(entry, index) in draft" :key="entry.playerId" class="stage-order-row"
+              :draggable="!busy && !disabled && index >= revealedCount"
+              @dragstart="startDrag($event, index)" @dragover.prevent @drop.prevent="dropAt(index)" @dragend="dragIndex = null"
               :class="{ 'is-revealed': index < revealedCount, 'is-next': stage && index === revealedCount }">
               <span class="stage-order-index">{{ index + 1 }}</span>
               <span class="stage-order-name">
@@ -84,15 +90,17 @@
                 <t-tag v-if="index < revealedCount" size="small" theme="success" variant="light">已揭晓</t-tag>
                 <t-tag v-else-if="stage && index === revealedCount" size="small" theme="warning" variant="light">下一位</t-tag>
               </span>
-              <t-radio-group v-model="entry.outcome" size="small" :disabled="busy || index < revealedCount">
+              <t-radio-group v-model="entry.outcome" size="small" :disabled="busy || disabled || !!stage?.ruleTeamId || index < revealedCount">
                 <t-radio-button value="safe">安全</t-radio-button>
                 <t-radio-button value="danger">危险</t-radio-button>
                 <t-radio-button value="farewell">暂别</t-radio-button>
               </t-radio-group>
               <span v-if="index >= revealedCount" class="stage-order-move">
-                <t-button size="small" variant="text" :disabled="busy || index <= revealedCount"
+                <t-button v-if="index > revealedCount" size="small" variant="text" :disabled="busy || disabled"
+                  @click="move(index, revealedCount - index)">排下一位</t-button>
+                <t-button size="small" variant="text" :disabled="busy || disabled || index <= revealedCount"
                   @click="move(index, -1)">上移</t-button>
-                <t-button size="small" variant="text" :disabled="busy || index >= draft.length - 1"
+                <t-button size="small" variant="text" :disabled="busy || disabled || index >= draft.length - 1"
                   @click="move(index, 1)">下移</t-button>
               </span>
             </li>
@@ -115,13 +123,12 @@
         <t-button v-if="publishAllowed" variant="outline" @click="refresh">刷新名单</t-button>
       </template>
     </template>
-    <p v-else-if="released && !stage">本轮喜爱度已完成揭晓。</p>
     <p v-if="error" class="stage-error" role="alert">{{ error }}</p>
 
     <t-dialog v-model:visible="confirmOpen" header="开启舞台揭晓"
       :confirm-btn="{ content: '开启舞台', loading: busy, disabled }" @confirm="open">
       <p>「{{ title.trim() || defaultTitle }}」会先显示 {{ draft.length }} 张背面卡片，再按设定顺序逐位揭晓。</p>
-      <p>每位选手揭晓后显示「安全」「危险」或「暂别舞台」。这里设置的是大屏文案，正式淘汰仍在淘汰工作台处理。</p>
+      <p>确认舞台结果时，「安全」直接晋级，「危险」进入可选 PK 的队列，「暂别舞台」计入本轮淘汰。</p>
     </t-dialog>
     <t-dialog v-model:visible="resetOpen" header="重新揭晓"
       :confirm-btn="{ content: '重新揭晓', theme: 'warning', loading: busy }" @confirm="resetReveal">
@@ -160,11 +167,14 @@ const props = defineProps<{
   publishAllowed: boolean
   released: boolean
   disabled: boolean
+  reservedIds?: string[]
 }>()
 const emit = defineEmits<{ update: [state: AudienceRevealState]; refresh: [] }>()
 const selectedId = ref<string | null>(null)
 const title = ref('')
 const teamFilter = ref('')
+const search = ref('')
+const dragIndex = ref<number | null>(null)
 const candidates = ref<AudienceStageCandidate[]>([])
 const draft = ref<DraftEntry[]>([])
 const confirmOpen = ref(false)
@@ -175,6 +185,9 @@ const error = ref('')
 const latestStage = computed(() => props.stages[props.stages.length - 1])
 const latestLive = computed(() => Boolean(latestStage.value &&
   latestStage.value.revealedCount < latestStage.value.players.length))
+watch(() => latestStage.value?.id, id => {
+  if (id && latestLive.value) selectedId.value = id
+})
 const stage = computed(() => selectedId.value === 'new' && !latestLive.value
   ? undefined
   : props.stages.find(item => item.id === selectedId.value) ?? latestStage.value)
@@ -193,11 +206,16 @@ const teamKey = (player: AudienceStageCandidate) => player.teamId ? `team:${play
 const teams = computed(() => [...new Map(candidates.value.map(player => [
   teamKey(player), player.teamName || (player.teamId ? '未命名队伍' : '未组队')
 ])).entries()].sort((left, right) => left[1].localeCompare(right[1], 'zh-CN')))
-const visibleCandidates = computed(() => teamFilter.value
-  ? candidates.value.filter(player => teamKey(player) === teamFilter.value)
-  : candidates.value)
-const groupHasUnselected = computed(() => visibleCandidates.value.some(player => !selectedPlayers.value.has(player.playerId)))
-const groupHasRemovable = computed(() => visibleCandidates.value.some(player =>
+const unavailablePlayers = computed(() => new Set([
+  ...props.reservedIds ?? [],
+  ...props.stages.filter(item => item.id !== stage.value?.id).flatMap(item =>
+    item.players.flatMap(player => player.playerId ? [player.playerId] : []))
+]))
+const groupCandidates = computed(() => candidates.value.filter(player => (!teamFilter.value || teamKey(player) === teamFilter.value) &&
+  (!unavailablePlayers.value.has(player.playerId) || selectedPlayers.value.has(player.playerId))))
+const visibleCandidates = computed(() => groupCandidates.value.filter(player => player.playerName.includes(search.value.trim())))
+const groupHasUnselected = computed(() => groupCandidates.value.some(player => !selectedPlayers.value.has(player.playerId)))
+const groupHasRemovable = computed(() => groupCandidates.value.some(player =>
   selectedPlayers.value.has(player.playerId) && !lockedPlayers.value.has(player.playerId)))
 const preview = computed<AudienceStageState>(() => ({
   id: nextStageId.value,
@@ -252,6 +270,7 @@ watch(stageSignature, () => {
     draft.value = []
     title.value = ''
     teamFilter.value = ''
+    search.value = ''
   }
 }, { immediate: true })
 
@@ -287,14 +306,14 @@ function togglePlayer(player: AudienceStageCandidate) {
 }
 
 function addTeam() {
-  if (!stage.value && !title.value.trim() && !draft.value.length && visibleCandidates.value[0]?.teamName) {
-    title.value = visibleCandidates.value[0].teamName.slice(0, 80)
+  if (!stage.value && !title.value.trim() && !draft.value.length && groupCandidates.value[0]?.teamName) {
+    title.value = groupCandidates.value[0].teamName.slice(0, 80)
   }
-  addPlayers(visibleCandidates.value)
+  addPlayers(groupCandidates.value)
 }
 
 function removeTeam() {
-  const removable = new Set(visibleCandidates.value.filter(player => !lockedPlayers.value.has(player.playerId))
+  const removable = new Set(groupCandidates.value.filter(player => !lockedPlayers.value.has(player.playerId))
     .map(player => player.playerId))
   draft.value = draft.value.filter(entry => !removable.has(entry.playerId))
 }
@@ -358,9 +377,22 @@ async function saveTheme() {
 
 function move(index: number, delta: number) {
   const target = index + delta
-  if (target < revealedCount.value || target >= draft.value.length) return
-  const entries = draft.value
-  ;[entries[index], entries[target]] = [entries[target], entries[index]]
+  if (index < revealedCount.value || target < revealedCount.value || target >= draft.value.length || busy.value || props.disabled) return
+  const entry = draft.value[index]
+  if (!entry) return
+  draft.value.splice(index, 1)
+  draft.value.splice(target, 0, entry)
+}
+
+function startDrag(event: DragEvent, index: number) {
+  dragIndex.value = index
+  event.dataTransfer?.setData('text/plain', draft.value[index]?.playerName || '')
+}
+
+function dropAt(index: number) {
+  if (dragIndex.value === null) return
+  move(dragIndex.value, index - dragIndex.value)
+  dragIndex.value = null
 }
 
 // 本轮个人喜爱度从高到低：已揭晓的选手保持原位，只重排剩余选手。
@@ -401,7 +433,7 @@ function resetReveal() {
 
 async function publishNext() {
   const current = stage.value
-  if (!current || !isCurrent.value || !nextPlayer.value || busy.value || draft.value.length <= revealedCount.value) return
+  if (!current || !isCurrent.value || !nextPlayer.value || busy.value || props.disabled || draft.value.length <= revealedCount.value) return
   if (!await persistTheme()) return
   await run({ action: 'next', index: current.revealedCount, players: dirty.value ? stageEntries() : undefined }, current.id)
 }

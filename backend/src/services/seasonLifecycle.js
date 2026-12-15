@@ -7,7 +7,7 @@ const roundCollections = [
   'TrainingStatus', 'TeamPerformance', 'PlayerPerformance', 'RoundShowFormat', 'ShowGamePlay', 'AudienceVoteSession', 'AudienceMember',
   'AudienceVote', 'AudienceTeamVote', 'AudienceVoteFinalRanking', 'PerformanceValue', 'PerformanceRoundState',
   'Elimination', 'SafeTeam', 'DangerConfirm', 'EliminationPk', 'TeamInvite', 'TeamApplication',
-  'CaptainVote', 'RoundCaptain', 'RoundPreparation', 'RoundDraft'
+  'CaptainVote', 'RoundCaptain', 'RoundPreparation', 'RoundDraft', 'RoundRecruitment'
 ]
 const historyCollections = new Set([
   'TeamPerformance', 'PlayerPerformance', 'Elimination', 'RoundTeam', 'RoundTeamMember',

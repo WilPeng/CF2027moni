@@ -3,6 +3,24 @@ const router = express.Router()
 const { auth, requireAdmin } = require('../middleware/auth')
 const { logAction, ACTION_TYPES, getCurrentSeason } = require('../utils/helpers')
 const eliminationService = require('../services/eliminationService')
+const { withRoundMutation } = require('../services/performanceMutation')
+
+async function mutateEliminationRound(roundIndex, operation) {
+  const round = (await eliminationService.resolveRoundDetail(roundIndex))?.round
+  if (!round) throw new Error('未找到淘汰轮次')
+  return withRoundMutation(round, () => operation(round))
+}
+
+async function manualEliminate(params) {
+  const index = params.round ?? (await getCurrentSeason())?.currentRound
+  if (!index) return eliminationService.manualEliminate(params)
+  return mutateEliminationRound(index, async round => {
+    if (await eliminationService.getStageEliminationPlan(round)) {
+      throw Object.assign(new Error('请在舞台工作区设置暂别舞台，或在现场 PK 裁定淘汰'), { status: 409 })
+    }
+    return eliminationService.manualEliminate(params)
+  })
+}
 
 // ====================== 接口 1: GET /api/elimination/stats - 获取淘汰统计 ======================
 
@@ -81,7 +99,7 @@ router.post('/manual', auth, requireAdmin, async (req, res) => {
       return res.status(400).json({ success: false, error: '请选择要淘汰的选手', code: 'NO_IDS' })
     }
 
-    const result = await eliminationService.manualEliminate({ userIds: ids, playerIds: ids, reason, round })
+    const result = await manualEliminate({ userIds: ids, playerIds: ids, reason, round })
 
     try {
       await logAction(req.user.userId, req.user.name, req.user.role,
@@ -102,7 +120,7 @@ router.post('/manual', auth, requireAdmin, async (req, res) => {
     })
   } catch (e) {
     console.error('Manual elimination error:', e)
-    res.status(500).json({ success: false, error: e.message || '手动淘汰失败', code: 'SERVER_ERROR' })
+    res.status(e.status ?? 500).json({ success: false, error: e.message || '手动淘汰失败', code: 'MANUAL_ELIMINATION_FAILED' })
   }
 })
 
@@ -212,7 +230,7 @@ router.get('/pk/queue', auth, async (req, res) => {
   try {
     const roundIndex = req.query.round !== undefined ? parseInt(req.query.round) : undefined
     if (!roundIndex) return res.status(400).json({ success: false, error: '缺少 round 参数', code: 'MISSING_PARAM' })
-    const queue = await eliminationService.getPkQueue(roundIndex)
+    const queue = await eliminationService.getPkQueue(roundIndex, req.user.role === 'admin')
     res.json({ success: true, data: queue })
   } catch (e) {
     console.error('Get PK queue error:', e)
@@ -227,17 +245,17 @@ router.post('/pk/propose', auth, async (req, res) => {
     if (typeof round !== 'number' || round < 1) {
       return res.status(400).json({ success: false, error: 'round 必填', code: 'INVALID_ROUND' })
     }
-    const pk = await eliminationService.proposePk(round, {
+    const pk = await mutateEliminationRound(round, () => eliminationService.proposePk(round, {
       challengerId,
       opponentIds,
       proposerId: req.user.userId
-    })
+    }))
     try {
       await logAction(req.user.userId, req.user.name, req.user.role,
         ACTION_TYPES.ELIMINATION || 'ELIMINATION', 'elimination', `round-${round}`,
         `选手提交 PK 申请：${pk.players.map(p => p.playerName).join('、')}`)
     } catch (logErr) { console.warn(logErr) }
-    res.json({ success: true, data: pk })
+    res.json({ success: true, data: eliminationService.hidePkPopularity(pk) })
   } catch (e) {
     console.error('Propose PK error:', e)
     res.status(400).json({ success: false, error: e.message || '提交 PK 申请失败', code: 'SERVER_ERROR' })
@@ -251,12 +269,12 @@ router.post('/pk/start', auth, requireAdmin, async (req, res) => {
     if (typeof round !== 'number' || round < 1) {
       return res.status(400).json({ success: false, error: 'round 必填', code: 'INVALID_ROUND' })
     }
-    const pk = await eliminationService.startPk(round, {
+    const pk = await mutateEliminationRound(round, () => eliminationService.startPk(round, {
       pkId,
       challengerId,
       opponentIds,
       attribute
-    })
+    }))
     try {
       await logAction(req.user.userId, req.user.name, req.user.role,
         ACTION_TYPES.ELIMINATION || 'ELIMINATION', 'elimination', `round-${round}`,
@@ -309,7 +327,7 @@ router.post('/pk/:pkId/vote', auth, requireAdmin, async (req, res) => {
 // GET /api/elimination/pk/:pkId - 获取 PK 详情（含投票结果）
 router.get('/pk/:pkId', auth, async (req, res) => {
   try {
-    const pk = await eliminationService.getPkDetail(req.params.pkId)
+    const pk = await eliminationService.getPkDetail(req.params.pkId, req.user.role === 'admin')
     res.json({ success: true, data: pk })
   } catch (e) {
     console.error('Get PK detail error:', e)
@@ -320,7 +338,8 @@ router.get('/pk/:pkId', auth, async (req, res) => {
 // POST /api/elimination/pk/:pkId/resolve - 裁定 PK 结果（安全/待定/淘汰）
 router.post('/pk/:pkId/resolve', auth, requireAdmin, async (req, res) => {
   try {
-    const result = await eliminationService.resolvePk(req.params.pkId, req.body.decisions)
+    const { roundIndex } = await eliminationService.getPkDetail(req.params.pkId, true)
+    const result = await mutateEliminationRound(roundIndex, () => eliminationService.resolvePk(req.params.pkId, req.body.decisions))
     try {
       await logAction(req.user.userId, req.user.name, req.user.role,
         ACTION_TYPES.ELIMINATION || 'ELIMINATION', 'elimination', req.params.pkId,
@@ -336,7 +355,14 @@ router.post('/pk/:pkId/resolve', auth, requireAdmin, async (req, res) => {
 // POST /api/elimination/pk/:pkId/revoke - 撤回（删除）一场 PK
 router.post('/pk/:pkId/revoke', auth, requireAdmin, async (req, res) => {
   try {
-    const result = await eliminationService.revokePk(req.params.pkId)
+    const { roundIndex, status } = await eliminationService.getPkDetail(req.params.pkId, true)
+    const result = await mutateEliminationRound(roundIndex, async round => {
+      if (await eliminationService.getStageEliminationPlan(round)) {
+        const current = await eliminationService.getPkDetail(req.params.pkId, true)
+        if (status === 'resolved' || current.status === 'resolved') throw new Error('舞台淘汰流程中已裁定的 PK 已锁定')
+      }
+      return eliminationService.revokePk(req.params.pkId)
+    })
     try {
       await logAction(req.user.userId, req.user.name, req.user.role,
         ACTION_TYPES.ELIMINATION || 'ELIMINATION', 'elimination', req.params.pkId, `撤回 PK 记录`)
@@ -381,7 +407,7 @@ router.post('/batch', auth, requireAdmin, async (req, res) => {
       return res.status(400).json({ success: false, error: '请选择要淘汰的选手', code: 'NO_IDS' })
     }
 
-    const result = await eliminationService.manualEliminate({ userIds: ids, reason, round })
+    const result = await manualEliminate({ userIds: ids, reason, round })
 
     res.json({
       success: true,
@@ -394,7 +420,7 @@ router.post('/batch', auth, requireAdmin, async (req, res) => {
     })
   } catch (e) {
     console.error('Batch elimination error:', e)
-    res.status(500).json({ success: false, error: e.message || '批量淘汰失败', code: 'SERVER_ERROR' })
+    res.status(e.status ?? 500).json({ success: false, error: e.message || '批量淘汰失败', code: 'MANUAL_ELIMINATION_FAILED' })
   }
 })
 

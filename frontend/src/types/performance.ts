@@ -417,6 +417,7 @@ export interface AudienceRevealState {
   stage?: AudienceStageState
   stages?: AudienceStageState[]
   stageTheme?: AudienceStageTheme
+  eliminationPhase?: import('./elimination').EliminationPhase | null
 }
 
 export interface AudienceStagePlayer {
@@ -443,6 +444,8 @@ export interface AudienceStageState {
   title: string
   players: AudienceStagePlayer[]
   revealedCount: number
+  showCast?: boolean
+  ruleTeamId?: string
 }
 
 export type AudienceRevealAction =

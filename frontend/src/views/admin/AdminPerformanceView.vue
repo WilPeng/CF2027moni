@@ -354,7 +354,10 @@
             <t-button variant="outline" @click="activeTab = 'format'">前往赛制编排</t-button>
           </section>
           <AudienceVoteView v-if="!customFormat || formatState?.result" :round-id="currentRoundIdComputed" embedded
-            :publish-allowed="!customFormat || Boolean(formatState?.published)" @release="handleAudienceVoteReleased" />
+            :publish-allowed="!customFormat || Boolean(formatState?.published)"
+            :elimination-allowed="showReadyForElimination && seasonStore.currentRoundNumber === currentRoundNumber"
+            :entering-elimination="advancingToDanger" @enter-elimination="handleGoToEliminationPage"
+            @release="handleAudienceVoteReleased" />
         </div>
       </section>
 
@@ -362,14 +365,14 @@
         <div class="round-panel-head">
           <div>
             <h2>淘汰交接</h2>
-            <p>{{ audienceVoteReleased ? '喜爱度揭晓已完成，可以确认危险名单。' : '完成本轮喜爱度揭晓后，可以确认危险名单。' }}</p>
+            <p>公演结果揭晓后，可进入舞台与淘汰。未公开的个人喜爱度可以在淘汰名单确认后继续揭晓。</p>
           </div>
           <div class="round-toolbar">
-            <t-button v-if="!audienceVoteReleased" variant="outline" @click="handleGoToAudienceVote">查看大众评审</t-button>
+            <t-button variant="outline" @click="handleGoToAudienceVote">查看个人喜爱度</t-button>
             <t-button theme="primary"
-              :disabled="!audienceVoteReleased || seasonStore.currentRoundNumber !== currentRoundNumber"
+              :disabled="!showReadyForElimination || seasonStore.currentRoundNumber !== currentRoundNumber"
               :loading="advancingToDanger" @click="handleGoToEliminationPage">
-              确认危险名单
+              进入舞台与淘汰
             </t-button>
           </div>
         </div>
@@ -457,10 +460,13 @@ const workAreas = [
   { key: 'elimination', label: '淘汰交接' }
 ] as const
 const activeTab = ref<(typeof workAreas)[number]['key']>(
-  route.query.tab === 'format' || route.query.tab === 'rehearsal-films' || route.query.tab === 'rules' ? route.query.tab : 'ratings'
+  route.query.tab === 'format' || route.query.tab === 'rehearsal-films' || route.query.tab === 'rules' ||
+  route.query.tab === 'audience-vote' || route.query.tab === 'elimination' ? route.query.tab : 'ratings'
 )
 watch(() => route.query.tab, tab => {
-  if (tab === 'format' || tab === 'rehearsal-films' || tab === 'rules') activeTab.value = tab
+  if (tab === 'format' || tab === 'rehearsal-films' || tab === 'rules' || tab === 'audience-vote' || tab === 'elimination') {
+    activeTab.value = tab
+  }
 })
 const formatState = ref<AdminShowFormatState | null>(null)
 const formatError = ref('')
@@ -582,6 +588,8 @@ function finishDigitAnimation(teamId: string, digit: string) {
   pendingVoteAnimations.delete(teamId + ':' + digit)
 }
 const fullVoteCount = computed(() => teamPerformanceResults.value.filter(votesVisibleOnBoard).length)
+const showReadyForElimination = computed(() => customFormat.value ? Boolean(formatState.value?.published)
+  : audienceVoteReleased.value || (fullVoteCount.value > 0 && fullVoteCount.value === teamPerformanceResults.value.length))
 const voteTiles = computed(() => orderedTeams.value.map(team => {
   const players = getTeamPlayers(team)
   return {
@@ -1020,15 +1028,15 @@ async function handleRestartPerformance() {
 }
 
 async function handleGoToEliminationPage() {
-  if (advancingToDanger.value || !audienceVoteReleased.value) return
+  if (advancingToDanger.value || !showReadyForElimination.value) return
   if (!canRunPerformance.value && seasonStore.currentStage !== 'danger_confirm' && seasonStore.currentStage !== 'elimination') return
   if (seasonStore.currentRoundNumber !== currentRoundNumber.value) return
   advancingToDanger.value = true
   try {
-    if (canRunPerformance.value) await seasonStore.setStage(currentRoundNumber.value, 'danger_confirm')
-    await router.push({ name: 'AdminRoundDangerConfirm', params: { round: currentRoundNumber.value } })
+    if (seasonStore.currentStage !== 'elimination') await seasonStore.setStage(currentRoundNumber.value, 'elimination')
+    await router.push({ name: 'AdminRoundElimination', params: { round: currentRoundNumber.value } })
   } catch (error) {
-    MessagePlugin.error(error instanceof Error ? error.message : '进入危险名单失败')
+    MessagePlugin.error(error instanceof Error ? error.message : '进入舞台与淘汰失败')
   } finally { advancingToDanger.value = false }
 }
 

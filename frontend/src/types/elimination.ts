@@ -100,9 +100,56 @@ export interface DangerQueueEntry {
   playerName: string
   teamId: string | null
   teamName: string | null
-  popularityVotes: number
-  popularityRank: number
+  popularityVotes?: number
+  popularityRank?: number
 }
+
+export type EliminationPhase = 'arranging' | 'applying' | 'pk' | 'confirmed'
+export type EliminationMetric = 'team_show' | 'overall'
+export type EliminationMethod = 'popularity' | 'ballot' | 'manual'
+export interface EliminationMember { playerId: string; playerName: string }
+
+export interface EliminationRule {
+  teamId: string
+  teamName: string
+  metric: EliminationMetric
+  method: EliminationMethod
+  quota: number
+  members: EliminationMember[]
+  order?: string[]
+  candidates: string[]
+  voters: string[]
+  voteStatus: 'pending' | 'open' | 'closed'
+  submitted: number
+  counts: Record<string, number>
+  stageId: string | null
+  resolution: { fixed: string[]; tied: string[]; missing: number } | null
+}
+
+export interface EliminationPlan {
+  phase: EliminationPhase | null
+  teams: { teamId: string; name: string }[]
+  bottomTeams: Record<EliminationMetric, string[]>
+  rules: EliminationRule[]
+  decisions: (EliminationMember & { outcome: import('./performance').AudienceStageOutcome })[] | null
+}
+
+export interface PlayerEliminationPlan {
+  phase: EliminationPhase | null
+  ballots: {
+    teamId: string
+    teamName: string
+    status: 'open' | 'closed'
+    candidates: EliminationMember[]
+    myVote: string | null
+  }[]
+}
+
+export type EliminationPlanAction =
+  | { action: 'start' | 'apply' | 'finish' }
+  | { action: 'saveRule'; teamId: string; metric: EliminationMetric; method: EliminationMethod; quota: number }
+  | { action: 'saveOrder'; teamId: string; order: string[] }
+  | { action: 'removeRule' | 'openVote' | 'closeVote'; teamId: string }
 
 // 危险名单状态
 export interface DangerStatus {

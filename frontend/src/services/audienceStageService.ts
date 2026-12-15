@@ -1,4 +1,5 @@
 import { doRequest } from './api'
+import type { EliminationPlan, EliminationPlanAction, PlayerEliminationPlan } from '../types/elimination'
 import type {
   AudienceRevealState, AudienceStageCandidate, AudienceStageEntry, AudienceStageTheme
 } from '../types/performance'
@@ -25,12 +26,35 @@ export function saveAudienceStageTheme(roundId: string, theme: AudienceStageThem
 
 export function runAudienceStage(roundId: string, stageId: string, operation:
   | { action: 'open'; title: string; players: AudienceStageEntry[] }
+  | { action: 'open'; ruleTeamId: string; selected: string[] }
   | { action: 'configure'; players: AudienceStageEntry[] }
   | { action: 'next'; index: number; players?: AudienceStageEntry[] }
   | { action: 'reset' }
 ) {
   return doRequest<AudienceRevealState>(`${revealPath}/stage`, {
     method: 'POST', body: JSON.stringify({ roundId, stageId, ...operation })
+  })
+}
+
+const eliminationPath = `${revealPath}/elimination`
+
+export function getEliminationPlan(roundId: string) {
+  return doRequest<EliminationPlan>(`${eliminationPath}?roundId=${encodeURIComponent(roundId)}`)
+}
+
+export function getPlayerEliminationPlan(roundId: string) {
+  return doRequest<PlayerEliminationPlan>(`${eliminationPath}?roundId=${encodeURIComponent(roundId)}`)
+}
+
+export function updateEliminationPlan(roundId: string, action: EliminationPlanAction) {
+  return doRequest<EliminationPlan>(eliminationPath, {
+    method: 'POST', body: JSON.stringify({ roundId, ...action })
+  })
+}
+
+export function submitTeamEliminationVote(roundId: string, teamId: string, targetId: string) {
+  return doRequest<PlayerEliminationPlan>(eliminationPath, {
+    method: 'POST', body: JSON.stringify({ roundId, action: 'vote', teamId, targetId })
   })
 }
 

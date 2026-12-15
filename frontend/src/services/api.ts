@@ -5,6 +5,8 @@ import type {
 } from '../types/initialAttributes'
 import type { Season, StageType, StageStatus, MatrixCell, MenuItem, ResetSeasonResult, SeasonProgressResponse, RoundUpdateParams, ConcurrentStatusResponse, ConcurrentActionType, ConcurrentReleaseStatusResponse } from '../types/season'
 import type { Team, TeamInvite, TeamApplication } from '../types/team'
+import { RECRUITMENT_MODES } from '../types/recruitment'
+import type { RecruitmentAction, RecruitmentState } from '../types/recruitment'
 import type { Song, SongStats, SongAssignment, RoundSong, AddRoundSongRequest, UpdateScoringMethodRequest } from '../types/song'
 import type { TrainingCard, TrainingRecord, TrainingConfig, TrainingStats, TrainingDrawResult, AutoCompleteResult, TrainingRecordListResponse, TrainingRecordQuery, TrainingEffect, TrainingPool, TrainingPoolDrawResult, TrainingCardDisplay } from '../types/training'
 import type { SafeTeamMark, SafeTeamMarkRequest } from '../types/performance'
@@ -1222,7 +1224,7 @@ export async function getMyCaptainPreference(roundId: string): Promise<{ preferr
 }
 
 // 获取本轮分组模式（选手/管理员均可读）
-export const GROUPING_MODES = ['captain', 'song', 'captain_choice', 'random', 'balanced', 'captain_draft', 'free'] as const
+export const GROUPING_MODES = ['captain', 'song', 'captain_choice', 'random', 'balanced', 'captain_draft', 'free', ...RECRUITMENT_MODES] as const
 export type GroupingMode = typeof GROUPING_MODES[number]
 export async function getGroupingMode(roundId: string): Promise<GroupingMode> {  return safeCall(
     () => doRequest<{ groupingMode: string }>(`/teams/grouping-mode?roundId=${roundId}`),
@@ -1232,6 +1234,14 @@ export async function getGroupingMode(roundId: string): Promise<GroupingMode> { 
     const mode = res?.groupingMode
     return (GROUPING_MODES as readonly string[]).includes(mode) ? mode as GroupingMode : 'captain'
   })
+}
+
+export function getRecruitment(roundId: string): Promise<RecruitmentState> {
+  return doRequest(`/teams/recruitment?roundId=${encodeURIComponent(roundId)}`)
+}
+
+export function updateRecruitment(roundId: string, action: RecruitmentAction): Promise<RecruitmentState> {
+  return doRequest('/teams/recruitment', { method: 'POST', body: JSON.stringify({ roundId, ...action }) })
 }
 
 // 一键按分组模式自动组队（随机 / 实力均衡 / 队长蛇形）

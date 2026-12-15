@@ -14,6 +14,18 @@ const DangerConfirm = require('../models/DangerConfirm')
 const EliminationPk = require('../models/EliminationPk')
 const { findShowFormat, roundIds, withRoundMutation } = require('./performanceMutation')
 const { showSafety } = require('./performanceSafety')
+const { getCollection } = require('../config/db')
+const AudienceVoteSession = require('../models/AudienceVoteSession')
+
+async function getStageEliminationPlan(round) {
+  const session = await AudienceVoteSession.findOne({ roundId: { $in: roundIds(round) } })
+  return session?.eliminationPlan
+}
+
+async function ensureStagePkOpen(round) {
+  const plan = await getStageEliminationPlan(round)
+  if (plan && plan.phase !== 'pk') throw new Error('确认舞台结果后才可进行 PK')
+}
 
 async function roundSafety(round, includeUnpublished = false) {
   const [format, manual] = await Promise.all([
@@ -628,7 +640,7 @@ async function markSafeTeams(roundIndex, teamIds) {
     ])
     const teamMap = new Map(teams.map(team => [team.id, team]))
     if (format?.safetyRules?.length) throw new Error('本轮按预先准备的规则自动判定安全团')
-    if (danger) throw new Error('危险名单已确认，安全团已锁定')
+    if (danger || await getStageEliminationPlan(round)) throw new Error('已进入舞台或确认危险名单，安全团已锁定')
     if (teamIds.some(id => !teamMap.has(id))) throw new Error('所选队伍不属于本轮')
     await SafeTeam.deleteMany({ round: roundIndex })
     const results = []
@@ -689,14 +701,18 @@ const DANGER_COLOR_PALETTE = ['#e74c3c', '#f39c12', '#27ae60', '#2980b9', '#8e44
  */
 async function getRoundPopularityMap(round) {
   const map = new Map()
-  const finalRanking = await AudienceVoteFinalRanking.findOne({ roundId: round.id })
-  if (finalRanking && Array.isArray(finalRanking.rankings) && finalRanking.rankings.length > 0) {
-    for (const r of finalRanking.rankings) {
+  const filter = { roundId: { $in: roundIds(round) } }
+  const [finalRanking, session] = await Promise.all([
+    AudienceVoteFinalRanking.findOne(filter), AudienceVoteSession.findOne(filter)
+  ])
+  const rankings = finalRanking?.rankings ?? session?.reveal?.rankings
+  if (rankings?.length) {
+    for (const r of rankings) {
       map.set(r.playerId, { votes: r.votes || 0, popularityRank: r.rank || 999 })
     }
     return map
   }
-  const votes = await AudienceVote.find({ roundId: round.id })
+  const votes = await AudienceVote.find(filter)
   const voteCounts = {}
   for (const v of votes) voteCounts[v.playerId] = (voteCounts[v.playerId] || 0) + 1
   const sorted = Object.entries(voteCounts)
@@ -764,11 +780,9 @@ async function confirmRoundDanger(round, frontRoundId, playerIds) {
   if (!Array.isArray(playerIds)) {
     throw new Error('请选择至少一名危险选手')
   }
+  if (await getStageEliminationPlan(round)) throw new Error('请在舞台与淘汰工作区确认舞台结果')
   const safety = await roundSafety(round, true)
-  if (safety.format?.safetyRules?.length && (!safety.format.published ||
-      !await AudienceVoteFinalRanking.findOne({ roundId: { $in: roundIds(round) } }))) {
-    throw new Error('请先公布公演总榜与本轮喜爱度')
-  }
+  if (safety.format && !safety.format.published) throw new Error('请先公布公演总榜')
   if (playerIds.some(id => safety.playerIds.has(id))) {
     throw new Error('已获安全资格的选手不能加入危险名单')
   }
@@ -824,6 +838,58 @@ async function confirmRoundDanger(round, frontRoundId, playerIds) {
   }
 }
 
+async function applyStageDecisions(round, decisions, rules) {
+  const farewell = decisions.filter(player => player.outcome === 'farewell')
+  const dangerIds = decisions.filter(player => player.outcome === 'danger').map(player => player.playerId)
+  const frontRoundId = `round-${round.index}`
+  const queue = await buildQueueEntries(round, frontRoundId, dangerIds)
+  const eliminated = await buildQueueEntries(round, frontRoundId, farewell.map(player => player.playerId), true)
+  const reasonByMethod = { popularity: '团内个人喜爱度淘汰', ballot: '团内投票淘汰', manual: '团内管理员指定淘汰' }
+  const records = getCollection('Elimination')
+  const users = getCollection('User')
+  const now = new Date().toISOString()
+  for (const [index, player] of eliminated.entries()) {
+    const rule = rules.find(item => item.teamId === farewell[index].ruleTeamId)
+    const id = `stage-elimination-${round.id}-${player.playerId}`
+    await records.updateOne({ _id: id }, { $setOnInsert: {
+      id, roundId: round.id, roundIndex: round.index, playerId: player.playerId,
+      userId: player.playerId, userName: player.playerName, teamId: player.teamId, teamName: player.teamName,
+      reason: reasonByMethod[rule?.method] ?? '舞台揭晓淘汰', eliminated: true,
+      eliminatedAt: now, createdAt: now, updatedAt: now
+    } }, { upsert: true })
+    await users.updateOne({ id: player.playerId }, { $set: { status: 'eliminated' } })
+  }
+  if (!queue.length) return
+  const order = queue.map(player => player.playerId)
+  const colors = Object.fromEntries(order.map((id, index) => [id, DANGER_COLOR_PALETTE[index % DANGER_COLOR_PALETTE.length]]))
+  const previous = await DangerConfirm.findOne({ roundId: round.id })
+  await new DangerConfirm({
+    ...previous?.toObject(), id: previous?.id ?? `stage-danger-${round.id}`, roundId: round.id, roundIndex: round.index,
+    playerIds: order, queueOrder: order, colors, confirmed: true, pkSize: normalizePkSize(previous?.pkSize), updatedAt: now
+  }).save()
+}
+
+async function closeStageDanger(round) {
+  const confirm = await DangerConfirm.findOne({ roundId: round.id, confirmed: true })
+  if (confirm) {
+    confirm.confirmed = false
+    confirm.updatedAt = new Date().toISOString()
+    await confirm.save()
+  }
+}
+
+async function hasReleasedPopularity(round) {
+  return Boolean(await AudienceVoteFinalRanking.findOne({ roundId: { $in: roundIds(round) } }))
+}
+
+function hideQueuePopularity(queue) {
+  return queue?.map(({ popularityVotes, popularityRank, ...entry }) => entry)
+}
+
+function hidePkPopularity(pk) {
+  return pk && { ...pk, queueBefore: hideQueuePopularity(pk.queueBefore), queueAfter: hideQueuePopularity(pk.queueAfter) }
+}
+
 /**
  * 获取危险名单状态（已确认名单 + 队列 + 选手信息）
  * @param {number} roundIndex
@@ -837,7 +903,7 @@ async function getDangerStatus(roundIndex, isAdmin = false) {
   const [confirm, safety] = await Promise.all([
     DangerConfirm.findOne({ roundId: round.id }), roundSafety(round)
   ])
-  if (!confirm) {
+  if (!confirm?.confirmed) {
     return { roundIndex, confirmed: false, playerIds: [], queue: [], colors: {}, pkSize: PK_SIZE_DEFAULT, safeTeams: safety.teams }
   }
 
@@ -881,6 +947,8 @@ async function getDangerStatus(roundIndex, isAdmin = false) {
   }
 
   const queue = await buildQueueEntries(round, frontRoundId, orderedIds, true)
+  const popularityVisible = isAdmin || await hasReleasedPopularity(round)
+  const pendingPk = sanitizePendingPk(await getPendingPk(round), isAdmin)
 
   return {
     roundIndex,
@@ -889,8 +957,8 @@ async function getDangerStatus(roundIndex, isAdmin = false) {
     safeTeams: safety.teams,
     colors: confirm.colors || {},
     pkSize: normalizePkSize(confirm.pkSize),
-    queue,
-    pendingPk: sanitizePendingPk(await getPendingPk(round), isAdmin)
+    queue: popularityVisible ? queue : hideQueuePopularity(queue),
+    pendingPk: popularityVisible ? pendingPk : hidePkPopularity(pendingPk)
   }
 }
 
@@ -946,8 +1014,8 @@ async function getPendingPk(round) {
 /**
  * 获取 PK 队列（当前危险名单中仍可参与 PK 的选手）
  */
-async function getPkQueue(roundIndex) {
-  const status = await getDangerStatus(roundIndex)
+async function getPkQueue(roundIndex, isAdmin = false) {
+  const status = await getDangerStatus(roundIndex, isAdmin)
   return status.queue
 }
 
@@ -960,6 +1028,7 @@ async function proposePk(roundIndex, { challengerId, opponentIds, proposerId }) 
   const roundDetail = await resolveRoundDetail(roundIndex)
   if (!roundDetail) throw new Error('无效的轮次参数')
   const { round, frontRoundId } = roundDetail
+  await ensureStagePkOpen(round)
 
   const confirm = await DangerConfirm.findOne({ roundId: round.id })
   if (!confirm || !confirm.confirmed) throw new Error('尚未确认危险名单')
@@ -973,7 +1042,7 @@ async function proposePk(roundIndex, { challengerId, opponentIds, proposerId }) 
   }
 
   // 队首必须是挑战者
-  const queue = await getPkQueue(roundIndex)
+  const queue = await getPkQueue(roundIndex, true)
   if (queue.length === 0) throw new Error('危险队列已为空')
   if (queue[0].playerId !== challengerId) {
     throw new Error('只能由队列第一人发起 PK')
@@ -1052,6 +1121,7 @@ async function startPk(roundIndex, { pkId, challengerId, opponentIds, attribute,
   const roundDetail = await resolveRoundDetail(roundIndex)
   if (!roundDetail) throw new Error('无效的轮次参数')
   const { round, frontRoundId } = roundDetail
+  await ensureStagePkOpen(round)
 
   const confirm = await DangerConfirm.findOne({ roundId: round.id })
   if (!confirm || !confirm.confirmed) throw new Error('尚未确认危险名单')
@@ -1073,7 +1143,7 @@ async function startPk(roundIndex, { pkId, challengerId, opponentIds, attribute,
     if (pk.roundId !== round.id) throw new Error('PK 轮次不匹配')
     await ensurePkEligible(round, pk.players.map(player => player.playerId))
     // 校验当前队首仍是申请者（刷新容错后队列可能已变化）
-    const queue = await getPkQueue(roundIndex)
+    const queue = await getPkQueue(roundIndex, true)
     if (queue.length === 0) throw new Error('危险队列已为空')
     if (queue[0].playerId !== pk.challengerId) {
       throw new Error('当前队首已变化，请重新发起 PK')
@@ -1100,7 +1170,7 @@ async function startPk(roundIndex, { pkId, challengerId, opponentIds, attribute,
   }
 
   // 队首必须是挑战者
-  const queue = await getPkQueue(roundIndex)
+  const queue = await getPkQueue(roundIndex, true)
   if (queue.length === 0) throw new Error('危险队列已为空')
   if (queue[0].playerId !== challengerId) {
     throw new Error('只能由队列第一人发起 PK')
@@ -1234,10 +1304,11 @@ async function generatePkVotes(pkId) {
 /**
  * 获取 PK 详情（含投票结果）
  */
-async function getPkDetail(pkId) {
+async function getPkDetail(pkId, isAdmin = false) {
   const pk = await EliminationPk.findOne({ id: pkId })
   if (!pk) throw new Error('PK 记录不存在')
-  return pk.toObject()
+  const detail = sanitizePendingPk(pk.toObject(), isAdmin)
+  return isAdmin || await hasReleasedPopularity({ id: pk.roundId, index: pk.roundIndex }) ? detail : hidePkPopularity(detail)
 }
 
 /**
@@ -1252,6 +1323,7 @@ async function getPkHistory(roundIndex, isAdmin = false) {
   const { round } = roundDetail
 
   const pks = await EliminationPk.find({ roundId: round.id })
+  const popularityVisible = isAdmin || await hasReleasedPopularity(round)
   pks.sort((a, b) => (a.pkIndex || 0) - (b.pkIndex || 0))
 
   return pks.map(pk => {
@@ -1275,7 +1347,7 @@ async function getPkHistory(roundIndex, isAdmin = false) {
       occupation: v.occupation || null,
       playerId: v.playerId
     }))
-    return obj
+    return popularityVisible ? obj : hidePkPopularity(obj)
   })
 }
 
@@ -1390,6 +1462,7 @@ async function stopElimination(roundIndex) {
   const roundDetail = await resolveRoundDetail(roundIndex)
   if (!roundDetail) throw new Error('无效的轮次参数')
   const { round } = roundDetail
+  if (await getStageEliminationPlan(round)) throw new Error('请在舞台与淘汰工作区确认最终淘汰名单')
 
   const confirm = await DangerConfirm.findOne({ roundId: round.id })
   if (confirm) {
@@ -1469,6 +1542,11 @@ async function setPkSize(roundIndex, size) {
 }
 
 module.exports = {
+  getStageEliminationPlan,
+  applyStageDecisions,
+  closeStageDanger,
+  getPendingPk,
+  hidePkPopularity,
   ensurePkEligible,
   roundSafety,
   parseRoundIndex,

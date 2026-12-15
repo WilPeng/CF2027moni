@@ -14,6 +14,7 @@ const COLLECTIONS = [
   'CaptainVote',     // 队长投票
   'RoundCaptain',    // 管理员指定队长
   'RoundDraft',      // 队长蛇形选人（互动选秀状态）
+  'RoundRecruitment', // 开门盲选、挑战席与候选卡招募
   'Song',            // 歌曲库（永久）
   'RoundSong',       // 轮次选歌曲（本轮歌曲清单）
   'RoundSongBallot', // 本轮全员志愿与舞台分配结果

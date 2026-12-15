@@ -185,7 +185,8 @@ const performanceStore = usePerformanceStore()
 const realtime = useSfRealtimeStore()
 
 type ResultSection = 'overview' | 'personal' | 'films' | 'seats' | 'audience' | 'audience-stage' | 'rules' | ShowKind
-const resultSection = ref<ResultSection>('overview')
+const resultSection = ref<ResultSection>(route.query.tab === 'audience' ? 'audience' : 'overview')
+watch(() => route.query.tab, tab => { if (tab === 'audience') resultSection.value = 'audience' })
 const attributeLabels: Record<string, string> = { vocal: '声乐', dance: '舞蹈', charm: '魅力' }
 const currentRound = computed(() => Number(route.params.round) || 1)
 
@@ -353,7 +354,7 @@ function loadSeatDetail(seatNumber: number) {
 
 const audienceReveal = ref<AudienceRevealState | null>(null)
 const viewedAudienceStageId = ref<string | null>(null)
-const audienceStages = computed(() => audienceReveal.value?.stages ?? [])
+const audienceStages = computed(() => audienceReveal.value?.eliminationPhase ? [] : audienceReveal.value?.stages ?? [])
 const audienceStageSections = computed(() => audienceStages.value.map(stage => ({ key: stage.id, label: stage.title })))
 const viewedAudienceStage = computed(() => audienceStages.value.find(stage => stage.id === viewedAudienceStageId.value) ??
   audienceStages.value[audienceStages.value.length - 1])
@@ -388,8 +389,11 @@ async function fetchAudienceReveal() {
     if (audienceRequest === request && roundId.value === round) {
       const latestStage = state.stage
       const isNewStage = latestStage?.id !== audienceReveal.value?.stage?.id
+      const openAudience = route.query.tab === 'audience' && !audienceReveal.value?.rows.length && state.rows.length
       audienceReveal.value = state
-      if (latestStage && isNewStage && latestStage.revealedCount < latestStage.players.length) {
+      if (openAudience) resultSection.value = 'audience'
+      if (state.eliminationPhase && resultSection.value === 'audience-stage') resultSection.value = 'overview'
+      if (!state.eliminationPhase && latestStage && isNewStage && latestStage.revealedCount < latestStage.players.length) {
         viewedAudienceStageId.value = latestStage.id
         resultSection.value = 'audience-stage'
       }

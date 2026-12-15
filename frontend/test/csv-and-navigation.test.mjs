@@ -76,5 +76,8 @@ test('player stage links use the viewed round and grouping mode', () => {
   const base = '/games/shengfeng2027'
   assert.equal(playerStagePath(base, 2, 'teaming', 'free'), base + '/player/round/2/free-team')
   assert.equal(playerStagePath(base, 4, 'teaming', 'song'), base + '/player/round/4/song-group')
+  for (const mode of ['blind_door', 'seat_challenge', 'card_recruitment']) {
+    assert.equal(playerStagePath(base, 3, 'teaming', mode), base + '/player/round/3/recruitment')
+  }
   assert.equal(playerStagePath(base, 1, 'captain_vote'), base + '/player/round/1/captain')
 })

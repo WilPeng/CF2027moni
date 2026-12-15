@@ -18,6 +18,8 @@ const { createStagePhotoRouter } = require('./stagePhotos')
 const { createTeamChatRouter } = require('./teamChat')
 const { guardTeamSongWrite } = require('./songBallot')
 const { findRoundSong, resolveSongType } = require('../services/roundSongTypes')
+const { GROUPING_MODES } = require('../services/recruitment')
+const { createRecruitmentRouter, guardRecruitmentRosterWrite } = require('./recruitment')
 
 const router = express.Router()
 
@@ -74,6 +76,26 @@ async function getRound(roundId) {
 
 router.use('/:teamId/stage-photo', auth, requireAdmin, createStagePhotoRouter(getRound))
 router.use('/chat', createTeamChatRouter(getRound))
+router.use('/recruitment', createRecruitmentRouter(getRound))
+
+const rosterWrites = /^\/(?:setup|admin\/(?:manual-assign|random-assign)|auto-form|free\/(?:join|leave)|draft\/(?:start|pick|reset)|select-song|preference|(?:match|assign)-preferences|invites\/[^/]+\/(?:accept|reject)|[^/]+\/(?:captain|members\/(?:add|remove)|lock|unlock|invite|apply|applications\/[^/]+\/(?:accept|reject)))\/?$/
+
+const checkRosterWrite = guardRecruitmentRosterWrite(async req => {
+  const [, first, second] = req.path.split('/')
+  let linkedRound
+  if (first === 'invites') linkedRound = (await TeamInvite.findOne({ id: second }))?.roundId
+  else if (first !== 'setup' && (req.method !== 'POST' || ['captain', 'members', 'lock', 'unlock', 'invite', 'apply', 'applications'].includes(second))) {
+    linkedRound = (await RoundTeam.findOne({ id: first }))?.roundId
+  }
+  const reference = linkedRound || req.body?.roundId || req.query.roundId
+  return reference == null || typeof reference === 'string' ? getRound(reference) : null
+})
+
+router.use((req, res, next) => {
+  const teamEdit = ['DELETE', 'PUT'].includes(req.method) && /^\/[^/]+\/?$/.test(req.path)
+  if (!teamEdit && !(req.method === 'POST' && rosterWrites.test(req.path))) return next()
+  auth(req, res, () => checkRosterWrite(req, res, next))
+})
 
 // ===== 工具: 格式化成员为前端期望格式 { playerId, player: { id, name, avatar, role, status, attributes, trainingCount } } =====
 function formatMember(user) {
@@ -273,13 +295,13 @@ async function setupTeams(req, res) {
       await TeamApplication.deleteMany(scope)
       await TeamInvite.deleteMany(scope)
       await RoundDraft.deleteMany(scope)
+      await getCollection('RoundRecruitment').deleteMany(scope)
       if (deletedIds.length) await TeamSong.deleteMany({ ...scope, teamId: { $in: deletedIds } })
     }
 
-    const validModes = ['captain', 'song', 'captain_choice', 'random', 'balanced', 'captain_draft', 'free']
     const savedRound = await Round.findOne({ id: rId })
     const settings = { teamCount, teamSizes, updatedAt: now }
-    if (validModes.includes(groupingMode)) settings.groupingMode = groupingMode
+    if (GROUPING_MODES.includes(groupingMode)) settings.groupingMode = groupingMode
     if (savedRound) {
       await getCollection('Round').updateOne({ id: rId }, { $set: settings })
     } else {

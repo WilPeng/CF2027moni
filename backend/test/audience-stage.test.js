@@ -195,4 +195,107 @@ test('a round supports multiple audience stages with editable casts and isolated
   })
   assert.deepEqual(migrated.stages.map(stage => stage.revealedCount), [1, 0])
   assert.equal(migrated.stages[1].players[0].outcome, 'farewell')
+
+  await t.test('stage elimination pauses a partial ranking and settles a tied team vote without PK', async () => {
+    const managedId = 'managed-round'
+    const bobCode = randomUUID()
+    const carolCode = randomUUID()
+    await getCollection('User').updateOne({ id: 'bob' }, { $set: { loginCode: bobCode } })
+    await getCollection('User').updateOne({ id: 'carol' }, { $set: { loginCode: carolCode } })
+    await getCollection('User').insertOne({ id: 'dana', name: 'Dana', role: 'player', gameId })
+    const bob = { token: (await login(bobCode)).token }
+    const carol = { token: (await login(carolCode)).token }
+    await getCollection('Round').insertOne({ id: managedId, index: 3, seasonId: season.id, gameId })
+    const standings = [{ teamId: 'bottom', teamName: 'Bottom', points: 15 }, { teamId: 'top', teamName: 'Top', points: 20 }]
+    const managedRanking = [
+      { playerId: 'dana', playerName: 'Dana', votes: 25, teamId: 'top', teamName: 'Top' },
+      ...rankings.map(row => ({ ...row, teamId: 'bottom', teamName: 'Bottom' }))
+    ].map((row, index) => ({ ...row, rank: index + 1 }))
+    await getCollection('RoundTeamMember').insertMany(managedRanking.map(({ playerId, teamId }) => ({
+      roundId: managedId, playerId, teamId
+    })))
+    await getCollection('RoundShowFormat').insertOne({
+      _id: managedId, published: true, shows: [{ kind: 'team_show', teamRankBy: 'best' }],
+      result: { scored: true, standings, shows: [{ kind: 'team_show',
+        stages: standings.map(team => ({ id: team.teamId, credits: [{ ...team, score: team.points, best: team.points }] }))
+      }] }
+    })
+    await getCollection('AudienceVoteSession').insertOne({
+      id: 'managed-session', roundId: managedId,
+      reveal: { rankings: managedRanking, cells: { playerName: [1] }, groups: [] }
+    })
+    const post = (path, body, auth = admin, status = 200) =>
+      request(path, { ...auth, method: 'POST', status, body: { roundId: managedId, ...body } })
+    const planPath = `${base}/reveal/elimination`
+    const stagePath = `${base}/reveal/stage`
+    const revealPath = `${base}/reveal?roundId=${managedId}`
+    const setProgress = (round, stage, status = 200) =>
+      request('/season/set', { ...admin, method: 'POST', body: { round, stage }, status })
+    const planAction = (action, data = {}, auth = admin, status = 200) => post(planPath, { action, ...data }, auth, status)
+    const bottom = { teamId: 'bottom' }
+    const saveRule = (method, teamId = 'bottom', status = 200) =>
+      planAction('saveRule', { teamId, metric: 'overall', quota: 1, method }, admin, status)
+    const castVote = (voter, targetId, status = 200) => planAction('vote', { ...bottom, targetId }, voter, status)
+
+    await setProgress(3, 'performance')
+    assert.equal((await post('/season/next', {})).currentStage, 'elimination')
+    const active = await planAction('start')
+    assert.equal(active.phase, 'arranging')
+    assert.deepEqual(active.bottomTeams, { team_show: ['bottom'], overall: ['bottom'] })
+    assert.deepEqual((await request(revealPath, player)).rows.slice(0, 2), [{ rank: 1, playerName: 'Dana' }, { rank: 2 }])
+    await post(`${base}/reveal`, { action: 'rank', rank: 2 }, admin, 409)
+    await post(`${base}/release`, {}, admin, 409)
+    await saveRule('manual', 'top', 409)
+    assert.equal((await saveRule('manual')).rules[0].resolution.missing, 1)
+    assert.deepEqual((await saveRule('popularity')).rules[0].resolution.fixed, ['bob'])
+    await saveRule('ballot')
+    await planAction('openVote', bottom, player, 403)
+    await planAction('openVote', bottom)
+    await planAction('closeVote', bottom, admin, 409)
+    await castVote(player, 'alice', 409)
+    await castVote(player, 'dana', 409)
+    await castVote(player, 'bob')
+    await castVote(bob, 'carol')
+    await castVote(carol, 'alice')
+    const self = await request(`${planPath}?roundId=${managedId}`, bob)
+    assert.equal(self.ballots[0].myVote, 'carol')
+    assert.equal(self.ballots[0].counts, undefined)
+    const counted = await planAction('closeVote', bottom)
+    assert.deepEqual(counted.rules[0].counts, { alice: 1, bob: 1, carol: 1 })
+    assert.deepEqual(counted.rules[0].resolution.fixed, ['bob'])
+    await planAction('saveOrder', { ...bottom, order: ['carol', 'bob', 'alice'] })
+    await post(stagePath, {
+      action: 'open', stageId: 'stage-1', players: [{ playerId: 'bob', outcome: 'safe' }]
+    }, admin, 409)
+    await post(stagePath, { action: 'open', stageId: 'stage-1', ruleTeamId: 'bottom' })
+    const publicCast = (await request(revealPath, player)).stage
+    assert.equal(publicCast.showCast, true)
+    assert.deepEqual(publicCast.players.map(row => row.playerId), ['carol', 'bob', 'alice'])
+    assert.ok(publicCast.players.every(row => row.outcome === undefined))
+    await post(stagePath, { action: 'configure', stageId: 'stage-1', players: [
+      { playerId: 'alice', outcome: 'farewell' }, { playerId: 'bob', outcome: 'safe' }, { playerId: 'carol', outcome: 'safe' }
+    ] }, admin, 409)
+    await planAction('apply', {}, admin, 409)
+    for (let index = 0; index < 3; index++) await post(stagePath, { action: 'next', stageId: 'stage-1', index })
+    assert.equal((await request('/elimination?round=3', player)).length, 0)
+    await post(stagePath, { action: 'open', stageId: 'stage-2', players: [{ playerId: 'dana', outcome: 'danger' }] })
+    await post(stagePath, { action: 'next', stageId: 'stage-2', index: 0 })
+    assert.equal((await planAction('apply')).phase, 'pk')
+    await planAction('apply')
+    const eliminated = await request('/elimination?round=3', player)
+    assert.deepEqual(eliminated.map(row => [row.userId, row.reason]), [['bob', '团内投票淘汰']])
+    assert.equal((await getCollection('User').findOne({ id: 'bob' })).status, 'eliminated')
+    const queue = await request('/elimination/pk/queue?round=3', player)
+    assert.deepEqual(queue.map(row => row.playerId), ['dana'])
+    assert.equal(queue[0].popularityVotes, undefined)
+    assert.equal((await planAction('finish')).phase, 'confirmed')
+    assert.deepEqual(await request('/elimination/pk/queue?round=3', player), [])
+    assert.equal(await getCollection('EliminationPk').countDocuments({ roundId: managedId }), 0)
+    await setProgress(4, 'preparation', 409)
+    const resumed = await post(`${base}/reveal`, { action: 'rank', rank: 2 })
+    assert.deepEqual(resumed.rows.slice(0, 2), [{ rank: 1, playerName: 'Dana' }, { rank: 2, playerName: 'Alice', teamName: 'Bottom' }])
+    await post(`${base}/release`, {})
+    assert.equal((await request(revealPath, player)).released, true)
+    await setProgress(4, 'preparation')
+  })
 })

@@ -2192,6 +2192,117 @@ test('captains can race for released claim-mode seats without breaking X groups 
   assert.equal((await pick(captainA, 'x_show-2', 'x4')).status, 409)
 })
 
+async function recruitmentFixture(t, groupingMode, capacities) {
+  resetFixtures()
+  const roundId = 'recruitment-round'
+  data.Season.push({ id: 'season', currentRound: 2, currentStage: 'concurrent' })
+  data.Round.push(
+    { id: 'first-round', seasonId: 'season', index: 1 },
+    { id: roundId, seasonId: 'season', index: 2, groupingMode, teamReleased: true }
+  )
+  for (const id of ['second', 'third', 'fourth', 'fifth']) {
+    data.User.push({ id, name: id, loginCode: id, role: 'player', status: 'active' })
+  }
+  for (const [index, teamId, captainId] of [[0, 'a', 'player'], [1, 'b', 'second']]) {
+    data.RoundTeam.push({ id: teamId, name: teamId, roundId, index: index + 1, captainId, maxMembers: capacities[index] })
+  }
+  const request = launch(t)
+  const [admin, captainA, captainB, third, fourth, fifth] = await Promise.all(
+    ['fixture-admin', 'fixture-player', 'second', 'third', 'fourth', 'fifth'].map(code => login(request, code))
+  )
+  const post = (token, body) => request('/teams/recruitment', { method: 'POST', token, body: { roundId, ...body } })
+  const view = async token => (await request('/teams/recruitment?roundId=round-2', { token })).json.data
+  return { request, post, view, admin, captainA, captainB, third, fourth, fifth, roundId }
+}
+
+test('blind recruitment hides both sets of picks and resolves only mutual choices before filling seats', async t => {
+  const { request, post, view, admin, captainA, captainB, third, fourth, fifth, roundId } = await recruitmentFixture(t, 'blind_door', [2, 3])
+  assert.equal((await post(third, { action: 'start' })).status, 403)
+  assert.equal((await post(admin, { action: 'start' })).status, 200)
+  const releaseStatus = () => request('/concurrent/release-status?roundId=round-2', { token: captainA })
+  assert.equal((await releaseStatus()).json.data.recruitmentComplete, false)
+  assert.equal((await post(captainA, { action: 'captain-picks', playerIds: ['third', 'fourth'] })).status, 400)
+  assert.equal((await post(third, { action: 'pick', teamId: 'a' })).status, 200)
+  await post(fourth, { action: 'pick', teamId: 'a' })
+  await post(captainA, { action: 'captain-picks', playerIds: ['third'] })
+  await post(captainB, { action: 'captain-picks', playerIds: ['fourth'] })
+  assert.deepEqual((await view(third)).myCaptainPicks, [])
+  assert.equal((await view(captainA)).myPick, '')
+  assert.deepEqual((await view(admin)).myCaptainPicks, [])
+  assert.deepEqual((await view(fourth)).results, [])
+  assert.equal((await request('/teams/free/join', { method: 'POST', token: fifth, body: { roundId, teamId: 'b' } })).status, 409)
+  assert.equal((await request('/captain/admin/assign', {
+    method: 'POST', token: admin, body: { roundId, teamId: 'b', playerId: 'fifth' }
+  })).status, 409)
+  assert.equal((await request('/season/next', { method: 'POST', token: admin })).status, 409)
+  assert.equal((await post(admin, { action: 'advance', phase: 'collect' })).status, 200)
+  assert.deepEqual((await view(third)).results.map(result => result.player.id), ['third'])
+  assert.equal((await view(fourth)).myTeamId, undefined)
+  assert.equal((await post(fourth, { action: 'join', teamId: 'a' })).status, 409)
+  assert.equal((await post(fourth, { action: 'join', teamId: 'b' })).status, 200)
+  assert.equal((await post(admin, { action: 'finish' })).status, 409)
+  assert.equal((await post(admin, { action: 'finish', autoFill: true })).status, 200)
+  assert.equal((await view(fifth)).myTeamId, 'b')
+  assert.equal((await view(fifth)).phase, 'completed')
+  assert.equal((await releaseStatus()).json.data.recruitmentComplete, true)
+  assert.equal(data.RoundTeamMember.length, 5)
+})
+
+test('a ranked challenge replaces only the nominated seat and allows the incumbent to fill elsewhere', async t => {
+  const { post, view, admin, third, fourth, fifth, roundId } = await recruitmentFixture(t, 'seat_challenge', [2, 3])
+  data.RoundTeamMember.push({ id: 'incumbent', roundId: 'round-2', teamId: 'a', playerId: 'third' })
+  const seats = [{ teamId: 'a', playerId: 'third' }]
+  assert.equal((await post(admin, { action: 'start', seats })).status, 409)
+  data.AudienceVoteFinalRanking.push({ roundId: 'first-round', releasedAt: new Date().toISOString(), rankings: [
+    { playerId: 'fifth', rank: 1 }, { playerId: 'fourth', rank: 2 }, { playerId: 'third', rank: 4 }
+  ] })
+  assert.equal((await post(admin, { action: 'start', seats: [{ teamId: 'a', playerId: 'player' }] })).status, 400)
+  assert.equal((await post(admin, { action: 'start', seats })).status, 200)
+  assert.equal((await post(fourth, { action: 'pick', teamId: 'a' })).status, 200)
+  assert.equal((await post(fifth, { action: 'pick', teamId: 'a' })).status, 200)
+  assert.equal((await post(third, { action: 'pick', teamId: 'a' })).status, 403)
+  assert.equal((await post(admin, { action: 'advance', phase: 'collect' })).status, 200)
+  const result = await view(fifth)
+  assert.deepEqual(result.results.map(item => [item.player.id, item.incumbent.id]), [['fifth', 'third']])
+  assert.deepEqual(result.teams[0].members.map(person => person.id).sort(), ['fifth', 'player'])
+  assert.equal((await view(fourth)).myTeamId, undefined)
+  assert.equal((await post(third, { action: 'join', teamId: 'b' })).status, 200)
+  assert.equal((await view(third)).myTeamId, 'b')
+  assert.ok(data.RoundTeamMember.filter(member => member.playerId === 'third').every(member => member.teamId === 'b'))
+  assert.equal(data.RoundTeamMember.filter(member => member.roundId === roundId && member.teamId === 'a').length, 2)
+})
+
+test('random recruitment cards remain private and the nominee chooses one of multiple offers', async t => {
+  const { post, view, admin, captainA, captainB, third, fourth, fifth } = await recruitmentFixture(t, 'card_recruitment', [2, 3])
+  await post(admin, { action: 'start' })
+  assert.deepEqual((await view(captainA)).myCard, [])
+  assert.equal((await post(captainA, { action: 'nominate', playerId: 'third' })).status, 409)
+  assert.equal((await post(third, { action: 'draw' })).status, 403)
+  await post(captainA, { action: 'draw' })
+  await post(captainB, { action: 'draw' })
+  assert.deepEqual((await view(captainA)).myCard.map(person => person.id).sort(), ['fifth', 'fourth', 'third'])
+  assert.deepEqual((await view(third)).myCard, [])
+  assert.deepEqual((await view(admin)).myCard, [])
+  assert.equal((await post(captainA, { action: 'nominate', playerId: 'second' })).status, 400)
+  await post(captainA, { action: 'nominate', playerId: 'third' })
+  await post(captainB, { action: 'nominate', playerId: 'third' })
+  assert.deepEqual((await view(third)).offerTeams, [])
+  assert.equal((await post(admin, { action: 'advance', phase: 'collect' })).status, 200)
+  assert.equal((await post(admin, { action: 'advance', phase: 'collect' })).status, 409)
+  assert.deepEqual((await view(third)).offerTeams, ['a', 'b'])
+  assert.deepEqual((await view(fourth)).offerTeams, [])
+  assert.equal((await post(fourth, { action: 'accept', teamId: 'a' })).status, 400)
+  assert.equal((await post(third, { action: 'accept', teamId: 'a' })).status, 200)
+  assert.equal((await post(third, { action: 'accept', teamId: '' })).status, 200)
+  assert.equal((await post(third, { action: 'accept', teamId: 'b' })).status, 200)
+  assert.equal((await post(admin, { action: 'advance', phase: 'offers' })).status, 200)
+  assert.equal((await view(third)).myTeamId, 'b')
+  assert.deepEqual((await view(captainA)).results.map(result => result.teamId), ['b'])
+  const competing = await Promise.all([fourth, fifth].map(token => post(token, { action: 'join', teamId: 'a' })))
+  assert.deepEqual(competing.map(result => result.status).sort(), [200, 409])
+  assert.equal((await view(captainA)).teams[0].members.length, 2)
+})
+
 test('legacy rounds move references before removal and preserve ambiguous duplicates', async () => {
   resetFixtures()
   data.Round.push(

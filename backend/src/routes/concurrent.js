@@ -10,6 +10,7 @@ const TeamSong = require('../models/TeamSong')
 const TrainingRecord = require('../models/TrainingRecord')
 const TrainingCardPool = require('../models/TrainingCardPool')
 const { roundDrawLimit, roundScope } = require('../services/trainingMutationService')
+const { RECRUITMENT_MODES, readRecruitment } = require('../services/recruitment')
 
 const router = express.Router()
 
@@ -62,6 +63,12 @@ function getRoundFilter(r) {
 
 const RELEASE_ACTIONS = ['team', 'song', 'training', 'performance']
 
+async function recruitmentComplete(round) {
+  if (!RECRUITMENT_MODES.includes(round.groupingMode)) return undefined
+  const state = await readRecruitment(round)
+  return state?.mode === round.groupingMode && state.phase === 'completed'
+}
+
 /**
  * 推断并发阶段各项行动的完成状态，并带上释放开关
  */
@@ -69,9 +76,10 @@ async function getConcurrentStatus(roundInfo) {
   const { round, frontRoundId } = roundInfo
   const roundFilter = getRoundFilter(round)
 
-  const [season, pool] = await Promise.all([
+  const [season, pool, recruitmentSettled] = await Promise.all([
     getCurrentSeason(),
-    TrainingCardPool.findOne({ roundId: { $in: roundScope(round) } })
+    TrainingCardPool.findOne({ roundId: { $in: roundScope(round) } }),
+    recruitmentComplete(round)
   ])
   const drawsPerPlayer = roundDrawLimit(round, pool, season)
 
@@ -106,7 +114,7 @@ async function getConcurrentStatus(roundInfo) {
   const perfValueSet = new Set(performanceValues.map(v => v.playerId))
   const performanceDrawnCount = users.filter(u => perfValueSet.has(u.id)).length
 
-  const allTeamCompleted = teams.length > 0 && teamCompletedCount === teams.length
+  const allTeamCompleted = recruitmentSettled ?? (teams.length > 0 && teamCompletedCount === teams.length)
   const allSongCompleted = teams.length > 0 && songCompletedCount === teams.length
   const allTrainingCompleted = users.length > 0 && trainingCompletedCount === users.length
   const allPerformanceDrawn = users.length > 0 && performanceDrawnCount === users.length
@@ -145,6 +153,7 @@ router.get('/release-status', auth, async (req, res) => {
       data: {
         roundId: `round-${round.index}`,
         roundIndex: round.index,
+        recruitmentComplete: await recruitmentComplete(round),
         teamReleased: !!round.teamReleased,
         songReleased: !!round.songReleased,
         trainingReleased: !!round.trainingReleased,

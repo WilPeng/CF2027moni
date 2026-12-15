@@ -2,25 +2,33 @@
   <div class="admin-elimination work-view" data-layout="results" data-view="AdminEliminationView">
     <div class="page-header">
       <div>
-        <h1>PK 淘汰管理</h1>
-        <p>危险队列队首发起 PK，{{ pkSize }} 人角逐，1000 名评审按属性权重投票</p>
+        <h1>舞台与淘汰</h1>
+        <p>第 {{ currentRound }} 公演</p>
       </div>
       <t-space>
         <t-button variant="outline" :loading="loading" @click="loadAll">刷新数据</t-button>
-        <t-button theme="warning" variant="outline" :loading="stopping" @click="confirmStop">
+        <t-button v-if="!eliminationPhase && activeSection === 'live'" theme="warning" variant="outline" :loading="stopping" @click="confirmStop">
           结束淘汰环节
         </t-button>
       </t-space>
     </div>
 
-    <RoundSections v-model="activeSection" :sections="roundSections" label="淘汰工作区" />
+    <RoundSections v-model="activeSection" :sections="visibleSections" label="淘汰工作区" />
     <ShowSafetySummary :teams="store.dangerStatus?.safeTeams ?? []" />
+    <EliminationStageWorkspace v-show="activeSection === 'stage'" :key="currentRound" :round-id="`round-${currentRound}`"
+      :editable="seasonStore.getStageStatus(currentRound, 'elimination') === 'current'"
+      :queue-size="pkQueue.length" :pending-pk="!!currentPk"
+      :eliminated-names="store.records.map(record => record.userName)"
+      :ranking-link="{ name: 'AdminRoundPerformance', params: { round: currentRound }, query: { tab: 'audience-vote' } }"
+      @phase="eliminationPhase = $event" @change="loadAll" @open-pk="activeSection = 'live'" />
     <!-- ===== PK 淘汰控制中心 ===== -->
     <div v-show="activeSection === 'live'" class="pk-section">
       <h2 class="section-title">PK 淘汰控制台</h2>
 
       <!-- 危险名单提示 -->
-      <t-alert v-if="!dangerConfirmed" theme="warning" style="margin-bottom: 16px">
+      <t-alert v-if="!dangerConfirmed && eliminationPhase" theme="info" message="确认舞台结果后，危险选手可参加 PK。"
+        style="margin-bottom: 16px" />
+      <t-alert v-else-if="!dangerConfirmed" theme="warning" style="margin-bottom: 16px">
         <template #message>
           尚未确认危险名单，请前往
           <router-link :to="`/games/${authStore.currentGameId}/admin/round/${currentRound}/danger_confirm`">确认危险名单</router-link>
@@ -78,7 +86,7 @@
                   <span class="pk-index">第 {{ pk.pkIndex }} 场</span>
                   <span class="pk-attribute">{{ attributeName(pk.attribute) }}</span>
                   <span class="pk-status" :class="pk.status">{{ pk.status === 'resolved' ? '已裁定' : '进行中' }}</span>
-                  <t-popconfirm content="确定撤回该场 PK？将删除该记录并恢复队列。" @confirm="handleRevokePk(pk)">
+                  <t-popconfirm v-if="!eliminationPhase || pk.status !== 'resolved'" content="确定撤回该场 PK？将删除该记录并恢复队列。" @confirm="handleRevokePk(pk)">
                     <t-button size="small" theme="danger" variant="text">撤回</t-button>
                   </t-popconfirm>
                 </div>
@@ -522,6 +530,8 @@
 <script setup lang="ts">
 import RoundSections from '../../components/common/RoundSections.vue'
 import ShowSafetySummary from '../../components/common/ShowSafetySummary.vue'
+import EliminationStageWorkspace from '../../components/admin/EliminationStageWorkspace.vue'
+import type { EliminationPhase } from '../../types/elimination'
 
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -536,8 +546,11 @@ import VoteRevealDigits from '../../components/common/VoteRevealDigits.vue'
 import { revealPkVoteDigit, revokePk, reorderDangerList, setPkSize } from '../../services/api'
 
 const route = useRoute()
-const roundSections = [{"key":"live","label":"现场 PK"},{"key":"roster","label":"队伍与手动淘汰"},{"key":"history","label":"已淘汰记录"}] as const
-const activeSection = ref<(typeof roundSections)[number]['key']>('live')
+const roundSections = [{"key":"stage","label":"舞台与赛制"},{"key":"live","label":"现场 PK"},{"key":"roster","label":"队伍与手动淘汰"},{"key":"history","label":"已淘汰记录"}] as const
+const activeSection = ref<(typeof roundSections)[number]['key']>('stage')
+const eliminationPhase = ref<EliminationPhase | null>(null)
+const visibleSections = computed(() => roundSections.filter(section =>
+  !eliminationPhase.value || section.key !== 'roster'))
 const authStore = useAuthStore()
 const store = useEliminationStore()
 const seasonStore = useSeasonStore()
@@ -1106,7 +1119,12 @@ onMounted(async () => {
 })
 
 // 实时同步：危险名单顺序调整 / PK 申请 / 票数揭晓等写入后自动刷新
-useSfRefresh(() => { loadAll() }, '/elimination')
+watch(currentRound, () => {
+  activeSection.value = 'stage'
+  eliminationPhase.value = null
+  void loadAll()
+})
+useSfRefresh(() => { loadAll() }, /\/(?:elimination|audience-vote\/reveal\/elimination)(?:\/|\?|$)/)
 </script>
 
 <style lang="scss" scoped>
