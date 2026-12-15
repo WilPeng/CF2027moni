@@ -232,7 +232,10 @@ function scheduleDetails(kind: ShowKind, stage: ScheduledStage) {
   const group = stage.group === '全场' ? '' : stage.group
   return [song && (kind !== 'pk_show' || pkStageName(stage) !== song) ? song : '', group].filter(Boolean).join(' · ')
 }
-useRevealRefresh(() => showFormat.value?.liveStandings.nextRevealAt, loadShowFormat)
+useRevealRefresh(() => {
+  const live = showFormat.value?.liveStandings
+  return live?.nextRevealInMs == null ? live?.nextRevealAt : Date.now() + live.nextRevealInMs
+}, loadShowFormat)
 
 let showFormatRequest = 0
 async function loadShowFormat() {
@@ -241,8 +244,8 @@ async function loadShowFormat() {
   try {
     const format = await getPlayerShowFormat(id)
     if (id === roundId.value && request === showFormatRequest) {
-      const previous = new Set(showFormat.value?.shows.map(show => show.kind))
-      const justOpened = format?.shows.filter(show => !previous.has(show.kind)).slice(-1)[0]
+      const previous = new Set(showFormat.value?.shows.filter(show => !show.matrixOnly).map(show => show.kind))
+      const justOpened = format?.shows.filter(show => !show.matrixOnly && !previous.has(show.kind)).slice(-1)[0]
       if (showFormatReady.value && justOpened && resultSection.value === 'overview') resultSection.value = justOpened.kind
       showFormat.value = format
     }

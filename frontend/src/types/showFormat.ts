@@ -325,6 +325,7 @@ export interface LiveShowStandings {
   scored: boolean
   rankedShows: ShowKind[]
   nextRevealAt: number | null
+  nextRevealInMs: number | null
 }
 
 export interface AdminShowFormatState {

@@ -501,7 +501,10 @@ async function refreshShowStandings() {
     console.warn('刷新公演总榜失败', error)
   }
 }
-useRevealRefresh(() => formatState.value?.liveStandings?.nextRevealAt, refreshShowStandings)
+useRevealRefresh(() => {
+  const live = formatState.value?.liveStandings
+  return live?.nextRevealInMs == null ? live?.nextRevealAt : Date.now() + live.nextRevealInMs
+}, refreshShowStandings)
 useSfRefresh(refreshShowStandings, /\/performance\/show-format(?:\/|\?|$)/, 0)
 
 // ==================== 阶段一：选手发挥 ====================

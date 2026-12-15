@@ -226,7 +226,7 @@ function liveFormatStandings(format, teams = [], now = Date.now()) {
     }))
   const shows = settledShows(format)
   if (format.published && format.result) {
-    return { standings: finalStandings, scored, rankedShows: shows.map(show => show.kind), nextRevealAt: null }
+    return { standings: finalStandings, scored, rankedShows: shows.map(show => show.kind), nextRevealAt: null, nextRevealInMs: null }
   }
 
   let nextRevealAt = null
@@ -268,22 +268,26 @@ function liveFormatStandings(format, teams = [], now = Date.now()) {
     const ranksReady = finished || (stages.length > 0 && stages.every(stage => stage.ready))
     if (ranksReady) rankedShows.add(show.kind)
     const withBonuses = (config?.rankBonuses ?? [config?.winnerBonus]).some(points => points > 0)
+    if (withBonuses && !ranksReady) continue
+
     for (const { stage, ready, visible } of stages) {
       const credits = stage.credits ?? [stage]
-      const bonusReady = withBonuses && (show.awardScope === 'stage' ? ready : ranksReady)
       for (const credit of credits) {
         const members = visible.filter(member => (member.teamId ?? stage.teamId) === credit.teamId)
         const scoreVisible = config?.includeScore && (ready || members.length > 0)
-        if (!scoreVisible && !bonusReady) continue
+        if (!scoreVisible && !withBonuses) continue
         const score = ready ? credit.scorePoints ?? 0 : members.reduce((sum, member) => sum + member.votes, 0)
-        addPoints(credit, stage, show.kind, scoreVisible ? score : 0, bonusReady ? credit.bonusPoints ?? 0 : 0)
+        addPoints(credit, stage, show.kind, scoreVisible ? score : 0, withBonuses ? credit.bonusPoints ?? 0 : 0)
       }
     }
   }
   const standings = rankBy([...entries.values()], team => team.points, byTeamName).map(team => ({
     ...team, points: team.points / 100, rank: scored && pointsRevealed ? team.rank : null
   }))
-  return { standings, scored, rankedShows: [...rankedShows], nextRevealAt }
+  return {
+    standings, scored, rankedShows: [...rankedShows], nextRevealAt,
+    nextRevealInMs: nextRevealAt === null ? null : nextRevealAt - now
+  }
 }
 
 function visibleFormatResults(format, isAdmin = false, live = null, songsById) {

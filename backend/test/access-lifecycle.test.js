@@ -1111,6 +1111,7 @@ test('multi-show judge ballots stay private until reveal and reconcile with stag
   }
   const beforeLanding = (await read()).json.data.liveStandings
   assert.ok(beforeLanding.nextRevealAt > Date.now())
+  assert.ok(beforeLanding.nextRevealInMs > 0 && beforeLanding.nextRevealInMs <= 2790)
   assert.ok(beforeLanding.standings.every(team => !team.breakdown.length))
 
   function landDigits() {
@@ -1121,25 +1122,22 @@ test('multi-show judge ballots stay private until reveal and reconcile with stag
   landDigits()
   const firstScore = (await read()).json.data.liveStandings
   assert.equal(firstScore.nextRevealAt, null)
+  assert.equal(firstScore.nextRevealInMs, null)
   assert.deepEqual(firstScore.rankedShows, [])
   assert.deepEqual(firstScore.standings.map(({ teamId, points, rank }) => [teamId, points, rank]), [
-    ['a', candidate.votes, 1], ['b', 0, 2]
+    ['a', 0, null], ['b', 0, null]
   ])
-  assert.deepEqual(firstScore.standings[0].breakdown.map(row => [row.stageId, row.scorePoints]), [
-    [pkColumns[0].stageId, candidate.votes]
-  ])
+  assert.ok(firstScore.standings.every(team => !team.breakdown.length))
   const firstPkStage = pk.stages.find(stage => stage.id === pkColumns[0].stageId)
   for (const member of firstPkStage.members.filter(member => member !== candidate)) {
     assert.equal((await write('/reveal-score', { revision: 1, kind: 'pk_show', targetId: member.targetId, digit: 'all' })).status, 200)
   }
   const firstStageRolling = (await read()).json.data.liveStandings
-  assert.equal(firstStageRolling.standings.find(team => team.teamId === 'a').breakdown[0].bonusPoints, 0)
+  assert.ok(firstStageRolling.standings.every(team => !team.breakdown.length))
   landDigits()
   const firstStageLanded = (await read()).json.data.liveStandings
   assert.deepEqual(firstStageLanded.rankedShows, [])
-  assert.deepEqual(firstStageLanded.standings.find(team => team.teamId === 'a').breakdown.map(row =>
-    [row.stageId, row.scorePoints, row.bonusPoints]), [[firstPkStage.id, firstPkStage.score, 20]])
-  assert.deepEqual(firstStageLanded.standings.find(team => team.teamId === 'b').breakdown, [])
+  assert.ok(firstStageLanded.standings.every(team => !team.breakdown.length))
 
   for (const member of pk.stages.filter(stage => stage !== firstPkStage).flatMap(stage => stage.members)) {
     assert.equal((await write('/reveal-score', { revision: 1, kind: 'pk_show', targetId: member.targetId, digit: 'all' })).status, 200)
@@ -1148,6 +1146,7 @@ test('multi-show judge ballots stay private until reveal and reconcile with stag
   landDigits()
   const allRanks = (await read()).json.data
   assert.deepEqual(allRanks.liveStandings.rankedShows, ['pk_show'])
+  assert.deepEqual((await read('', admin)).json.data.liveStandings, allRanks.liveStandings)
   assert.deepEqual(allRanks.shows[0].teamAwards, pk.teamAwards)
   assert.deepEqual(allRanks.liveStandings.standings.find(team => team.teamId === 'b').breakdown.map(row =>
     [row.stageId, row.bonusPoints]), [[pkColumns[1].stageId, 20]])
@@ -1196,6 +1195,30 @@ test('multi-show judge ballots stay private until reveal and reconcile with stag
   assert.deepEqual(allSeats.rows.slice(-50), publicMatrix.rows)
   assert.ok(publicMatrix.columns.every(column => !Object.hasOwn(column, 'probability')))
   assert.deepEqual((await stageMatrix('pk_show', 'a-stage-b')).json.data.columns.map(column => column.playerId), ['opponent'])
+
+  const preStage = preview.shows.find(show => show.kind === 'pre_show').stages.find(stage => stage.id === 'z-stage-a')
+  const revealPreStage = digit => write('/reveal-score', { revision: 1, kind: 'pre_show', targetId: preStage.id, digit })
+  for (const digit of [2, 1]) assert.equal((await revealPreStage(digit)).status, 200)
+  assert.deepEqual((await read()).json.data.liveStandings, allRanks.liveStandings)
+  const lastDigit = await revealPreStage(0)
+  assert.equal(lastDigit.status, 200)
+  assert.ok(lastDigit.json.data.liveStandings.nextRevealInMs > 0)
+  assert.deepEqual(lastDigit.json.data.liveStandings.standings, allRanks.liveStandings.standings)
+  landDigits()
+  const withPreStage = (await read()).json.data.liveStandings
+  assert.equal(withPreStage.nextRevealInMs, null)
+  assert.deepEqual((await read('', admin)).json.data.liveStandings, withPreStage)
+  assert.deepEqual(withPreStage.standings.find(team => team.teamId === 'a').breakdown.filter(row => row.kind === 'pre_show'), [
+    { kind: 'pre_show', stageId: preStage.id, stageName: preStage.name, scorePoints: preStage.score, bonusPoints: 0 }
+  ])
+  assert.ok(withPreStage.standings.find(team => team.teamId === 'b').breakdown.every(row => row.kind !== 'pre_show'))
+  for (const visible of [true, false]) {
+    const changed = await sharePreShow(visible)
+    assert.equal(changed.status, 200)
+    assert.deepEqual(changed.json.data.liveStandings, withPreStage)
+    assert.deepEqual((await read()).json.data.liveStandings, withPreStage)
+  }
+
   assert.equal((await read()).json.data.standings, null)
   assert.equal((await write('/publish', { revision: 1, kind: 'all' })).status, 200)
   assert.equal((await stageMatrix('pre_show', 'z-stage-a')).status, 403)
