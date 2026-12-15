@@ -1,6 +1,7 @@
 const BaseModel = require('./BaseModel')
 const { isDeepStrictEqual } = require('node:util')
 const { getCollection, runBatch } = require('../config/db')
+const { GAME_ID } = require('../config/game')
 const { isPreseason, serializePreseasonMutation, settleIncompleteInitialAttributes } = require('../services/initialAttributes')
 
 /**
@@ -74,8 +75,9 @@ class Season extends BaseModel {
         updates.updatedAt = this.updatedAt
         const collection = this._getCollection()
         const filter = { id: this.id }
+        let previousProgress
         if (progressChanged && (!isPreseason(this) || !isPreseason(this.#savedDocument))) {
-          await runBatch(async options => {
+          previousProgress = await runBatch(async options => {
             const current = await collection.findOne(filter, options)
             if (isPreseason(current) && !current.initialAttributesLocked) {
               await settleIncompleteInitialAttributes(current, options)
@@ -85,12 +87,18 @@ class Season extends BaseModel {
                 $unset: { initialAttributesReopenEligible: '', initialAttributesDraw: '' }
               }, options)
             }
-            await collection.updateOne(filter, {
+            return collection.findOneAndUpdate(filter, {
               $set: { ...updates, initialAttributesLocked: true, initialAttributesReopened: false }
             }, options)
           })
+        } else if (progressChanged) {
+          previousProgress = await collection.findOneAndUpdate(filter, { $set: updates })
         } else {
           await collection.updateOne(filter, { $set: updates })
+        }
+        if (previousProgress) {
+          const { notifyStageChange } = require('../services/notifications')
+          notifyStageChange(this.gameId || GAME_ID, previousProgress, { ...previousProgress, ...updates })
         }
       }
       this.#savedDocument = structuredClone(this.toObject())

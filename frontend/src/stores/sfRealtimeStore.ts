@@ -26,6 +26,7 @@ export const useSfRealtimeStore = defineStore('sfRealtime', () => {
   const performanceRestartTick = ref(0)
   const lastPath = ref('')
   const connected = ref(false)
+  const notification = ref<import('../services/notifications').GameNotice | null>(null)
 
   let socket: Socket | null = null
   let connectionToken: string | null = null
@@ -49,6 +50,9 @@ export const useSfRealtimeStore = defineStore('sfRealtime', () => {
     })
     socket.on('connect', () => { connected.value = true })
     socket.on('disconnect', () => { connected.value = false })
+    socket.on('sf:notification', (notice: import('../services/notifications').GameNotice) => {
+      if (notice?.gameId === getGameId()) notification.value = notice
+    })
     socket.on('sf:update', (data: any) => {
       if (!data || (data.gameId && data.gameId !== getGameId())) return
       const p = data.path || ''
@@ -67,7 +71,8 @@ export const useSfRealtimeStore = defineStore('sfRealtime', () => {
     if (socket) { socket.disconnect(); socket = null }
     connectionToken = null
     connected.value = false
+    notification.value = null
   }
 
-  return { tick, stageTick, seasonTick, performanceRestartTick, lastPath, connected, connect, disconnect, refreshRestartedPerformance }
+  return { tick, stageTick, seasonTick, performanceRestartTick, lastPath, connected, notification, connect, disconnect, refreshRestartedPerformance }
 })

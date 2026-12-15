@@ -16,6 +16,7 @@ function initSfGameSocket(io) {
     const userId = socket.user?.userId || socket.user?.id
     const gameId = socket.user.gameId
     if (gameId) socket.join(`sf-${gameId}`)
+    if (gameId && userId) socket.join(`sf-${gameId}-user-${userId}`)
     console.log(`[SFGame] connected: ${socket.user?.name || ''} (${userId}) game=${gameId}`)
     socket.on('disconnect', () => {
       console.log(`[SFGame] disconnected: ${socket.user?.name || ''} (${userId})`)
@@ -32,4 +33,13 @@ function broadcastSfGame(gameId, payload = {}) {
   else sfNamespace.emit('sf:update', payload)
 }
 
-module.exports = { initSfGameSocket, broadcastSfGame }
+function broadcastNotification(notice, { recipients, senderId }) {
+  if (!sfNamespace || (recipients && !recipients.length)) return
+  const gameRoom = `sf-${notice.gameId}`
+  const userRoom = id => `${gameRoom}-user-${id}`
+  let room = sfNamespace.to(recipients ? recipients.map(userRoom) : gameRoom)
+  if (senderId) room = room.except(userRoom(senderId))
+  room.emit('sf:notification', notice)
+}
+
+module.exports = { initSfGameSocket, broadcastSfGame, broadcastNotification }

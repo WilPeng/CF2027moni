@@ -19,7 +19,8 @@
                 <summary>更多操作</summary>
                 <div class="tools-menu">
                   <button type="button" @click="exportCSV">导出选手 CSV</button>
-                  <button type="button" @click="triggerImport">导入选手 CSV</button>
+                  <button type="button" :disabled="importingCsv" @click="triggerImport">导入选手 CSV</button>
+                  <button type="button" @click="downloadCsvTemplate">下载选手 CSV 模板</button>
                   <button type="button" @click="triggerAvatarExport">导出头像压缩包</button>
                   <button type="button" @click="triggerAvatarImport">导入头像压缩包</button>
                   <button type="button" @click="showRandomAttrDialog = true">一键随机属性</button>
@@ -226,6 +227,7 @@ import {
   getLoginAccounts, getUsers, randomizePlayerAttributes, setPlayerLoginAccount, updateUser, uploadAvatar
 } from '../../services/api'
 import type { LoginAccount, User } from '../../types/user'
+import { readPlayerRosterCsv, writePlayerRosterCsv } from '../../utils/playerRosterCsv'
 import LoginAccountEditor from '../../components/admin/LoginAccountEditor.vue'
 import RevealPortraitBatchDialog from '../../components/admin/RevealPortraitBatchDialog.vue'
 import RevealPortraitEditor from '../../components/admin/RevealPortraitEditor.vue'
@@ -425,6 +427,7 @@ const editFormData = reactive({
 })
 const editFileInput = ref<HTMLInputElement | null>(null)
 const importFileInput = ref<HTMLInputElement | null>(null)
+const importingCsv = ref(false)
 const avatarExportInput = ref<HTMLInputElement | null>(null)
 const pendingAvatar = ref<File | null>(null)
 
@@ -555,14 +558,12 @@ async function handleRandomizeAttributes() {
 }
 
 // ===== 导入导出 =====
-const CSV_HEADERS = ['name', 'loginCode', 'role', 'status', 'vocal', 'dance', 'charm']
-
-async function exportCSV() {
+function exportCSV() {
   // 弹出文件名输入框
   const defaultName = `选手数据_${new Date().toLocaleDateString('zh-CN').replace(/\//g, '-')}`
   const inputRef = { value: defaultName }
   const dialog = DialogPlugin({
-    header: '导出CSV',
+    header: '导出选手 CSV',
     body: () => h('div', { style: 'padding: 8px 0' }, [
       h('p', { style: 'margin: 0 0 12px 0; color: var(--text-secondary); font-size: 14px' }, '请输入导出文件名：'),
       h(Input, {
@@ -581,153 +582,129 @@ async function exportCSV() {
 
       const loading = MessagePlugin.loading('正在获取全部选手数据...')
       try {
-        const allUsers = (await fetchRoster()).filter(user => user.role !== 'admin')
+        const [roster, accounts] = await Promise.all([fetchRoster(), getLoginAccounts()])
+        const contestants = roster.filter(user => user.role === 'player' || user.role === 'captain')
+        saveAs(new Blob([writePlayerRosterCsv(contestants, accounts)], { type: 'text/csv;charset=utf-8' }), `${fileName}.csv`)
+        MessagePlugin.success(`已导出 ${contestants.length} 位选手`)
+      } catch (reason) {
+        MessagePlugin.error(reason instanceof Error ? reason.message : '导出选手失败')
+      } finally {
         MessagePlugin.close(loading)
-        const rows = allUsers.map((u: any) => [
-          u.name,
-          u.loginCode,
-          u.role || 'player',
-          u.status || 'active',
-          u.attributes?.vocal ?? 30,
-          u.attributes?.dance ?? 30,
-          u.attributes?.charm ?? 30
-        ])
-        const csv = [CSV_HEADERS.join(','), ...rows.map((r: string[]) => r.join(','))].join('\n')
-        const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `${fileName}.csv`
-        a.click()
-        URL.revokeObjectURL(url)
-        MessagePlugin.success(`已导出 ${rows.length} 位选手`)
-      } catch (err: any) {
-        MessagePlugin.close(loading)
-        MessagePlugin.error('导出失败: ' + (err.message || '未知错误'))
       }
     },
     onCancel: () => { dialog.hide() }
   })
 }
 
+function downloadCsvTemplate() {
+  saveAs(new Blob([writePlayerRosterCsv()], { type: 'text/csv;charset=utf-8' }), '选手名单模板.csv')
+}
+
 function triggerImport() {
   importFileInput.value?.click()
+}
+
+function csvIssues(errors: string[]) {
+  return h('ul', { style: 'max-height: 200px; overflow: auto' }, errors.map(error => h('li', error)))
 }
 
 async function handleImportFile(e: Event) {
   const target = e.target as HTMLInputElement
   const file = target.files?.[0]
-  if (!file) return
+  target.value = ''
+  if (!file || importingCsv.value) return
 
+  importingCsv.value = true
   try {
-    // 读取原始字节，自动检测编码（UTF-8 → GBK 回退），解决中文 CSV 乱码问题
-    const buffer = await file.arrayBuffer()
-    const uint8Array = new Uint8Array(buffer)
-    // 先以 UTF-8 解码
-    let text = new TextDecoder('utf-8', { fatal: false }).decode(uint8Array)
-    // 若出现替换字符（�），说明编码不正确，回退到 GBK
-    if (text.includes('\uFFFD')) {
-      text = new TextDecoder('gbk', { fatal: false }).decode(uint8Array)
+    const [buffer, accounts] = await Promise.all([file.arrayBuffer(), getLoginAccounts()])
+    let source: string
+    try {
+      source = new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+    } catch {
+      source = new TextDecoder('gbk').decode(buffer)
     }
+    const { entries, errors } = readPlayerRosterCsv(source, accounts)
 
-    const lines = text.split('\n').map(l => l.trim()).filter(l => l)
-    if (lines.length < 2) {
-      MessagePlugin.warning('CSV 文件为空或格式不正确')
+    if (!entries.length) {
+      DialogPlugin.alert({ header: '没有有效的选手数据可导入', body: () => csvIssues(errors) })
       return
     }
 
-    // 解析表头
-    const headers = lines[0].toLowerCase().split(',').map(h => h.trim().replace(/^\uFEFF/, ''))
-    // 验证必需字段
-    if (!headers.includes('name')) {
-      MessagePlugin.error('CSV 缺少姓名列 name')
-      return
-    }
-
-    const idx = (h: string) => headers.indexOf(h)
-    const users: Partial<User>[] = []
-    const errors: string[] = []
-
-    for (let i = 1; i < lines.length; i++) {
-      const cols = lines[i].split(',').map(c => c.trim())
-      const nameIdx = idx('name')
-      const codeIdx = idx('logincode')
-      const name = cols[nameIdx] || ''
-      const loginCode = cols[codeIdx] || ''
-
-      if (!name) {
-        errors.push(`第 ${i + 1} 行缺少姓名`)
-        continue
-      }
-
-      const role = idx('role') >= 0 ? (cols[idx('role')] || 'player') : 'player'
-      const status = idx('status') >= 0 ? (cols[idx('status')] || 'active') : 'active'
-      const vocal = idx('vocal') >= 0 ? parseInt(cols[idx('vocal')]) || 30 : 30
-      const dance = idx('dance') >= 0 ? parseInt(cols[idx('dance')]) || 30 : 30
-      const charm = idx('charm') >= 0 ? parseInt(cols[idx('charm')]) || 30 : 30
-
-      users.push({
-        name,
-        loginCode,
-        role: role as 'player' | 'captain',
-        status: status as 'active' | 'danger' | 'eliminated',
-        attributes: { vocal, dance, charm }
-      })
-    }
-
-    if (users.length === 0) {
-      MessagePlugin.warning('没有有效的选手数据可导入')
-      return
-    }
-
-    // 确认对话框
     const overwriteMode = ref(false)
+    const overwriteBlocked = errors.length > 0 || entries.some(entry => entry.account?.standalone)
     const confirmDlg = DialogPlugin.confirm({
       header: '确认导入',
       body: () => h('div', { style: 'padding: 8px 0' }, [
-        h('p', { style: 'margin: 0 0 12px 0; color: var(--text-secondary); font-size: 14px' },
-          `将导入 ${users.length} 位选手${errors.length ? `，${errors.length} 行跳过` : ''}`
-        ),
-        h('div', { style: 'display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border-color)' }, [
-          h(Checkbox, {
+        h('p', `将新增 ${entries.length} 位选手${errors.length ? `，跳过 ${errors.length} 条记录` : ''}。`),
+        errors.length ? csvIssues(errors) : null,
+        overwriteBlocked
+          ? h('p', '覆盖导入要求所有记录有效，且账户归属仅引用现有的非独立登录账户。')
+          : h(Checkbox, {
             modelValue: overwriteMode.value,
             'onUpdate:modelValue': (v: boolean) => { overwriteMode.value = v }
-          }),
-          h('span', { style: 'font-size: 13px; color: #e34d4d' }, '覆盖所有玩家（管理员不会被删除）')
-        ])
+          }, () => '覆盖名单，删除并重建全部选手')
       ]),
       confirmBtn: '确认导入',
       onConfirm: async () => {
+        if (importingCsv.value) return
+        importingCsv.value = true
         confirmDlg.hide()
+        const progress = MessagePlugin.loading(overwriteMode.value ? '正在覆盖选手名单…' : '正在导入选手…')
         try {
-          const msg = overwriteMode.value ? '正在清除现有玩家并导入...' : `正在导入 ${users.length} 位选手...`
-          const importing = MessagePlugin.loading(msg)
-
           if (overwriteMode.value) {
+            const [roster, currentAccounts] = await Promise.all([fetchRoster(), getLoginAccounts()])
+            const managedAccounts = currentAccounts.filter(account => !account.standalone)
+            const managedIds = new Set(managedAccounts.map(account => account.id))
+            const reservedCodes = new Set([
+              ...managedAccounts.map(account => account.loginCode),
+              ...roster.filter(user => user.role === 'admin').map(user => user.loginCode)
+            ])
+            for (const { record, player, account } of entries) {
+              if (account && !managedIds.has(account.id)) throw new Error(`第 ${record} 条选手记录的登录账户已变更，请重新导入`)
+              if (player.loginCode && reservedCodes.has(player.loginCode)) {
+                throw new Error(`第 ${record} 条选手记录的独立登录码已被现有账户使用`)
+              }
+            }
             await clearNonAdminUsers()
           }
 
-          await batchCreateUsers(users)
-          MessagePlugin.close(importing)
-          MessagePlugin.success(`成功导入 ${users.length} 位选手`)
+          const result = await batchCreateUsers(entries.map(entry => entry.player))
+          const failed = new Map(result.errors.map(error => [error.index, error.error]))
+          const issues: string[] = []
+          let createdIndex = 0
+          for (const [index, entry] of entries.entries()) {
+            if (failed.has(index)) {
+              issues.push(`第 ${entry.record} 条选手记录创建失败：${failed.get(index)}`)
+              continue
+            }
+            const player = result.created[createdIndex++]
+            if (entry.account) {
+              try {
+                await setPlayerLoginAccount(player.id, entry.account.id, null)
+              } catch (reason) {
+                issues.push(`第 ${entry.record} 条记录的选手已创建，账户绑定失败：${reason instanceof Error ? reason.message : '未知错误'}`)
+              }
+            }
+          }
+          if (issues.length) {
+            DialogPlugin.alert({ header: `已创建 ${result.successCount} 位选手，${issues.length} 条记录需处理`, body: () => csvIssues(issues) })
+          } else {
+            MessagePlugin.success(`已导入 ${result.successCount} 位选手`)
+          }
+        } catch (reason) {
+          MessagePlugin.error(reason instanceof Error ? reason.message : '导入失败')
+        } finally {
+          MessagePlugin.close(progress)
           await loadData()
-        } catch (err: any) {
-          MessagePlugin.error(err.message || '导入失败')
+          importingCsv.value = false
         }
       }
     })
-
-    if (errors.length > 0) {
-      DialogPlugin.alert({
-        header: '导入警告',
-        body: errors.join('<br>')
-      })
-    }
-  } catch (err: any) {
-    MessagePlugin.error('读取 CSV 文件失败: ' + (err.message || '未知错误'))
+  } catch (reason) {
+    MessagePlugin.error(reason instanceof Error ? reason.message : '读取 CSV 文件失败')
+  } finally {
+    importingCsv.value = false
   }
-
-  target.value = ''
 }
 
 async function handleClearNonAdmin() {

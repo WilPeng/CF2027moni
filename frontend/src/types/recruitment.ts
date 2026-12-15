@@ -2,23 +2,42 @@ export const RECRUITMENT_MODES = ['blind_door', 'seat_challenge', 'card_recruitm
 export type RecruitmentMode = typeof RECRUITMENT_MODES[number]
 
 export const RECRUITMENT_OPTIONS = [
-  { value: 'blind_door', name: '开门盲选', desc: '选手和队长分别暗选，互选成功后统一开门，剩余席位自由补位。' },
+  { value: 'blind_door', name: '开门盲选', desc: '选手敲门，队长按回合设置选择开门名单。互选成功后统一揭晓。' },
   { value: 'seat_challenge', name: '满员席位挑战', desc: '满员队公开一个挑战席。未入队选手可按上一公个人喜爱度排名发起挑战。' },
-  { value: 'card_recruitment', name: '抽卡招募', desc: '队长从随机候选卡选一人邀约，选手自主回应，余位自由补齐。' }
+  { value: 'card_recruitment', name: '抽卡招募', desc: '队长每回合抽取候选卡并发出优先邀约，由选手决定是否接受。' }
 ] as const
 
-export type RecruitmentAction =
-  | { action: 'start'; seats: { teamId: string; playerId: string }[] }
+export type RecruitmentAction = (
+  | { action: 'start' | 'repeat'; seats: { teamId: string; playerId: string }[]; doorLimit?: number; cardLimit?: number }
   | { action: 'advance'; phase: 'collect' | 'offers' }
+  | { action: 'set-door-limit'; doorLimit: number }
+  | { action: 'open-free' }
   | { action: 'captain-picks'; playerIds: string[] }
-  | { action: 'draw' }
+  | { action: 'draw'; expectedDraws: number }
   | { action: 'nominate'; playerId: string }
   | { action: 'pick' | 'accept' | 'join'; teamId: string }
   | { action: 'finish'; autoFill: boolean }
+) & { cycle?: number }
 
 interface Person {
   id: string
   name: string
+  avatar?: string
+}
+
+export interface RecruitmentProgress {
+  playerId: string
+  name: string
+  team?: string
+  task: string
+  status: 'pending' | 'progress' | 'submitted' | 'passed'
+  detail: string
+}
+
+interface RecruitmentResult {
+  teamId: string
+  player: Person
+  incumbent: Person | null
 }
 
 export interface RecruitmentTeam {
@@ -34,7 +53,7 @@ export interface RecruitmentTeam {
 
 export interface RecruitmentState {
   mode: RecruitmentMode
-  phase: 'setup' | 'collect' | 'offers' | 'fill' | 'completed'
+  phase: 'setup' | 'collect' | 'offers' | 'review' | 'free' | 'completed'
   released: boolean
   canAct: boolean
   rankReady: boolean
@@ -44,16 +63,28 @@ export interface RecruitmentState {
   myPick: string
   myCaptainPicks: string[]
   myNomination: string
+  cycle: number
+  doorLimit: number | null
+  cardLimit: number
+  myDoorLimit: number
+  myDraws: number
+  mySubmitted: boolean
+  captainSubmitted: boolean
+  chatAvailable: boolean
+  progress?: RecruitmentProgress[]
   offerTeams: string[]
   eligiblePlayers: Person[]
   canDrawCard: boolean
   myCard: Person[]
   unassignedCount: number
-  nominationsSent?: number
-  captainListsSent?: number
-  playerChoicesSent?: number
   teams: RecruitmentTeam[]
-  results: { teamId: string; player: Person; incumbent: Person | null }[]
+  results: RecruitmentResult[]
+  history: { cycle: number; results: RecruitmentResult[]; progress?: RecruitmentProgress[] }[]
+}
+
+export interface RecruitmentChat {
+  peers: (Person & { canMessage: boolean; team?: string })[]
+  messages: { id: string; senderId: string; recipientId: string; text: string; createdAt: string }[]
 }
 
 export function isRecruitmentMode(mode: string): mode is RecruitmentMode {

@@ -482,6 +482,7 @@ function lifecycleHandler(preserveHistory) {
     try {
       const season = await ensureSeason()
       const result = await changeSeason(season.id, { preserveHistory })
+      require('../services/notifications').notifyStageChange(req.gameId, season, result.newState)
       await logAction(
         req.user.userId, req.user.name, req.user.role,
         preserveHistory ? ACTION_TYPES.SEASON_RESTART : ACTION_TYPES.SEASON_RESET,

@@ -15,6 +15,7 @@ const COLLECTIONS = [
   'RoundCaptain',    // 管理员指定队长
   'RoundDraft',      // 队长蛇形选人（互动选秀状态）
   'RoundRecruitment', // 开门盲选、挑战席与候选卡招募
+  'RoundRecruitmentMessage', // 自由招募的一对一私聊
   'Song',            // 歌曲库（永久）
   'RoundSong',       // 轮次选歌曲（本轮歌曲清单）
   'RoundSongBallot', // 本轮全员志愿与舞台分配结果
@@ -41,8 +42,12 @@ const COLLECTIONS = [
   'ChatMessage',     // 聊天消息
   'TeamChatMessage', // 轮次队伍内的聊天消息
   'ChatConfig',      // 聊天室配置
+  'GameNotification',
+  'NotificationDevice',
+  'NotificationSettings',
   'OperationLog',    // 操作日志
   'ActionLog',       // 操作日志实际集合
+  'AccessAudit',     // 访问与账户操作审计
   'StageEvent',      // 舞台事件
   'SafeTeam',        // 安全团标记
   'TeamInvite',      // 队伍邀请

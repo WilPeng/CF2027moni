@@ -14,7 +14,7 @@
       <div class="result-title">你的成绩</div>
       <div class="result-value" :class="valueClass">{{ myValue }}<span class="result-unit">{{ valueUnit }}</span></div>
       <div class="result-text">{{ resultText }}</div>
-      <p class="result-tip">{{ stageGame ? '成绩已计入本场舞台的小游戏表现' : '本轮成绩已生成，进入公演后将用于结算与排名' }}</p>
+      <p class="result-tip">{{ songDraft ? '成绩已锁定，将用于本队的选歌排位' : stageGame ? '成绩已计入本场舞台的小游戏表现' : '本轮成绩已生成，进入公演后将用于结算与排名' }}</p>
       <p v-if="stageGame && stageGameScore !== null" class="result-tip">折算表现 {{ stageGameScore }} / 100</p>
     </div>
 
@@ -29,7 +29,7 @@
     <!-- 未开放且未生成 -->
     <div v-else-if="!isReleased" class="locked-panel">
       <div class="locked-icon">🔒</div>
-      <h3>{{ stageGame ? '舞台小游戏当前不可提交' : '发挥值抽取尚未开放' }}</h3>
+      <h3>{{ songDraft ? '正式挑战当前不可开始' : stageGame ? '舞台小游戏当前不可提交' : '发挥值抽取尚未开放' }}</h3>
       <p>{{ stageGame ? stageGameError || '请在本场舞台开放期间提交成绩。' : '请等待管理员在并发行动中心开放“发挥值抽取”' }}</p>
       <t-button v-if="stageGame" variant="outline" :loading="checkingStatus" @click="refreshStatus">刷新玩法状态</t-button>
     </div>
@@ -110,6 +110,7 @@
           v-if="!speedRunning"
           theme="primary"
           size="large"
+          :loading="startingGame"
           @click="startSpeed"
         >
           🚀 开始手速挑战
@@ -159,6 +160,7 @@
           v-if="reflexStage === 'idle'"
           theme="primary"
           size="large"
+          :loading="startingGame"
           @click="startReflex"
         >
           🔴 开始反应测试
@@ -180,7 +182,7 @@
           <span>配对 {{ memoryMatched }}/{{ memoryPairs }} 对</span>
           <span>翻牌 {{ memoryFlips }} 次</span>
         </div>
-        <div class="memory-tip">找出所有相同的数字配对，翻牌越少、用时越短，发挥值越高！</div>
+        <div class="memory-tip">{{ songDraft ? '找出所有相同的数字配对，完成用时越短，排名越靠前。' : '找出所有相同的数字配对，翻牌越少、用时越短，发挥值越高！' }}</div>
         <div class="memory-grid" :class="{ ended: memoryEnded }">
           <div
             v-for="(card, idx) in memoryCards"
@@ -196,13 +198,14 @@
           v-if="!memoryStarted"
           theme="primary"
           size="large"
+          :loading="startingGame"
           @click="startMemory"
         >
           🃏 开始记忆挑战
         </t-button>
         <div v-else-if="memoryEnded" class="auto-save-tip">
           <span class="tip-icon">🎉</span>
-          <span>完成！发挥值已自动保存，正在锁定结果...</span>
+          <span>{{ songDraft ? '正在锁定本队成绩…' : '完成！发挥值已自动保存，正在锁定结果...' }}</span>
         </div>
       </div>
 
@@ -360,6 +363,7 @@
           v-if="!mathStarted && !mathEnded"
           theme="primary"
           size="large"
+          :loading="startingGame"
           @click="startMath"
         >
           🧮 开始算术挑战
@@ -374,7 +378,7 @@
         </t-button>
       </div>
 
-      <p class="hint">{{ stageGame ? '小游戏只影响本场舞台的一小部分权重' : '成绩将用于公演结算排名' }}</p>
+      <p v-if="!songDraft" class="hint">{{ stageGame ? '小游戏只影响本场舞台的一小部分权重' : '成绩将用于公演结算排名' }}</p>
     </div></section>
       <aside v-if="!stageGame" class="round-panel">
         <div class="round-panel-head"><h2>本轮成绩</h2></div>
@@ -400,6 +404,23 @@ import type { PerformanceGenerationMode } from '../../types/performance'
 import type { ShowStageGameAdapter } from '../../types/showStageExperience'
 
 const props = defineProps<{ stageGame?: ShowStageGameAdapter }>()
+const songDraft = computed(() => props.stageGame?.purpose === 'song-draft')
+const startingGame = ref(false)
+
+async function authorizeGameStart() {
+  const start = props.stageGame?.start
+  if (!start || startingGame.value) return !start
+  startingGame.value = true
+  try {
+    await start()
+    return mounted
+  } catch (error) {
+    MessagePlugin.error(error instanceof Error ? error.message : '无法开始挑战')
+    return false
+  } finally {
+    startingGame.value = false
+  }
+}
 const route = useRoute()
 const authStore = useAuthStore()
 
@@ -507,6 +528,7 @@ const resultText = computed(() => {
   if (isLowerBetter.value) {
     return mode.value === 'reflex' ? '反应时间已记录（越小越好）' : '完成用时已记录（越小越好）'
   }
+  if (songDraft.value) return '已记录点击次数'
   const v = myValue.value
   if (v >= 80) return '非常出色！'
   if (v >= 50) return '表现不错'
@@ -579,8 +601,9 @@ function stopPointer() {
 }
 
 // ===== 手速模式：限时连击，次数映射发挥值 =====
-function startSpeed() {
+async function startSpeed() {
   if (speedRunning.value) return
+  if (props.stageGame?.start && !await authorizeGameStart()) return
   speedRunning.value = true
   speedClicks.value = 0
   speedRemaining.value = SPEED_DURATION
@@ -625,7 +648,8 @@ function confirmStrategy() {
 }
 
 // ===== 反应力模式：等待随机变绿后点击，越快区间越高 =====
-function startReflex() {
+async function startReflex() {
+  if (props.stageGame?.start && !await authorizeGameStart()) return
   reflexStage.value = 'waiting'
   const delay = 1000 + Math.random() * 3000
   reflexTimer = window.setTimeout(() => {
@@ -674,7 +698,8 @@ const memoryTimeText = computed(() => {
   return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`
 })
 
-function startMemory() {
+async function startMemory() {
+  if (props.stageGame?.start && !await authorizeGameStart()) return
   const values = Array.from({ length: MEMORY_PAIRS }, (_, i) => i)
   const deck = [...values, ...values].sort(() => Math.random() - 0.5)
   memoryCards.value = deck.map(v => ({ value: v, flipped: false, matched: false }))
@@ -1011,7 +1036,8 @@ function generateMathQuestion() {
   mathOptions.value = opts
 }
 
-function startMath() {
+async function startMath() {
+  if (props.stageGame?.start && !await authorizeGameStart()) return
   mathStarted.value = true
   mathEnded.value = false
   mathCorrect.value = 0
@@ -1099,7 +1125,7 @@ async function savePendingDraw() {
       myValue.value = state.value
       stageGameScore.value = state.score
       pendingValue.value = null
-      MessagePlugin.success('舞台玩法成绩已保存')
+      MessagePlugin.success(songDraft.value ? '本队排位成绩已保存' : '舞台玩法成绩已保存')
       return
     }
     await savePerformancePlayerStatus(`round-${currentRound}`, [

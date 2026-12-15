@@ -5,16 +5,16 @@
         :to="{ name: 'AdminRoundPerformance', params: { round: roundFromRoute || seasonStore.currentRoundNumber }, query: { tab: 'rehearsal-films' } }">赛前小片与舞台图片</router-link>
     </header>
     <!-- 顶部统计卡片 -->
-    <dl class="round-metrics team-overview-strip">
+    <dl v-if="teamView !== 'recruitment'" class="round-metrics team-overview-strip">
       <div><dt>队伍数</dt><dd>{{ teamStore.teams.length }}</dd></div>
       <div><dt>已分配</dt><dd>{{ assignedCount }}</dd></div>
       <div><dt>未分配</dt><dd>{{ unassignedCount }}</dd></div>
     </dl>
 
     <RoundSections v-model="teamView" :sections="teamViews" label="队伍管理工作区" />
-    <template v-if="teamView === 'manage'">
-    <RecruitmentPanel v-if="currentRoundId && isRecruitmentMode(groupingMode)" :key="currentRoundId"
-      :round-id="currentRoundId" admin @roster-change="teamStore.fetchTeams(currentRoundId)" />
+    <RecruitmentPanel v-if="teamView === 'recruitment' && currentRoundId && isRecruitmentMode(groupingMode)" :key="currentRoundId"
+      :round-id="currentRoundId" admin @roster-change="teamStore.fetchTeams(currentRoundId)" @manage-roster="teamView = 'manage'" />
+    <template v-else-if="teamView === 'manage'">
     <!-- 操作按钮区 -->
     
 
@@ -690,17 +690,25 @@ const visibleTeams = computed(() => {
 })
 
 const teamPage = ref(1)
-const teamViews = [
+const teamManagementSections = [
   { key: 'manage', label: '队伍管理' },
   { key: 'rosters', label: '全团名单' },
   { key: 'lineup', label: '额外秀排人' },
   { key: 'team-pk', label: 'PK 对阵' },
   { key: 'chat', label: '队内聊天室' }
 ] as const
-const teamView = ref<(typeof teamViews)[number]['key']>('manage')
+type TeamView = (typeof teamManagementSections)[number]['key'] | 'recruitment'
+const teamViews = computed<{ key: TeamView; label: string }[]>(() => isRecruitmentMode(groupingMode.value)
+  ? [{ key: 'recruitment', label: '组队现场' }, ...teamManagementSections]
+  : [...teamManagementSections])
+const teamView = ref<TeamView>('manage')
 watch(() => route.query.tab, tab => {
   if (tab === 'lineup' || tab === 'team-pk' || tab === 'chat') teamView.value = tab
 }, { immediate: true })
+watch(groupingMode, mode => {
+  if (isRecruitmentMode(mode) && !route.query.tab) teamView.value = 'recruitment'
+  else if (!isRecruitmentMode(mode) && teamView.value === 'recruitment') teamView.value = 'manage'
+})
 const teamPageSize = 8
 const focusedTeamId = ref('')
 const directoryPanel = ref<HTMLElement | null>(null)

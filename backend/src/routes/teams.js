@@ -296,6 +296,7 @@ async function setupTeams(req, res) {
       await TeamInvite.deleteMany(scope)
       await RoundDraft.deleteMany(scope)
       await getCollection('RoundRecruitment').deleteMany(scope)
+      await getCollection('RoundRecruitmentMessage').deleteMany(scope)
       if (deletedIds.length) await TeamSong.deleteMany({ ...scope, teamId: { $in: deletedIds } })
     }
 

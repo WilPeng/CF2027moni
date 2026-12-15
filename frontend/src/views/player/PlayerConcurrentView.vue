@@ -135,7 +135,17 @@ const tasks = computed(() => {
     const claimMode = ballot.mode === 'claim'
     const claimComplete = claimMode && ballot.pools.every(pool => (ballot.claims ?? [])
       .filter(claim => claim.poolId === pool.id && claim.teamId === ballot.ownTeamId).length >= pool.quota)
-    items.splice(1, 0, { title: claimMode ? '队长抢选' : '选歌决策',
+    if (ballot.draft) {
+      const { draft } = ballot
+      items.splice(1, 0, {
+        title: ballot.mode === 'challenge' ? '挑战排位选歌' : '抽签轮选',
+        detail: draft.turn ? (draft.canPick ? '轮到本队选曲' : `当前轮到${draft.turn.teamName}`) :
+          draft.game ? '每队一名代表挑战，按成绩排序' : '查看签位和队伍选曲顺序',
+        to: base.value + '/song-selection',
+        done: ballot.status === 'settled',
+        open: ballot.status === 'open',
+      })
+    } else items.splice(1, 0, { title: claimMode ? '队长抢选' : '选歌决策',
       detail: claimMode ? '队长抢选曲目，队员可查看进度' : ballot.mode === 'bidding' ? '全队共同分配筹码' : '填写个人志愿',
       to: claimMode ? base.value + '/song-selection' : `${groupingTeamPath.value}?tab=decisions`,
       done: ballot.status === 'settled' || claimComplete || ballot.ownBallot.length > 0 || Boolean(ballot.ownPlan && !ballot.ownPlan.revokedAt),

@@ -1,7 +1,16 @@
 import { doRequest } from './api'
+import type { PerformanceGenerationMode } from '../types/performance'
 
 export type BallotKind = 'team_show' | 'x_show' | 'pk_show'
-export type BallotMode = 'ranked' | 'bidding' | 'claim'
+export type BallotMode = 'ranked' | 'bidding' | 'claim' | 'challenge' | 'draw'
+export type DraftGame = Extract<PerformanceGenerationMode, 'speed' | 'reflex' | 'memory' | 'math'>
+
+export const draftGames: Record<DraftGame, { name: string; rule: string; unit: string }> = {
+  speed: { name: '十秒手速', rule: '点击次数从高到低', unit: '次' },
+  reflex: { name: '变灯反应', rule: '反应用时从短到长，抢跑按 9,999 毫秒记', unit: '毫秒' },
+  memory: { name: '记忆配对', rule: '完成用时从短到长', unit: '秒' },
+  math: { name: '极速算术', rule: '答对题数从高到低', unit: '题' },
+}
 
 export interface BallotStage {
   id: string
@@ -75,6 +84,41 @@ export interface StageClaim {
   teamId: string
   teamName: string
   assigned?: boolean
+  automatic?: boolean
+}
+
+interface DraftTeam {
+  teamId: string
+  teamName: string
+}
+
+interface DraftAttempt {
+  teamId: string
+  playerName: string
+  value: number | null
+}
+
+interface DraftTurn extends DraftTeam {
+  index: number
+  lap: number
+}
+
+export interface SongDraft {
+  game?: DraftGame
+  turnMinutes: number
+  ownTeamId?: string
+  teams: DraftTeam[]
+  attempts?: DraftAttempt[]
+  ownAttempt?: DraftAttempt
+  canStart: boolean
+  canPick: boolean
+  canReveal: boolean
+  order?: (DraftTeam & { value: number | null })[]
+  turn: DraftTurn | null
+  nextTurns: DraftTurn[]
+  totalTurns: number
+  picks: StageClaim[]
+  available: { poolId: string; stageId: string }[]
 }
 
 export interface SongBallot {
@@ -96,6 +140,7 @@ export interface SongBallot {
   canClaim?: boolean
   ownTeamId?: string
   claims?: StageClaim[]
+  draft?: SongDraft
   reservedSeats?: StageClaim[]
   ownBallot: BallotChoice[]
   voteRevokedAt?: string
@@ -118,8 +163,8 @@ export function getSongBallot(roundId: string, preview = false) {
   return doRequest<BallotPage>(path + '?roundId=' + encodeURIComponent(roundId) + (preview ? '&preview=1' : ''))
 }
 
-export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: string, mode: BallotMode, diceCount: number) {
-  return writeBallot('open', { roundId, kinds, deadline, mode, ...(mode === 'bidding' && { diceCount }) })
+export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: string, mode: BallotMode, game: DraftGame, turnMinutes: number) {
+  return writeBallot('open', { roundId, kinds, deadline, mode, turnMinutes, ...(mode === 'challenge' && { game }) })
 }
 
 export function submitSongBallot(roundId: string, choices: BallotChoice[], reopenToken?: string) {
@@ -150,6 +195,19 @@ export function claimSongStage(roundId: string, sessionId: string, poolId: strin
   return writeBallot('claim', { roundId, sessionId, poolId, stageId })
 }
 
-function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan' | 'roll' | 'revoke' | 'claim', body: object) {
+export function startDraftGame(roundId: string, sessionId: string, attemptId: string) {
+  return writeBallot('draft-start', { roundId, sessionId, attemptId })
+}
+
+export function saveDraftScore(roundId: string, sessionId: string, attemptId: string, value: number) {
+  return writeBallot('draft-score', { roundId, sessionId, attemptId, value })
+}
+
+export function pickDraftSong(roundId: string, sessionId: string, turnIndex: number, poolId: string, stageId: string) {
+  return writeBallot('draft-pick', { roundId, sessionId, turnIndex, poolId, stageId })
+}
+
+function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan' | 'roll' | 'revoke' | 'claim' |
+  'draft-start' | 'draft-score' | 'draft-pick', body: object) {
   return doRequest<BallotPage>(path + '/' + action, { method: 'POST', body: JSON.stringify(body) })
 }

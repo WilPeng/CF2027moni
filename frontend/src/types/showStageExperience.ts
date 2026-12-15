@@ -14,6 +14,8 @@ export interface ShowStageGameState {
 
 export interface ShowStageGameAdapter {
   mode: PerformanceGenerationMode
+  purpose?: 'song-draft'
+  start?: () => Promise<void>
   load: () => Promise<ShowStageGameState>
   save: (value: number, tier: string | null) => Promise<ShowStageGameState>
 }

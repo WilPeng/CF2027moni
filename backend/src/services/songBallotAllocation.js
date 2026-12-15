@@ -105,4 +105,4 @@ function allocateBallot(pools, teams, ballots, seed, trySeat, { teamPlans, claim
   return results
 }
 
-module.exports = { normalizeBallot, normalizeBids, allocateBallot }
+module.exports = { normalizeBallot, normalizeBids, allocateBallot, lottery }

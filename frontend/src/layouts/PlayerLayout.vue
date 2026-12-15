@@ -28,6 +28,7 @@
             <button class="logout-btn" type="button" @click="handleLogout">退出登录</button>
           </div>
         </details>
+        <NotificationCenter />
       </div>
     </header>
 
@@ -170,6 +171,7 @@
 </template>
 
 <script setup lang="ts">
+import NotificationCenter from '../components/common/NotificationCenter.vue'
 import InitialAttributesPanel from '../components/player/InitialAttributesPanel.vue'
 import { CalendarIcon, ChevronDownIcon, MenuIcon, MoonIcon, SunnyIcon } from 'tdesign-icons-vue-next'
 import { navigationIcon } from './navigationIcons'

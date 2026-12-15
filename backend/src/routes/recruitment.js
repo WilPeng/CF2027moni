@@ -11,6 +11,8 @@ const RoundTeam = require('../models/RoundTeam')
 const RoundTeamMember = require('../models/RoundTeamMember')
 const AudienceVoteFinalRanking = require('../models/AudienceVoteFinalRanking')
 const User = require('../models/User')
+const { remaining, openDoors, canChallenge, drawnCards, submissionProgress } = require('../services/recruitmentProgress')
+const { recruitmentChat } = require('../services/recruitmentChat')
 
 async function loadRoster(round) {
   const scope = { roundId: { $in: roundIds(round) } }
@@ -38,49 +40,57 @@ function recruitmentView(round, roster, state, actor, released, ranks) {
   const myTeamId = members.find(member => member.playerId === id)?.teamId
   const captainTeamId = teams.find(team => team.captainId === id)?.id
   const phase = state?.phase || 'setup'
-  const person = playerId => ({ id: playerId, name: players.get(playerId)?.name || '选手' })
+  const person = playerId => ({ id: playerId, name: players.get(playerId)?.name || '选手', avatar: players.get(playerId)?.avatar || undefined })
   const assigned = new Set(members.map(member => member.playerId))
   const canAct = released && (admin || players.has(id))
+  const unassigned = [...players.keys()].filter(playerId => !assigned.has(playerId))
+  const myTeam = teams.find(team => team.id === captainTeamId)
+  const draws = state ? drawnCards(state, captainTeamId) : 0
+  const card = state?.cards[captainTeamId] || []
   const offerTeams = phase === 'offers' && !admin
     ? teams.filter(team => state.nominations[team.id] === id).map(team => team.id) : []
+  const presentResults = results => results.map(result => ({
+    teamId: result.teamId, player: person(result.playerId),
+    incumbent: result.incumbentId ? person(result.incumbentId) : null
+  }))
+  const history = state?.history || []
+  const rounds = !history.length && ['free', 'completed'].includes(phase) && state
+    ? [{ cycle: state.cycle, results: state.results }] : history
 
   return {
     mode: round.groupingMode, phase, released, canAct, myTeamId, captainTeamId,
-    unassignedCount: [...players.keys()].filter(playerId => !assigned.has(playerId)).length,
+    chatAvailable: Boolean(state?.freeOpenedAt || phase === 'free'),
+    cycle: state?.cycle || 0, doorLimit: state?.doorLimit, cardLimit: state?.cardLimit || 1,
+    myDoorLimit: myTeam ? openDoors(state, myTeam, members, unassigned.length) : 0,
+    myDraws: draws,
+    mySubmitted: Boolean(state?.playerPicks[id] || state?.responses[id]),
+    captainSubmitted: Boolean(state && captainTeamId && (Object.hasOwn(state.captainPicks, captainTeamId)
+      || Object.hasOwn(state.nominations, captainTeamId))),
+    unassignedCount: unassigned.length,
+    progress: admin && (phase === 'collect' || phase === 'offers') ? submissionProgress(state, roster) : undefined,
     rankReady: Boolean(Object.keys(ranks).length),
     myRank: ranks[id],
     myPick: state?.playerPicks[id] || '',
     myCaptainPicks: state?.captainPicks[captainTeamId] || [],
     myNomination: state?.nominations[captainTeamId] || '',
     offerTeams,
-    nominationsSent: admin ? Object.keys(state?.nominations || {}).length : undefined,
-    captainListsSent: admin ? Object.keys(state?.captainPicks || {}).length : undefined,
-    playerChoicesSent: admin ? Object.keys(state?.playerPicks || {}).length : undefined,
     eligiblePlayers: phase === 'collect' && round.groupingMode === 'blind_door' && captainTeamId
       ? [...players.keys()].filter(playerId => !assigned.has(playerId)).map(person) : [],
-    canDrawCard: phase === 'collect' && Boolean(captainTeamId && state?.cards[captainTeamId])
-      && !state?.cardDraws?.includes(captainTeamId),
-    myCard: phase === 'collect' && captainTeamId && state?.cardDraws?.includes(captainTeamId)
-      ? (state?.cards[captainTeamId] || []).filter(playerId => players.has(playerId)).map(person) : [],
+    canDrawCard: phase === 'collect' && draws < (state?.cardLimit || 1) && card.length > draws * 3,
+    myCard: phase === 'collect' ? card.slice(0, draws * 3).filter(playerId => players.has(playerId)).map(person) : [],
     teams: teams.map(team => ({
       id: team.id, name: team.name, capacity: team.maxMembers,
       captain: team.captainId ? person(team.captainId) : null,
       members: members.filter(member => member.teamId === team.id).map(member => person(member.playerId)),
       challengeSeat: state?.seats[team.id] ? person(state.seats[team.id]) : null,
       challengeRank: ranks[state?.seats[team.id]],
-      seatCandidates: admin && phase === 'setup' && round.groupingMode === 'seat_challenge'
+      seatCandidates: admin && ['setup', 'review', 'free'].includes(phase) && round.groupingMode === 'seat_challenge'
         ? members.filter(member => member.teamId === team.id && member.playerId !== team.captainId && ranks[member.playerId])
           .map(member => ({ ...person(member.playerId), rank: ranks[member.playerId] })) : []
     })),
-    results: (state?.results || []).map(result => ({
-      teamId: result.teamId, player: person(result.playerId),
-      incumbent: result.incumbentId ? person(result.incumbentId) : null
-    }))
+    history: rounds.map(entry => ({ cycle: entry.cycle, results: presentResults(entry.results), progress: admin ? entry.progress : undefined })),
+    results: presentResults(state?.results || [])
   }
-}
-
-function remaining(team, members) {
-  return team.maxMembers - members.filter(member => member.teamId === team.id).length
 }
 
 async function saveRosterChanges(round, state, roster, changes, fillCaptains = false) {
@@ -110,40 +120,49 @@ function saveChoice(round, roster, state, id, body) {
   const captainTeam = teams.find(team => team.captainId === id)
   const team = teams.find(item => item.id === teamId)
   const unassigned = player => players.has(player) && !members.some(member => member.playerId === player)
+  const reply = () => {
+    state.responses[id] = true
+    if (teamId) state.playerPicks[id] = teamId
+    else delete state.playerPicks[id]
+  }
   const mode = round.groupingMode
 
   if (state.phase === 'collect' && mode === 'blind_door' && action === 'captain-picks') {
     requireRule(captainTeam, '只有本轮队长可以提交开门名单。', 403)
     requireRule(Array.isArray(playerIds) && new Set(playerIds).size === playerIds.length
-      && playerIds.length <= remaining(captainTeam, members) && playerIds.every(unassigned),
-    '开门名单只能填写未组队选手，且不能超过剩余席位。', 400)
+      && playerIds.length <= openDoors(state, captainTeam, members, players.size) && playerIds.every(unassigned),
+    '开门名单只能填写尚未组队的选手，且不能超过本回合的开门次数。', 400)
     state.captainPicks[captainTeam.id] = playerIds
   } else if (state.phase === 'collect' && mode === 'blind_door' && action === 'pick') {
     requireRule(unassigned(id), '已有队伍的选手不能提交盲选。', 403)
     requireRule(teamId === '' || (team?.captainId && remaining(team, members) > 0), '请选择有空位的队长。', 400)
-    if (teamId) state.playerPicks[id] = teamId
-    else delete state.playerPicks[id]
+    reply()
   } else if (state.phase === 'collect' && mode === 'seat_challenge' && action === 'pick') {
     requireRule(unassigned(id), '只有尚未入队的选手可以挑战。', 403)
-    requireRule(teamId === '' || (team && state.seats[team.id] && state.ranks[id] < state.ranks[state.seats[team.id]]),
+    requireRule(teamId === '' || (team && canChallenge(state, id, team.id)),
       '请选择一个守席选手排名低于你的挑战席。', 400)
-    if (teamId) state.playerPicks[id] = teamId
-    else delete state.playerPicks[id]
+    reply()
   } else if (state.phase === 'collect' && mode === 'card_recruitment' && action === 'draw') {
     requireRule(captainTeam && Object.hasOwn(state.cards, captainTeam.id), '只有有空位的队长可以抽取候选卡。', 403)
-    state.cardDraws = [...new Set([...(state.cardDraws || []), captainTeam.id])]
+    const count = drawnCards(state, captainTeam.id)
+    if (body.expectedDraws != null) {
+      requireRule(Number.isSafeInteger(body.expectedDraws) && body.expectedDraws >= 0 && body.expectedDraws <= count, '抽卡进度已变化，请刷新后再试。')
+      if (body.expectedDraws < count) return
+    }
+    requireRule(count < state.cardLimit && state.cards[captainTeam.id].length > count * 3, '本回合的候选卡已抽完。')
+    state.drawCounts[captainTeam.id] = count + 1
   } else if (state.phase === 'collect' && mode === 'card_recruitment' && action === 'nominate') {
     requireRule(captainTeam && Object.hasOwn(state.cards, captainTeam.id), '只有有空位的队长可以发出优先邀约。', 403)
-    requireRule(state.cardDraws?.includes(captainTeam.id), '请先抽取本队的候选卡。')
-    requireRule(playerId === '' || (state.cards[captainTeam.id].includes(playerId) && unassigned(playerId)),
+    const draws = drawnCards(state, captainTeam.id)
+    requireRule(draws || playerId === '', '请先抽取本队的候选卡。')
+    requireRule(playerId === '' || (state.cards[captainTeam.id].slice(0, draws * 3).includes(playerId) && unassigned(playerId)),
       '请选择候选卡上的可用选手。', 400)
-    if (playerId) state.nominations[captainTeam.id] = playerId
-    else delete state.nominations[captainTeam.id]
+    state.nominations[captainTeam.id] = playerId
   } else if (state.phase === 'offers' && mode === 'card_recruitment' && action === 'accept') {
     requireRule(unassigned(id), '你已经在队伍中。', 403)
     requireRule(teamId === '' || (team && state.nominations[team.id] === id), '你没有收到该队的邀约。', 400)
-    if (teamId) state.playerPicks[id] = teamId
-    else delete state.playerPicks[id]
+    requireRule(Object.values(state.nominations).includes(id), '你没有需要回复的邀约。', 400)
+    reply()
   } else {
     throw new RecruitmentError('当前阶段无法提交此操作。')
   }
@@ -154,22 +173,46 @@ async function updateRecruitment(round, roster, state, actor, body) {
   const admin = actor.role === 'admin'
   const { teams, members, players } = roster
 
-  if (action === 'start') {
+  if (action === 'start' || action === 'repeat') {
     requireRule(admin, '只有管理员可以开始本轮组队。', 403)
-    if (state) return
-    const ranks = round.groupingMode === 'seat_challenge' ? await previousRanks(round) : {}
+    if (action === 'start' && state) return
+    if (action === 'repeat') requireRule(state && state.cycle === body.cycle && ['review', 'free'].includes(state.phase), '请在本回合揭晓后开启下一回合。')
+    const ranks = state?.ranks || (round.groupingMode === 'seat_challenge' ? await previousRanks(round) : {})
+    const doorLimit = body.doorLimit ?? state?.doorLimit ?? null
+    const cardLimit = body.cardLimit ?? state?.cardLimit ?? 1
+    if (round.groupingMode === 'blind_door' && doorLimit !== null) {
+      requireRule(Number.isSafeInteger(doorLimit) && doorLimit > 0, '开门次数须为正整数。', 400)
+    }
+    if (round.groupingMode === 'card_recruitment') {
+      requireRule(Number.isSafeInteger(cardLimit) && cardLimit > 0, '抽卡次数须为正整数。', 400)
+    }
     const { additions, seats, cards } = prepareRecruitment({
-      mode: round.groupingMode, teams, members, players, ranks, requestedSeats: body.seats
+      mode: round.groupingMode, teams, members, players, ranks, requestedSeats: body.seats, cardLimit
     })
+    const history = state?.history || []
+    if (state && !history.length) history.push({ cycle: state.cycle, results: state.results })
     const initial = {
       _id: round.id, roundId: round.id, roundIndex: round.index, mode: round.groupingMode,
-      phase: 'collect', seats, cards, ranks, cardDraws: [], captainPicks: {}, playerPicks: {}, nominations: {}, results: []
+      phase: 'collect', cycle: (state?.cycle || 0) + 1, history, doorLimit, cardLimit,
+      seats, cards, ranks, drawCounts: {}, responses: {}, captainPicks: {}, playerPicks: {}, nominations: {}, results: [],
+      freeOpenedAt: state?.freeOpenedAt || (state?.phase === 'free' ? new Date().toISOString() : null)
     }
     await saveRosterChanges(round, initial, roster, additions)
     return
   }
 
   requireRule(state?.mode === round.groupingMode, '请先开始本轮组队。')
+  requireRule(body.cycle === state.cycle || (body.cycle == null && state.cycle === 1), '组队回合已变化，请刷新后再试。')
+  if (action === 'set-door-limit') {
+    requireRule(admin && state.mode === 'blind_door' && state.phase === 'collect', '只有管理员可在盲选中修改开门次数。', 403)
+    const limit = body.doorLimit
+    requireRule(Number.isSafeInteger(limit) && limit > 0, '开门次数须为正整数。', 400)
+    const submittedMax = Math.max(0, ...Object.values(state.captainPicks).map(picks => picks.length))
+    requireRule(limit >= submittedMax, `本回合已有队长提交了 ${submittedMax} 人，调低前请先请队长更新名单。`)
+    state.doorLimit = limit
+    await saveRosterChanges(round, state, roster, [])
+    return
+  }
   if (action === 'advance') {
     requireRule(admin, '只有管理员可以推进组队阶段。', 403)
     requireRule(['collect', 'offers'].includes(state.phase) && body.phase === state.phase, '组队阶段已变化，请刷新后再试。')
@@ -179,14 +222,24 @@ async function updateRecruitment(round, roster, state, actor, body) {
       return
     }
     state.results = resolveRecruitment(state, teams, members, new Set(players.keys()))
-    state.phase = 'fill'
+    state.history.push({ cycle: state.cycle, results: state.results, progress: submissionProgress(state, roster) })
+    state.phase = 'review'
     await saveRosterChanges(round, state, roster, state.results)
+    return
+  }
+
+  if (action === 'open-free') {
+    requireRule(admin, '只有管理员可以开放自由招募。', 403)
+    requireRule(['review', 'free'].includes(state.phase), '请先完成揭晓。')
+    state.phase = 'free'
+    state.freeOpenedAt ||= new Date().toISOString()
+    await saveRosterChanges(round, state, roster, [])
     return
   }
 
   if (action === 'join') {
     const id = actor.userId
-    requireRule(state.phase === 'fill' && players.has(id), '当前无法参与自由补位。', 403)
+    requireRule(state.phase === 'free' && players.has(id), '当前自由招募尚未开放。', 403)
     const membership = members.find(member => member.playerId === id)
     if (membership && membership.teamId === teamId) return
     requireRule(!membership, '你已经在队伍中。')
@@ -199,7 +252,7 @@ async function updateRecruitment(round, roster, state, actor, body) {
   if (action === 'finish') {
     requireRule(admin, '只有管理员可以结束补位。', 403)
     if (state.phase === 'completed') return
-    requireRule(state.phase === 'fill', '请先完成揭晓。')
+    requireRule(['review', 'free'].includes(state.phase), '请先完成揭晓。')
     const assigned = new Set(members.map(member => member.playerId))
     const unassigned = [...players.keys()].filter(id => !assigned.has(id))
     const vacancies = teams.flatMap(team => Array(Math.max(0, remaining(team, members))).fill(team.id))
@@ -218,7 +271,7 @@ async function updateRecruitment(round, roster, state, actor, body) {
 
 function createRecruitmentRouter(getRound) {
   const router = express.Router()
-  async function handle(req, res) {
+  async function handle(req, res, chat = false) {
     try {
       const roundId = req.method === 'GET' ? req.query.roundId : req.body?.roundId
       requireRule(typeof roundId === 'string' && roundId, '请指定轮次。', 400)
@@ -232,10 +285,11 @@ function createRecruitmentRouter(getRound) {
         const released = Boolean(current.teamReleased && season?.id === current.seasonId
           && season?.currentRound === current.index && season?.currentStage === 'concurrent')
         let state = saved?.mode === current.groupingMode ? saved : null
+        if (chat) return recruitmentChat(current, roster, state, req.user, released, req.method === 'POST' ? req.body : null)
         if (req.method === 'POST') {
           requireRule(released, '请先在当前公演的并发行动中开放组队。')
           await updateRecruitment(current, roster, state, req.user, req.body)
-          if (['start', 'advance', 'finish'].includes(req.body.action)) {
+          if (['start', 'repeat', 'advance', 'open-free', 'set-door-limit', 'finish'].includes(req.body.action)) {
             logAction(req.user.userId, req.user.name || 'admin', req.user.role, ACTION_TYPES.TEAM_CHANGE, 'round',
               current.id, `组队玩法 ${current.groupingMode} · ${req.body.action}`)
           }
@@ -254,8 +308,10 @@ function createRecruitmentRouter(getRound) {
       res.status(500).json({ success: false, error: '读取或更新组队玩法失败', code: 'SERVER_ERROR' })
     }
   }
-  router.get('/', auth, handle)
-  router.post('/', auth, handle)
+  router.get('/', auth, (req, res) => handle(req, res))
+  router.post('/', auth, (req, res) => handle(req, res))
+  router.get('/chat', auth, (req, res) => handle(req, res, true))
+  router.post('/chat', auth, (req, res) => handle(req, res, true))
   return router
 }
 

@@ -1,5 +1,5 @@
 <template>
-  <section class="round-stack">
+  <section ref="workspaceRoot" class="round-stack">
     <t-alert v-if="error" theme="error" :message="error" />
     <t-loading v-if="!plan && loading" text="正在读取淘汰工作区…" />
     <div v-if="plan && !plan.phase" class="round-panel">
@@ -12,12 +12,15 @@
     </div>
 
     <template v-if="plan?.phase">
-      <section v-if="plan.phase === 'arranging'" class="round-panel">
+      <RoundSections :model-value="workspace" :sections="workspaceSections" label="舞台与淘汰流程"
+        @update:model-value="selectWorkspace" />
+      <section v-if="plan.phase === 'arranging'" v-show="workspace === 'rules'" class="round-panel" data-workspace-panel="rules">
         <div class="round-panel-head">
           <div>
-            <h2>锁定团内淘汰名额</h2>
+            <h2 tabindex="-1">团内淘汰赛制</h2>
             <p>选择赛制后，可一键安排整团上台。已获公演安全资格的选手保留安全资格。</p>
           </div>
+          <t-button variant="outline" @click="selectWorkspace('control')">前往舞台控制</t-button>
         </div>
         <form v-if="editable" class="rule-fields" @submit.prevent="saveRule">
           <label>垫底依据
@@ -115,18 +118,19 @@
         </article>
       </section>
 
-      <section v-if="plan.phase === 'arranging' || reveal?.stages?.length" class="round-panel">
-        <h2>现场舞台</h2>
+      <section v-if="plan.phase === 'arranging' || reveal?.stages?.length" v-show="workspace === 'control'"
+        class="round-panel stage-workspace" data-workspace-panel="control">
+        <h2 tabindex="-1">舞台控制</h2>
         <AudienceStageControl :round-id="roundId" :stages="reveal?.stages ?? []" :rankings="rankings"
           :theme="reveal?.stageTheme" :publish-allowed="plan.phase === 'arranging'"
           :released="plan.phase !== 'arranging'" :disabled="!editable || busy"
-          :reserved-ids="reservedIds" @update="setReveal" @refresh="refresh" />
+          :reserved-ids="reservedIds" @update="setReveal" @refresh="refresh" @review-results="selectWorkspace('results')" />
       </section>
 
-      <section class="round-panel">
+      <section v-show="workspace === 'results'" class="round-panel" data-workspace-panel="results">
         <div class="round-panel-head">
           <div>
-            <h2>{{ plan.phase === 'confirmed' ? '淘汰名单已确认' : '确认淘汰名单' }}</h2>
+            <h2 tabindex="-1">{{ plan.phase === 'confirmed' ? '淘汰名单已确认' : '确认淘汰名单' }}</h2>
             <p v-if="plan.phase === 'arranging'">舞台结果确认后，暂别选手正式淘汰，危险选手可参加 PK。没有危险选手也可结束本轮淘汰。</p>
             <p v-else-if="plan.phase === 'applying'">舞台结果正在写入。若上次操作中断，可重试确认。</p>
             <p v-else-if="plan.phase === 'pk'">可在现场 PK 处理危险队列，也可直接确认现有淘汰名单，队列剩余选手晋级。</p>
@@ -149,6 +153,16 @@
             <router-link v-else-if="plan.phase === 'confirmed'" :to="rankingLink">前往个人喜爱度揭晓</router-link>
           </div>
         </div>
+        <div v-if="plan.phase === 'arranging' && (stageLive || plan.rules.some(rule => !rule.stageId))" class="result-blockers">
+          <div v-if="stageLive">
+            <span>还有一场舞台正在揭晓。</span>
+            <t-button variant="text" @click="selectWorkspace('control')">继续现场揭晓</t-button>
+          </div>
+          <div v-if="plan.rules.some(rule => !rule.stageId)">
+            <span>还有锁定淘汰名额的团尚未上台。</span>
+            <t-button variant="text" @click="selectWorkspace('rules')">前往团内赛制</t-button>
+          </div>
+        </div>
         <p v-if="plan.phase === 'pk' && pendingPk">请先裁定或撤回进行中的 PK。</p>
         <p v-if="(plan.phase === 'pk' || plan.phase === 'confirmed') && eliminatedNames.length">
           本轮淘汰 · {{ eliminatedNames.join('、') }}
@@ -159,9 +173,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import AudienceStageControl from './AudienceStageControl.vue'
+import RoundSections from '../common/RoundSections.vue'
 import { getAudienceReveal, getAudienceVoteRanking } from '../../services/api'
 import { getEliminationPlan, runAudienceStage, updateEliminationPlan } from '../../services/audienceStageService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
@@ -177,6 +192,9 @@ const props = defineProps<{
   rankingLink: RouteLocationRaw
 }>()
 const emit = defineEmits<{ phase: [phase: EliminationPhase | null]; change: []; openPk: [] }>()
+type Workspace = 'rules' | 'control' | 'results'
+const workspace = ref<Workspace>('control')
+const workspaceRoot = ref<HTMLElement | null>(null)
 const plan = ref<EliminationPlan | null>(null)
 const reveal = ref<AudienceRevealState | null>(null)
 const rankings = ref<AudienceVoteRankingItem[]>([])
@@ -193,9 +211,22 @@ const methods = { popularity: '个人喜爱度最低', ballot: '内投最高票'
 const bottomTeams = computed(() => plan.value?.teams.filter(team => plan.value?.bottomTeams[metric.value].includes(team.teamId)) ?? [])
 const stageLive = computed(() => !!reveal.value?.stage && reveal.value.stage.revealedCount < reveal.value.stage.players.length)
 const reservedIds = computed(() => plan.value?.rules.flatMap(rule => rule.members.map(member => member.playerId)) ?? [])
+const workspaceSections = computed<{ key: Workspace; label: string }[]>(() => [
+  ...(plan.value?.phase === 'arranging' ? [{ key: 'rules' as const, label: '团内赛制' }] : []),
+  ...(plan.value?.phase === 'arranging' || reveal.value?.stages?.length ? [{ key: 'control' as const, label: '舞台控制' }] : []),
+  { key: 'results', label: '淘汰确认' }
+])
 let request = 0
 
+async function selectWorkspace(next: Workspace) {
+  if (!workspaceSections.value.some(section => section.key === next)) return
+  workspace.value = next
+  await nextTick()
+  workspaceRoot.value?.querySelector<HTMLElement>(`[data-workspace-panel="${next}"] h2`)?.focus()
+}
+
 function setPlan(value: EliminationPlan) {
+  const previousPhase = plan.value?.phase
   const oldRules = plan.value?.rules ?? []
   const updated: Record<string, string[]> = {}
   const orders: Record<string, string[]> = {}
@@ -209,6 +240,7 @@ function setPlan(value: EliminationPlan) {
     }
   }
   plan.value = value
+  if (previousPhase !== value.phase && value.phase && value.phase !== 'arranging') workspace.value = 'results'
   selection.value = updated
   orderDraft.value = orders
   emit('phase', value.phase)
@@ -282,6 +314,7 @@ async function openTeam(rule: EliminationRule) {
     setReveal(await runAudienceStage(props.roundId, stageId, {
       action: 'open', ruleTeamId: rule.teamId, selected: selection.value[rule.teamId] ?? []
     }))
+    await selectWorkspace('control')
   } catch (reason) {
     error.value = reason instanceof Error ? reason.message : '开启整团舞台失败'
     await refresh()
@@ -291,6 +324,7 @@ async function openTeam(rule: EliminationRule) {
 }
 
 watch(() => props.roundId, async roundId => {
+  workspace.value = 'control'
   plan.value = null
   reveal.value = null
   rankings.value = []
@@ -306,6 +340,10 @@ useSfRefresh(async () => { if (!busy.value) await refresh() }, /\/(?:audience-vo
 <style scoped>
 h2, h3 { margin: 0 0 8px; }
 p { margin: 6px 0; }
+.stage-workspace { display: grid; gap: 12px; }
+.stage-workspace h2 { margin: 0; }
+.result-blockers { padding: 8px 10px; border-radius: 8px; background: var(--surface-muted); }
+.result-blockers > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rule-fields, .rule-actions, fieldset { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 .rule-fields { margin: 14px 0; }
 .rule-fields label { display: grid; gap: 5px; font-size: 13px; }

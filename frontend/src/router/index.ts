@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '../stores/authStore'
 import { DEFAULT_GAME_ID, getGameById } from '../config/games'
+import { recordPageVisit } from '../services/api'
 
 const routes: RouteRecordRaw[] = [
   // ===== 登录页 =====
@@ -137,8 +138,11 @@ export function applyGamePageMeta(_gameId: string | undefined, stageName?: strin
   document.title = stageName ? `${base} · ${stageName}` : base
 }
 
-router.afterEach(() => {
+router.afterEach((to, from, failure) => {
   applyGamePageMeta('shengfeng2027')
+  if (!failure && to.name && to.path !== from.path) {
+    void recordPageVisit(to.path).catch(() => undefined)
+  }
 })
 
 export default router

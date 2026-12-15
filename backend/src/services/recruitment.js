@@ -18,7 +18,14 @@ function requireRule(condition, message, status) {
 }
 
 function readRecruitment(round) {
-  return getCollection('RoundRecruitment').findOne({ _id: round.id })
+  return getCollection('RoundRecruitment').findOne({ _id: round.id }).then(state => {
+    if (!state) return null
+    // Existing rounds may already have choices or be in the former free-fill phase.
+    return {
+      cycle: 1, history: [], doorLimit: null, cardLimit: 1, drawCounts: {}, responses: {}, ...state,
+      phase: state.phase === 'fill' ? 'free' : state.phase
+    }
+  })
 }
 
 function isRecruiting(state) {
@@ -46,7 +53,7 @@ function sample(values, count, choose = randomInt) {
   return drawn
 }
 
-function prepareRecruitment({ mode, teams, members, players, ranks, requestedSeats }) {
+function prepareRecruitment({ mode, teams, members, players, ranks, requestedSeats, cardLimit = 1 }) {
   requireRule(teams.length, '请先配置本轮队伍。')
   const roster = new Map()
   const sizes = new Map(teams.map(team => [team.id, 0]))
@@ -94,7 +101,7 @@ function prepareRecruitment({ mode, teams, members, players, ranks, requestedSea
   }
   if (mode === 'card_recruitment') {
     for (const team of teams.filter(team => sizes.get(team.id) < team.maxMembers)) {
-      cards[team.id] = sample(unassigned, 3)
+      cards[team.id] = sample(unassigned, 3 * cardLimit)
     }
   }
   return { additions, seats, cards }

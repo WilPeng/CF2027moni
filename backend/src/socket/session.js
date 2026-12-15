@@ -4,12 +4,20 @@ const { resolveSession } = require('../services/authSessionService')
 const sessionRoom = id => `session:${id}`
 const userRoom = id => `user:${id}`
 
+function setSocketIdentity(socket, { user, account }) {
+  socket.user = user
+  socket.auditIdentity = {
+    account: { id: account.id, name: account.name },
+    player: { id: user.userId, name: user.name, role: user.role }
+  }
+}
+
 function authenticateSocket(socket, next) {
   const { token, gameId = GAME_ID } = socket.handshake.auth || {}
   if (typeof token !== 'string' || !token) return next(new Error('未提供认证令牌'))
 
   resolveSession(token, gameId).then(session => {
-    socket.user = session.user
+    setSocketIdentity(socket, session)
     socket.join(sessionRoom(session.sessionId))
     socket.join(userRoom(session.user.userId))
 
@@ -19,7 +27,7 @@ function authenticateSocket(socket, next) {
 
     socket.use((packet, done) => {
       resolveSession(token, gameId).then(current => {
-        socket.user = current.user
+        setSocketIdentity(socket, current)
         done()
       }, () => {
         done(new Error('令牌无效或已过期'))

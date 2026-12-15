@@ -6,7 +6,7 @@ import type {
 import type { Season, StageType, StageStatus, MatrixCell, MenuItem, ResetSeasonResult, SeasonProgressResponse, RoundUpdateParams, ConcurrentStatusResponse, ConcurrentActionType, ConcurrentReleaseStatusResponse } from '../types/season'
 import type { Team, TeamInvite, TeamApplication } from '../types/team'
 import { RECRUITMENT_MODES } from '../types/recruitment'
-import type { RecruitmentAction, RecruitmentState } from '../types/recruitment'
+import type { RecruitmentAction, RecruitmentChat, RecruitmentState } from '../types/recruitment'
 import type { Song, SongStats, SongAssignment, RoundSong, AddRoundSongRequest, UpdateScoringMethodRequest } from '../types/song'
 import type { TrainingCard, TrainingRecord, TrainingConfig, TrainingStats, TrainingDrawResult, AutoCompleteResult, TrainingRecordListResponse, TrainingRecordQuery, TrainingEffect, TrainingPool, TrainingPoolDrawResult, TrainingCardDisplay } from '../types/training'
 import type { SafeTeamMark, SafeTeamMarkRequest } from '../types/performance'
@@ -50,7 +50,7 @@ import type {
   EliminationPk,
   ResolvePkResult
 } from '../types/elimination'
-import type { OperationLog } from '../types/log'
+import type { AccessAuditEntry, OperationLog } from '../types/log'
 import type { Round, RoundTeam, RoundTeamMember, TeamSong, PlayerPerformance, TeamPerformance, Elimination as RoundElimination, EliminationCandidate as RoundEliminationCandidate, TrainingRecord as RoundTrainingRecord } from '../types/round'
 
 // mock 兼容层
@@ -708,9 +708,9 @@ export async function clearNonAdminUsers(): Promise<{ deletedCount: number }> {
   )
 }
 
-export async function batchCreateUsers(users: Partial<User>[]): Promise<User[]> {
+export async function batchCreateUsers(users: Partial<User>[]): Promise<BatchCreateResult> {
   return safeCall(
-    () => doRequest<User[]>('/users/batch', {
+    () => doRequest<BatchCreateResult>('/users/batch', {
       method: 'POST',
       body: JSON.stringify({ users })
     }),
@@ -741,7 +741,12 @@ export async function getUserStats(): Promise<UserStats> {
   )
 }
 export const getUserList = getUsers
-export type BatchCreateResult = User[]
+export interface BatchCreateResult {
+  created: User[]
+  errors: { index: number; error: string }[]
+  successCount: number
+  errorCount: number
+}
 
 // ================== 头像 ==================
 
@@ -1242,6 +1247,14 @@ export function getRecruitment(roundId: string): Promise<RecruitmentState> {
 
 export function updateRecruitment(roundId: string, action: RecruitmentAction): Promise<RecruitmentState> {
   return doRequest('/teams/recruitment', { method: 'POST', body: JSON.stringify({ roundId, ...action }) })
+}
+
+export function getRecruitmentChat(roundId: string): Promise<RecruitmentChat> {
+  return doRequest(`/teams/recruitment/chat?roundId=${encodeURIComponent(roundId)}`)
+}
+
+export function sendRecruitmentMessage(roundId: string, recipientId: string, text: string): Promise<RecruitmentChat> {
+  return doRequest('/teams/recruitment/chat', { method: 'POST', body: JSON.stringify({ roundId, recipientId, text }) })
 }
 
 // 一键按分组模式自动组队（随机 / 实力均衡 / 队长蛇形）
@@ -2699,6 +2712,21 @@ export async function getLogsPaged(params: { page: number; pageSize: number; key
   if (params.keyword) query.set('keyword', params.keyword)
   const res = await doRequest<any>(`/logs?${query.toString()}`)
   return { list: res?.list || [], total: res?.total || 0 }
+}
+
+export function getAccessAudit(params: { page: number; pageSize: number; keyword: string; category: string; result: string }) {
+  const query = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) })
+  if (params.keyword) query.set('keyword', params.keyword)
+  if (params.category) query.set('category', params.category)
+  if (params.result) query.set('result', params.result)
+  return doRequest<{ list: AccessAuditEntry[]; total: number }>(`/logs/access?${query}`)
+}
+
+export async function recordPageVisit(path: string) {
+  if (getToken()?.startsWith('mock-token-')) return
+  await doRequest('/logs/page-visit', {
+    method: 'POST', body: JSON.stringify({ path: path.replace(/\/+$/, '') }), keepalive: true
+  })
 }
 
 export async function addLogAPI(log: Omit<OperationLog, 'id' | 'createdAt'>): Promise<void> {

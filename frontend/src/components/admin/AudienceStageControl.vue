@@ -1,145 +1,188 @@
 <template>
   <div class="stage-control">
     <RoundSections v-if="stageSections.length > 1" :model-value="stage?.id ?? 'new'"
-      :sections="stageSections" label="舞台场次" @update:model-value="selectedId = $event" />
-    <AudienceStageBoard v-if="stage" :state="stage" :round-id="roundId" :theme="themeDraft">
-      <t-button v-if="isCurrent && nextPlayer && !released" theme="primary" :loading="busy"
-        :disabled="disabled || draft.length <= revealedCount" @click="publishNext">
-        揭晓 {{ draft[revealedCount]?.playerName ?? nextPlayer.playerName }}
-      </t-button>
-      <t-button v-if="isCurrent && !released && revealedCount > 0" variant="outline" :disabled="busy || disabled"
-        @click="resetOpen = true">
-        重新揭晓
-      </t-button>
-    </AudienceStageBoard>
+      :sections="stageSections" label="舞台场次" @update:model-value="selectStage" />
+    <ol v-if="canOperate && (!stage || isCurrent)" class="stage-steps" aria-label="舞台控制步骤">
+      <li v-for="(item, index) in steps" :key="item.key" :aria-current="activeStep === item.key ? 'step' : undefined"
+        :class="{ 'step-done': activeStepIndex > index }">
+        <span>{{ index + 1 }}</span><strong>{{ item.label }}</strong>
+      </li>
+    </ol>
 
-    <template v-if="!released && (!stage || (isCurrent && nextPlayer))">
-      <p v-if="!publishAllowed" class="stage-note">公布公演总榜后即可开启舞台。</p>
-      <t-loading v-else-if="loading" text="正在读取上台名单…" />
-      <template v-else-if="candidates.length">
-        <div class="stage-config">
-          <label v-if="!stage" class="stage-title-field">
-            舞台名称
-            <input v-model="title" maxlength="80" :placeholder="defaultTitle" :disabled="busy" />
+    <section v-if="activeStep === 'cast'" class="stage-content" aria-labelledby="cast-title">
+      <div class="stage-heading">
+        <div><h3 id="cast-title" ref="stepHeading" tabindex="-1">上台名单</h3><p>已选 {{ draft.length }} 人 · 本场可选 {{ availableCandidates.length }} 人</p></div>
+        <label v-if="!stage" class="stage-field">
+          舞台名称 <input v-model="title" maxlength="80" :placeholder="defaultTitle" :disabled="busy" />
+        </label>
+      </div>
+      <t-loading v-if="loading" text="正在读取上台名单…" />
+      <fieldset v-else class="stage-cast" :disabled="busy">
+        <legend class="sr-only">选择上台选手</legend>
+        <div class="stage-bulk">
+          <t-button theme="primary" variant="outline" :disabled="busy || !hasUnselected"
+            @click="selectAll">全选所有人</t-button>
+          <t-button variant="text" :disabled="busy || draft.length <= revealedCount" @click="clearSelection">
+            {{ stage ? '清除待揭晓选手' : '清空已选' }}
+          </t-button>
+          <span v-if="unavailableCount">{{ unavailableCount }} 人已在其他场次或锁定为整团上台</span>
+        </div>
+        <div class="stage-filters">
+          <label class="stage-field">
+            搜索姓名 <input v-model="search" type="search" placeholder="输入选手姓名" />
           </label>
-          <fieldset v-if="!stage?.ruleTeamId" class="stage-cast" :disabled="busy || disabled">
-            <legend>上台选手 · 已选 {{ draft.length }} 人</legend>
-            <div class="stage-cast-actions">
-              <label>
-                搜索选手
-                <input v-model="search" type="search" placeholder="输入姓名" />
-              </label>
-              <label>
-                按团筛选
-                <select v-model="teamFilter">
-                  <option value="">全部选手</option>
-                  <option v-for="[key, label] in teams" :key="key" :value="key">{{ label }}</option>
-                </select>
-              </label>
-              <t-button v-if="teamFilter" size="small" variant="outline" :disabled="!groupHasUnselected"
-                @click="addTeam">整团加入</t-button>
-              <t-button v-if="teamFilter" size="small" variant="text" :disabled="!groupHasRemovable"
-                @click="removeTeam">移除该团待揭晓选手</t-button>
-              <t-button size="small" variant="text" @click="refresh">刷新名单</t-button>
-            </div>
-            <div class="stage-cast-list">
-              <label v-for="player in visibleCandidates" :key="player.playerId">
-                <input type="checkbox" :checked="selectedPlayers.has(player.playerId)"
-                  :disabled="lockedPlayers.has(player.playerId)" @change="togglePlayer(player)" />
-                <span>{{ player.playerName }}<small>{{ player.teamName || '未组队' }}</small></span>
-              </label>
-            </div>
-          </fieldset>
-          <p v-if="!draft.length" class="stage-note">勾选选手后可设置揭晓顺序与结果。</p>
+          <label class="stage-field">
+            按团筛选
+            <select v-model="teamFilter">
+              <option value="">全部团</option>
+              <option v-for="[key, label] in teams" :key="key" :value="key">{{ label }}</option>
+            </select>
+          </label>
+          <t-button v-if="teamFilter" size="small" variant="outline" :disabled="busy || !groupHasUnselected"
+            @click="addTeam">全选该团</t-button>
+          <t-button v-if="teamFilter" size="small" variant="text" :disabled="busy || !groupHasRemovable"
+            @click="removeTeam">移除该团</t-button>
+          <t-button size="small" variant="text" :disabled="busy" @click="refresh">刷新名单</t-button>
         </div>
-        <AudienceStageBoard v-if="!stage && draft.length" :state="preview" :round-id="roundId" preview :theme="themeDraft" />
-        <div v-if="draft.length" class="stage-config">
-          <div class="stage-config-head">
-            <div class="stage-config-title">
-              <h3>揭晓顺序与结果</h3>
-              <t-button size="small" variant="outline"
-                :disabled="busy || !rankings.length || revealedCount >= draft.length"
-                @click="sortByPopularity">
-                按本轮喜爱度从高到低排序
-              </t-button>
-            </div>
-            <p>{{ stage?.ruleTeamId ? '整团已上台。可拖动或用按钮调整待揭晓顺序，结果按赛制锁定。' : '拖动选手或用按钮调整顺序。也可以直接把选手排到下一位。' }}</p>
-            <div class="stage-theme">
-              <label v-for="field in themeFields" :key="field.key" class="stage-theme-field">
-                <input type="color" :value="themeDraft[field.key]" :disabled="disabled || busy"
-                  @input="setThemeColor(field.key, $event)" />
-                <span>{{ field.label }}</span>
-              </label>
-              <t-button size="small" variant="outline" :disabled="disabled || busy || !themeDirty"
-                @click="saveTheme">
-                保存配色
-              </t-button>
-              <t-button size="small" variant="text" :disabled="disabled || busy" @click="resetTheme">
-                恢复默认
-              </t-button>
-            </div>
-          </div>
-          <ol class="stage-order">
-            <li v-for="(entry, index) in draft" :key="entry.playerId" class="stage-order-row"
-              :draggable="!busy && !disabled && index >= revealedCount"
-              @dragstart="startDrag($event, index)" @dragover.prevent @drop.prevent="dropAt(index)" @dragend="dragIndex = null"
-              :class="{ 'is-revealed': index < revealedCount, 'is-next': stage && index === revealedCount }">
-              <span class="stage-order-index">{{ index + 1 }}</span>
-              <span class="stage-order-name">
-                {{ entry.playerName }}
-                <t-tag v-if="index < revealedCount" size="small" theme="success" variant="light">已揭晓</t-tag>
-                <t-tag v-else-if="stage && index === revealedCount" size="small" theme="warning" variant="light">下一位</t-tag>
-              </span>
-              <t-radio-group v-model="entry.outcome" size="small" :disabled="busy || disabled || !!stage?.ruleTeamId || index < revealedCount">
-                <t-radio-button value="safe">安全</t-radio-button>
-                <t-radio-button value="danger">危险</t-radio-button>
-                <t-radio-button value="farewell">暂别</t-radio-button>
-              </t-radio-group>
-              <span v-if="index >= revealedCount" class="stage-order-move">
-                <t-button v-if="index > revealedCount" size="small" variant="text" :disabled="busy || disabled"
-                  @click="move(index, revealedCount - index)">排下一位</t-button>
-                <t-button size="small" variant="text" :disabled="busy || disabled || index <= revealedCount"
-                  @click="move(index, -1)">上移</t-button>
-                <t-button size="small" variant="text" :disabled="busy || disabled || index >= draft.length - 1"
-                  @click="move(index, 1)">下移</t-button>
-              </span>
-            </li>
-          </ol>
-          <div class="stage-config-actions">
-            <t-button v-if="!stage" theme="primary" :disabled="disabled || busy" @click="confirmOpen = true">
-              开启舞台揭晓
-            </t-button>
-            <template v-else>
-              <t-button theme="primary" :disabled="disabled || busy || !dirty" @click="saveOrder">
-                保存名单、顺序与结果
-              </t-button>
-              <span class="stage-order-note">已揭晓的选手不能移动或修改。</span>
-            </template>
-          </div>
+        <div v-if="visibleCandidates.length" class="stage-cast-list">
+          <label v-for="player in visibleCandidates" :key="player.playerId"
+            :class="{ 'cast-selected': selectedPlayers.has(player.playerId) }">
+            <input type="checkbox" :checked="selectedPlayers.has(player.playerId)"
+              :disabled="lockedPlayers.has(player.playerId)" @change="togglePlayer(player)" />
+            <span>{{ player.playerName }}<small>{{ lockedPlayers.has(player.playerId) ? '已揭晓' : player.teamName || '未组队' }}</small></span>
+          </label>
         </div>
-      </template>
-      <template v-else>
-        <p v-if="!error">本轮暂无可选的上台选手。</p>
-        <t-button v-if="publishAllowed" variant="outline" @click="refresh">刷新名单</t-button>
-      </template>
-    </template>
-    <p v-if="error" class="stage-error" role="alert">{{ error }}</p>
+        <p v-else role="status">{{ availableCandidates.length ? '没有符合当前筛选的选手。' : '本场暂无可选的上台选手。' }}</p>
+      </fieldset>
+    </section>
 
-    <t-dialog v-model:visible="confirmOpen" header="开启舞台揭晓"
-      :confirm-btn="{ content: '开启舞台', loading: busy, disabled }" @confirm="open">
-      <p>「{{ title.trim() || defaultTitle }}」会先显示 {{ draft.length }} 张背面卡片，再按设定顺序逐位揭晓。</p>
-      <p>确认舞台结果时，「安全」直接晋级，「危险」进入可选 PK 的队列，「暂别舞台」计入本轮淘汰。</p>
-    </t-dialog>
+    <section v-else-if="activeStep === 'order'" class="stage-content" aria-labelledby="order-title">
+      <div class="stage-heading">
+        <div>
+          <h3 id="order-title" ref="stepHeading" tabindex="-1">揭晓顺序与结果</h3>
+          <p>{{ stage?.ruleTeamId ? '团员和结果已由赛制锁定，可调整待揭晓顺序。' : '按列表从上到下揭晓。可拖动调序，也可用每行的排序按钮。' }}</p>
+        </div>
+        <t-button size="small" variant="outline" :disabled="busy || !rankings.length || draft.length - revealedCount < 2"
+          @click="sortByPopularity">按喜爱度从高到低排</t-button>
+      </div>
+      <ol class="stage-order">
+        <li v-for="(entry, index) in draft" :key="entry.playerId" class="stage-order-row"
+          :draggable="!busy && index >= revealedCount"
+          @dragstart="startDrag($event, index)" @dragover.prevent @drop.prevent="dropAt(index)" @dragend="dragIndex = null"
+          :class="{ 'is-revealed': index < revealedCount }">
+          <span class="stage-order-index">{{ index + 1 }}</span>
+          <span class="stage-order-name">
+            {{ entry.playerName }}
+            <t-tag v-if="index < revealedCount" size="small" theme="success" variant="light">已揭晓</t-tag>
+          </span>
+          <span v-if="stage?.ruleTeamId || index < revealedCount" :data-outcome="entry.outcome" class="outcome-label">
+            {{ outcomeLabels[entry.outcome] }}
+          </span>
+          <t-radio-group v-else v-model="entry.outcome" size="small" :disabled="busy" :aria-label="entry.playerName + '的结果'">
+            <t-radio-button value="safe">安全</t-radio-button>
+            <t-radio-button value="danger">危险</t-radio-button>
+            <t-radio-button value="farewell">暂别</t-radio-button>
+          </t-radio-group>
+          <span v-if="index >= revealedCount" class="stage-order-move">
+            <t-button v-if="index > revealedCount" size="small" variant="text" :disabled="busy"
+              @click="move(index, revealedCount - index)">{{ stage ? '排下一位' : '置顶' }}</t-button>
+            <t-button size="small" variant="text" :disabled="busy || index <= revealedCount"
+              :aria-label="'上移 ' + entry.playerName" @click="move(index, -1)">上移</t-button>
+            <t-button size="small" variant="text" :disabled="busy || index >= draft.length - 1"
+              :aria-label="'下移 ' + entry.playerName" @click="move(index, 1)">下移</t-button>
+          </span>
+        </li>
+      </ol>
+    </section>
+
+    <section v-else-if="activeStep === 'review'" class="stage-content" aria-labelledby="review-title">
+      <div class="stage-heading">
+        <div>
+          <h3 id="review-title" ref="stepHeading" tabindex="-1">{{ stage ? '核对调整' : '开场核对' }}</h3>
+          <p>{{ stage?.title || title.trim() || defaultTitle }} · 共 {{ draft.length }} 人</p>
+        </div>
+        <div class="outcome-counts">
+          <span v-for="item in outcomeCounts" :key="item.key" :data-outcome="item.key" class="outcome-label">
+            {{ item.label }} {{ item.count }}
+          </span>
+        </div>
+      </div>
+      <ol class="stage-review-list" aria-label="本场揭晓顺序">
+        <li v-for="(entry, index) in draft" :key="entry.playerId">
+          <span>{{ index + 1 }}. {{ entry.playerName }}</span>
+          <span :data-outcome="entry.outcome" class="outcome-label">{{ outcomeLabels[entry.outcome] }}</span>
+        </li>
+      </ol>
+      <p v-if="!stage" class="stage-note">开启后，选手端会立即看到本场舞台。</p>
+      <p v-else-if="draft.length === revealedCount" class="stage-note">待揭晓名单已清空，保存后本场结束。</p>
+      <details class="stage-settings">
+        <summary>大屏预览与配色</summary>
+        <div class="stage-theme">
+          <label v-for="field in themeFields" :key="field.key">
+            <input type="color" :value="themeDraft[field.key]" :disabled="busy" @input="setThemeColor(field.key, $event)" />
+            {{ field.label }}
+          </label>
+          <t-button size="small" variant="text" :disabled="busy" @click="resetTheme">恢复默认配色</t-button>
+        </div>
+        <AudienceStageBoard :state="preview" :round-id="roundId" preview :theme="themeDraft" />
+      </details>
+    </section>
+
+    <section v-else-if="stage" class="stage-content" aria-label="现场揭晓">
+      <AudienceStageBoard :key="stage.id" :state="stage" :round-id="roundId" :theme="themeSource">
+        <template #fullscreen-controls>
+          <t-button v-if="canOperate && isCurrent && nextPlayer" theme="primary" :loading="busy"
+            @click="publishNext">揭晓 {{ nextPlayer.playerName }}</t-button>
+        </template>
+      </AudienceStageBoard>
+    </section>
+    <p v-else-if="!publishAllowed" class="stage-note">开启本轮舞台后可安排上台名单。</p>
+    <p v-else class="stage-note">当前可查看已开放的舞台。</p>
+
+    <p v-if="error" class="stage-error" role="alert">{{ error }}</p>
+    <footer v-if="canOperate && (!stage || isCurrent)" class="stage-actions" aria-label="当前步骤操作">
+      <div class="stage-action-summary" aria-live="polite">
+        <template v-if="activeStep === 'live' && nextPlayer">
+          <strong>下一位 · {{ nextPlayer.playerName }}</strong>
+          <span v-if="nextPlayer.outcome">{{ outcomeLabels[nextPlayer.outcome] }}</span>
+        </template>
+        <strong v-else-if="activeStep === 'live'">本场揭晓完成</strong>
+        <strong v-else>本场已选 {{ draft.length }} 人</strong>
+      </div>
+      <div class="stage-action-buttons">
+        <t-button v-if="activeStep === 'cast' && stage" variant="text" :disabled="busy" @click="cancelEdit">取消调整</t-button>
+        <t-button v-if="activeStep === 'order' || activeStep === 'review'" variant="outline" :disabled="busy" @click="goBack">
+          {{ activeStep === 'order' && stage?.ruleTeamId ? '取消调整' : '上一步' }}
+        </t-button>
+        <t-button v-if="activeStep === 'cast'" theme="primary" :disabled="busy || !draft.length"
+          @click="goToStep('order')">下一步 · 排顺序</t-button>
+        <t-button v-else-if="activeStep === 'order'" theme="primary" :disabled="busy || !draft.length"
+          @click="goToStep('review')">下一步 · 核对</t-button>
+        <t-button v-else-if="activeStep === 'review'" theme="primary" :loading="busy" :disabled="!draft.length"
+          @click="commitReview">{{ stage ? '保存并回到现场' : '开启舞台揭晓' }}</t-button>
+        <template v-else>
+          <t-button v-if="nextPlayer" variant="outline" :disabled="busy" @click="goToStep(stage?.ruleTeamId ? 'order' : 'cast')">
+            调整待揭晓
+          </t-button>
+          <t-button v-if="revealedCount > 0" variant="text" :disabled="busy" @click="resetOpen = true">重新揭晓</t-button>
+          <t-button v-if="nextPlayer" theme="primary" :loading="busy" @click="publishNext">揭晓 {{ nextPlayer.playerName }}</t-button>
+          <template v-else>
+            <t-button variant="outline" :disabled="busy" @click="selectStage('new')">准备下一场</t-button>
+            <t-button theme="primary" :disabled="busy" @click="emit('reviewResults')">前往淘汰确认</t-button>
+          </template>
+        </template>
+      </div>
+    </footer>
+
     <t-dialog v-model:visible="resetOpen" header="重新揭晓"
       :confirm-btn="{ content: '重新揭晓', theme: 'warning', loading: busy }" @confirm="resetReveal">
-      <p>所有卡片会翻回背面，揭晓进度从头开始。</p>
-      <p>已设置的揭晓顺序、安全/危险/暂别结果和舞台配色都会保留。</p>
+      <p>本场结果将从第一位重新揭晓。当前名单、顺序和结果设置都会保留。</p>
     </t-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import AudienceStageBoard from '../common/AudienceStageBoard.vue'
 import RoundSections from '../common/RoundSections.vue'
@@ -152,11 +195,11 @@ import type {
   AudienceVoteRankingItem
 } from '../../types/performance'
 
-type StageOutcome = AudienceStageOutcome
+type StageStep = 'cast' | 'order' | 'review' | 'live'
 interface DraftEntry {
   playerId: string
   playerName: string
-  outcome: StageOutcome
+  outcome: AudienceStageOutcome
 }
 
 const props = defineProps<{
@@ -169,15 +212,24 @@ const props = defineProps<{
   disabled: boolean
   reservedIds?: string[]
 }>()
-const emit = defineEmits<{ update: [state: AudienceRevealState]; refresh: [] }>()
+const emit = defineEmits<{ update: [state: AudienceRevealState]; refresh: []; reviewResults: [] }>()
+const steps: { key: StageStep; label: string }[] = [
+  { key: 'cast', label: '选名单' },
+  { key: 'order', label: '排序与结果' },
+  { key: 'review', label: '核对' },
+  { key: 'live', label: '现场揭晓' }
+]
+const outcomeLabels: Record<AudienceStageOutcome, string> = { safe: '安全', danger: '危险', farewell: '暂别舞台' }
+const step = ref<StageStep>('cast')
+const stepHeading = ref<HTMLHeadingElement | null>(null)
 const selectedId = ref<string | null>(null)
 const title = ref('')
 const teamFilter = ref('')
 const search = ref('')
 const dragIndex = ref<number | null>(null)
 const candidates = ref<AudienceStageCandidate[]>([])
-const draft = ref<DraftEntry[]>([])
-const confirmOpen = ref(false)
+const newDraft = ref<DraftEntry[]>([])
+const stageDraft = ref<DraftEntry[]>([])
 const resetOpen = ref(false)
 const busy = ref(false)
 const loading = ref(false)
@@ -193,13 +245,24 @@ const stage = computed(() => selectedId.value === 'new' && !latestLive.value
   : props.stages.find(item => item.id === selectedId.value) ?? latestStage.value)
 const stageSections = computed(() => [
   ...props.stages.map(item => ({ key: item.id, label: item.title })),
-  ...(!props.released && !latestLive.value ? [{ key: 'new', label: '新增舞台' }] : [])
+  ...(!props.released && !latestLive.value && props.publishAllowed ? [{ key: 'new', label: '新场草稿' }] : [])
 ])
 const isCurrent = computed(() => stage.value?.id === latestStage.value?.id)
+const canOperate = computed(() => props.publishAllowed && !props.released && !props.disabled)
 const nextStageId = computed(() => `stage-${props.stages.length + 1}`)
 const defaultTitle = computed(() => `第 ${props.stages.length + 1} 场`)
 const revealedCount = computed(() => stage.value?.revealedCount ?? 0)
 const nextPlayer = computed(() => stage.value?.players[revealedCount.value])
+const activeStep = computed<StageStep>(() =>
+  !canOperate.value || (stage.value && (!isCurrent.value || !nextPlayer.value)) ? 'live' : step.value)
+const activeStepIndex = computed(() => steps.findIndex(item => item.key === activeStep.value))
+const draft = computed({
+  get: () => (stage.value ? stageDraft.value : newDraft.value),
+  set: (entries: DraftEntry[]) => {
+    if (stage.value) stageDraft.value = entries
+    else newDraft.value = entries
+  }
+})
 const selectedPlayers = computed(() => new Set(draft.value.map(entry => entry.playerId)))
 const lockedPlayers = computed(() => new Set(stage.value?.players.slice(0, revealedCount.value).map(player => player.playerId)))
 const teamKey = (player: AudienceStageCandidate) => player.teamId ? `team:${player.teamId}` : 'ungrouped'
@@ -207,24 +270,32 @@ const teams = computed(() => [...new Map(candidates.value.map(player => [
   teamKey(player), player.teamName || (player.teamId ? '未命名队伍' : '未组队')
 ])).entries()].sort((left, right) => left[1].localeCompare(right[1], 'zh-CN')))
 const unavailablePlayers = computed(() => new Set([
-  ...props.reservedIds ?? [],
+  ...(props.reservedIds ?? []),
   ...props.stages.filter(item => item.id !== stage.value?.id).flatMap(item =>
     item.players.flatMap(player => player.playerId ? [player.playerId] : []))
 ]))
-const groupCandidates = computed(() => candidates.value.filter(player => (!teamFilter.value || teamKey(player) === teamFilter.value) &&
-  (!unavailablePlayers.value.has(player.playerId) || selectedPlayers.value.has(player.playerId))))
+const availableCandidates = computed(() => candidates.value.filter(player =>
+  !unavailablePlayers.value.has(player.playerId) || lockedPlayers.value.has(player.playerId)))
+const unavailableCount = computed(() => candidates.value.length - availableCandidates.value.length)
+const hasUnselected = computed(() => availableCandidates.value.some(player => !selectedPlayers.value.has(player.playerId)))
+const groupCandidates = computed(() => availableCandidates.value.filter(player => !teamFilter.value || teamKey(player) === teamFilter.value))
 const visibleCandidates = computed(() => groupCandidates.value.filter(player => player.playerName.includes(search.value.trim())))
 const groupHasUnselected = computed(() => groupCandidates.value.some(player => !selectedPlayers.value.has(player.playerId)))
 const groupHasRemovable = computed(() => groupCandidates.value.some(player =>
   selectedPlayers.value.has(player.playerId) && !lockedPlayers.value.has(player.playerId)))
 const preview = computed<AudienceStageState>(() => ({
-  id: nextStageId.value,
-  title: title.value.trim() || defaultTitle.value,
-  revealedCount: 0,
-  players: draft.value.map(entry => ({
-    playerId: entry.playerId, playerName: entry.playerName, portraitVersion: null
+  id: stage.value?.id ?? nextStageId.value,
+  title: stage.value?.title ?? (title.value.trim() || defaultTitle.value),
+  revealedCount: revealedCount.value,
+  showCast: stage.value?.showCast,
+  players: draft.value.map((entry, index) => ({
+    playerId: entry.playerId, playerName: entry.playerName, portraitVersion: null,
+    outcome: index < revealedCount.value ? entry.outcome : undefined
   }))
 }))
+const outcomeCounts = computed(() => themeFields.filter(field => field.key !== 'background').map(field => ({
+  ...field, count: draft.value.filter(entry => entry.outcome === field.key).length
+})))
 const stageSignature = computed(() => stage.value
   ? JSON.stringify([stage.value.id, stage.value.revealedCount, stage.value.players.map(player => [player.playerId, player.outcome])])
   : '')
@@ -256,7 +327,7 @@ watch(themeSignature, () => {
 }, { immediate: true })
 
 function applyStage(stage: AudienceStageState) {
-  draft.value = stage.players.map(player => ({
+  stageDraft.value = stage.players.map(player => ({
     playerId: player.playerId || '',
     playerName: player.playerName || '未命名选手',
     outcome: player.outcome ?? 'safe'
@@ -264,15 +335,43 @@ function applyStage(stage: AudienceStageState) {
 }
 
 watch(stageSignature, () => {
-  if (stage.value) {
-    applyStage(stage.value)
-  } else {
-    draft.value = []
-    title.value = ''
-    teamFilter.value = ''
-    search.value = ''
-  }
+  if (stage.value) applyStage(stage.value)
 }, { immediate: true })
+
+watch(() => stage.value?.id, id => {
+  step.value = id ? 'live' : 'cast'
+  teamFilter.value = ''
+  search.value = ''
+  error.value = ''
+}, { immediate: true })
+
+watch(unavailablePlayers, ids => {
+  newDraft.value = newDraft.value.filter(entry => !ids.has(entry.playerId))
+})
+
+async function goToStep(next: StageStep) {
+  step.value = next
+  await nextTick()
+  stepHeading.value?.focus()
+}
+
+function selectStage(id: string) {
+  if (busy.value) return
+  selectedId.value = id
+}
+
+function cancelEdit() {
+  if (!stage.value) return
+  applyStage(stage.value)
+  themeDraft.value = { ...themeSource.value }
+  void goToStep('live')
+}
+
+function goBack() {
+  if (activeStep.value === 'review') void goToStep('order')
+  else if (stage.value?.ruleTeamId) cancelEdit()
+  else void goToStep('cast')
+}
 
 async function refresh() {
   const sequence = ++request
@@ -294,6 +393,16 @@ async function refresh() {
 function addPlayers(players: AudienceStageCandidate[]) {
   draft.value = draft.value.concat(players.filter(player => !selectedPlayers.value.has(player.playerId))
     .map(({ playerId, playerName }) => ({ playerId, playerName, outcome: 'safe' as const })))
+}
+
+function selectAll() {
+  addPlayers(availableCandidates.value)
+  teamFilter.value = ''
+  search.value = ''
+}
+
+function clearSelection() {
+  draft.value = draft.value.slice(0, revealedCount.value)
 }
 
 function togglePlayer(player: AudienceStageCandidate) {
@@ -323,23 +432,27 @@ function stageEntries() {
 }
 
 async function run(operation: Parameters<typeof runAudienceStage>[2], stageId: string) {
-  if (busy.value) return
+  if (busy.value) return false
   busy.value = true
   error.value = ''
   try {
     const state = await runAudienceStage(props.roundId, stageId, operation)
-    if (operation.action === 'open') selectedId.value = stageId
+    if (operation.action === 'open') {
+      selectedId.value = stageId
+      newDraft.value = []
+      title.value = ''
+    }
     emit('update', state)
-    confirmOpen.value = false
     resetOpen.value = false
     if (operation.action === 'configure') MessagePlugin.success('舞台名单与揭晓设置已保存')
     if (operation.action === 'reset') MessagePlugin.success('已重置揭晓进度')
+    return true
   } catch (reason) {
-    confirmOpen.value = false
     resetOpen.value = false
     emit('refresh')
     if (operation.action === 'open') await refresh()
     error.value = reason instanceof Error ? reason.message : '舞台揭晓失败'
+    return false
   } finally {
     busy.value = false
   }
@@ -368,11 +481,6 @@ async function persistTheme() {
   } finally {
     busy.value = false
   }
-}
-
-async function saveTheme() {
-  if (busy.value || !themeDirty.value) return
-  if (await persistTheme()) MessagePlugin.success('舞台配色已保存')
 }
 
 function move(index: number, delta: number) {
@@ -415,27 +523,28 @@ function sortByPopularity() {
   draft.value = [...revealed, ...rest]
 }
 
-async function open() {
-  if (props.disabled || stage.value || latestLive.value || !draft.value.length) return
+async function commitReview() {
+  if (!canOperate.value || busy.value || !draft.value.length) return
+  const current = stage.value
+  const players = stageEntries()
   if (!await persistTheme()) return
-  await run({ action: 'open', title: title.value, players: stageEntries() }, nextStageId.value)
-}
-
-function saveOrder() {
-  if (!stage.value || !isCurrent.value || !dirty.value || props.disabled) return
-  void run({ action: 'configure', players: stageEntries() }, stage.value.id)
+  if (current) {
+    if (!isCurrent.value) return
+    if (!dirty.value || await run({ action: 'configure', players }, current.id)) await goToStep('live')
+  } else if (!latestLive.value) {
+    await run({ action: 'open', title: title.value, players }, nextStageId.value)
+  }
 }
 
 function resetReveal() {
-  if (!stage.value || !isCurrent.value || stage.value.revealedCount === 0 || props.released) return
+  if (!canOperate.value || !stage.value || !isCurrent.value || stage.value.revealedCount === 0) return
   void run({ action: 'reset' }, stage.value.id)
 }
 
 async function publishNext() {
   const current = stage.value
-  if (!current || !isCurrent.value || !nextPlayer.value || busy.value || props.disabled || draft.value.length <= revealedCount.value) return
-  if (!await persistTheme()) return
-  await run({ action: 'next', index: current.revealedCount, players: dirty.value ? stageEntries() : undefined }, current.id)
+  if (!current || !isCurrent.value || !nextPlayer.value || busy.value || !canOperate.value) return
+  await run({ action: 'next', index: current.revealedCount }, current.id)
 }
 
 watch(() => props.publishAllowed, refresh, { immediate: true })
@@ -443,28 +552,113 @@ useSfRefresh(refresh, /\/audience-vote\/generate(?:\/|\?|$)/)
 </script>
 
 <style scoped>
-.stage-control { display: grid; min-width: 0; gap: 12px; }
+.stage-control { display: grid; min-width: 0; gap: 16px; }
 .stage-note { margin: 0; }
-.stage-config { max-width: 720px; padding-block: 4px; }
-.stage-title-field, .stage-cast-actions label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.stage-title-field input, .stage-cast select {
-  padding: 6px 8px;
-  background: var(--td-bg-color-container);
+.stage-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  list-style: none;
+  margin: 0;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+.stage-steps li {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 7px;
+  padding: 8px 4px;
+  border-radius: 6px;
+  color: var(--ink-muted);
+  font-size: .85rem;
+}
+.stage-steps li span {
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.stage-steps li[aria-current='step'] {
+  background: var(--td-brand-color-light);
+  color: var(--td-brand-color-active);
+}
+.stage-steps li[aria-current='step'] span { background: var(--td-brand-color); color: var(--td-font-white-1); }
+.stage-steps .step-done { color: var(--ink); }
+.stage-content {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+  min-height: clamp(260px, 43dvh, 360px);
+}
+.stage-heading, .stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.stage-heading h3 { margin: 0; }
+.stage-heading p { margin: 4px 0 0; font-size: .88rem; }
+.stage-field { display: grid; gap: 4px; font-size: .85rem; }
+.stage-field input, .stage-field select {
+  max-width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
+  background: var(--surface);
   color: inherit;
-  border: 1px solid var(--td-component-stroke);
+  border: 1px solid var(--line);
   border-radius: 6px;
 }
-.stage-cast { min-width: 0; margin: 8px 0; padding: 10px; border: 1px solid var(--td-component-stroke); border-radius: 8px; }
-.stage-cast-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
-.stage-cast-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 6px; max-height: 220px; overflow-y: auto; }
-.stage-cast-list label { display: flex; align-items: center; gap: 8px; padding: 4px; cursor: pointer; }
-.stage-cast-list small { display: block; color: var(--td-text-color-secondary); }
-.stage-config-head h3 { margin: 0; font-size: 15px; }
-.stage-config-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.stage-config-head p { margin: 6px 0 12px; color: var(--td-text-color-secondary); font-size: 13px; }
-.stage-theme { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
-.stage-theme-field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
-.stage-theme-field input[type='color'] {
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.stage-cast { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.stage-bulk, .stage-filters, .stage-theme, .stage-action-buttons, .outcome-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.stage-bulk {
+  background: var(--surface-muted);
+  padding: 9px;
+  border-radius: 8px;
+}
+.stage-bulk span { color: var(--ink-muted); font-size: .82rem; }
+.stage-filters { align-items: end; }
+.stage-cast-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
+  gap: 6px;
+  max-height: 340px;
+  overflow: auto;
+  padding: 2px;
+}
+.stage-cast-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.stage-cast-list .cast-selected { border-color: var(--td-brand-color-focus); background: var(--td-brand-color-light); }
+.stage-cast-list small { display: block; color: var(--ink-muted); }
+.stage-settings { padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.stage-settings summary { cursor: pointer; }
+.stage-theme { margin-block: 12px; }
+.stage-theme label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.stage-theme input[type='color'] {
   width: 34px;
   height: 26px;
   padding: 0;
@@ -473,7 +667,7 @@ useSfRefresh(refresh, /\/audience-vote\/generate(?:\/|\?|$)/)
   background: none;
   cursor: pointer;
 }
-.stage-order {
+.stage-order, .stage-review-list {
   display: grid;
   gap: 6px;
   margin: 0;
@@ -482,7 +676,7 @@ useSfRefresh(refresh, /\/audience-vote\/generate(?:\/|\?|$)/)
   max-height: 420px;
   overflow-y: auto;
 }
-.stage-order-row {
+.stage-order-row, .stage-review-list li {
   display: grid;
   grid-template-columns: 28px minmax(80px, 1fr) auto auto;
   align-items: center;
@@ -492,8 +686,8 @@ useSfRefresh(refresh, /\/audience-vote\/generate(?:\/|\?|$)/)
   border-radius: 8px;
   background: var(--td-bg-color-container);
 }
-.stage-order-row.is-revealed { opacity: .62; }
-.stage-order-row.is-next { border-color: var(--td-warning-color); box-shadow: 0 0 0 1px var(--td-warning-color); }
+.stage-order-row[draggable='true'] { cursor: grab; }
+.stage-order-row.is-revealed { background: var(--surface-muted); }
 .stage-order-index {
   display: grid;
   place-items: center;
@@ -505,8 +699,34 @@ useSfRefresh(refresh, /\/audience-vote\/generate(?:\/|\?|$)/)
   font-weight: 700;
 }
 .stage-order-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.stage-order-move { display: flex; white-space: nowrap; }
-.stage-config-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
-.stage-order-note { color: var(--td-text-color-secondary); font-size: 12px; }
+.stage-order-move { display: flex; flex-wrap: wrap; }
+.stage-review-list { max-height: 300px; }
+.stage-review-list li { grid-template-columns: minmax(0, 1fr) auto; }
+.outcome-label { width: fit-content; padding: 2px 7px; border-radius: 5px; background: var(--surface-muted); font-size: .82rem; }
+.outcome-label[data-outcome='safe'] { color: var(--td-success-color); }
+.outcome-label[data-outcome='danger'] { color: var(--td-warning-color); }
+.outcome-label[data-outcome='farewell'] { color: var(--td-error-color); }
+.stage-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--depth);
+}
+.stage-action-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .85rem; }
+.stage-action-summary span { color: var(--ink-muted); }
+.stage-action-buttons { margin-inline-start: auto; }
 .stage-error { color: var(--td-error-color); margin: 0; }
+@media (max-width: 760px) {
+  .stage-order-row { grid-template-columns: 24px minmax(80px, 1fr) auto; gap: 5px; }
+  .stage-order-move { grid-column: 2 / -1; }
+}
+@media (max-width: 480px) {
+  .stage-steps li { flex-direction: column; font-size: .75rem; }
+  .stage-order-row { grid-template-columns: 24px minmax(0, 1fr); }
+  .stage-order-row :is(.t-radio-group, .outcome-label) { grid-column: 2; }
+}
 </style>

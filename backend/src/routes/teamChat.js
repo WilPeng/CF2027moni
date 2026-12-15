@@ -3,6 +3,7 @@ const { Types: { ObjectId } } = require('mongoose')
 const { getCollection } = require('../config/db')
 const { auth, requireAdmin } = require('../middleware/auth')
 const { roundIds } = require('../services/performanceMutation')
+const { publishNotice, reportNotificationError } = require('../services/notifications')
 
 const PAGE_SIZE = 50
 const MAX_LENGTH = 1000
@@ -34,6 +35,20 @@ async function findPlayerTeam(scope, playerId) {
   return memberships.map(member => teamsById.get(member.teamId)).find(Boolean) || null
 }
 
+async function notifyTeammates(gameId, team, scope, round, senderId) {
+  const candidates = await getCollection('RoundTeamMember').distinct('playerId', { ...scope, teamId: team.id })
+  const recipients = []
+  for (const id of candidates) {
+    if (id !== senderId && (await findPlayerTeam(scope, id))?._id.equals(team._id)) recipients.push(id)
+  }
+  if (!recipients.length) return
+  await publishNotice(gameId, {
+    category: 'teamChat', title: '队内聊天室有新消息',
+    body: '打开队内聊天室查看消息。',
+    path: `/games/${gameId}/player/round/${round.index}/team?tab=chat`
+  }, { recipients })
+}
+
 function createTeamChatRouter(getRound) {
   const router = express.Router()
   router.use((req, res, next) => {
@@ -50,7 +65,7 @@ function createTeamChatRouter(getRound) {
         }
         const round = await getRound(roundId)
         if (!round) return fail(res, 404, 'ROUND_NOT_FOUND', '轮次不存在')
-        await action(req, res, { roundId: { $in: roundIds(round) } })
+        await action(req, res, { roundId: { $in: roundIds(round) } }, round)
       } catch (error) {
         console.error('Team chat request failed:', error.name)
         fail(res, 500, 'TEAM_CHAT_ERROR', '队内聊天室暂时不可用，请稍后重试')
@@ -90,7 +105,7 @@ function createTeamChatRouter(getRound) {
     res.json({ success: true, data: { room: formatRoom(team), messages: page.reverse().map(formatMessage), before: cursor } })
   }))
 
-  router.post('/messages', withRound(async (req, res, scope) => {
+  router.post('/messages', withRound(async (req, res, scope, round) => {
     if (req.user.role === 'admin') return fail(res, 403, 'TEAM_CHAT_READ_ONLY', '管理员只能查看队内聊天')
     const { teamId, content } = req.body || {}
     const trimmed = typeof content === 'string' ? content.trim() : ''
@@ -109,6 +124,7 @@ function createTeamChatRouter(getRound) {
       createdAt: new Date().toISOString()
     }
     const { insertedId } = await messages().insertOne(message)
+    void notifyTeammates(req.gameId, team, scope, round, message.senderId).catch(reportNotificationError)
     res.status(201).json({ success: true, data: formatMessage({ ...message, _id: insertedId }) })
   }))
 

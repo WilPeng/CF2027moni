@@ -45,6 +45,7 @@
       <footer v-if="!preview" class="stage-footer" aria-live="polite">
         <span>{{ latest ? latest.playerName + ' · ' + outcomeLabel(latest.outcome) : '等待公布' }}</span>
         <span>已揭晓 {{ state.revealedCount }} / {{ state.players.length }}</span>
+        <slot v-if="nativeFullscreen || viewportFullscreen" name="fullscreen-controls" />
       </footer>
     </section>
   </Teleport>

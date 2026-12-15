@@ -10,6 +10,7 @@ const { GAME_ID } = require('./config/game')
 const { initSessionIndexes } = require('./services/authSessionService')
 const { initLoginAccounts } = require('./services/loginAccountService')
 const { migrateLegacyRounds } = require('./services/roundMigration')
+const { auditHttpRequest, initAccessAuditIndexes } = require('./services/accessAudit')
 
 const app = express()
 
@@ -215,11 +216,15 @@ app.use('/api/:gameId', (req, res, next) => {
   next()
 })
 
+app.use('/api/:gameId', auditHttpRequest)
+
 // ===== 通用游戏全局实时广播：任意 /api/:gameId 写操作成功后推送 sf:update =====
 app.use('/api/:gameId', (req, res, next) => {
   if (req.method === 'GET' || req.method === 'OPTIONS') return next()
   if (/^\/login-accounts(\/|$)/.test(req.path)) return next()
   if (/^\/teams\/chat(\/|$)/.test(req.path)) return next()
+  if (/^\/notifications(\/|$)/.test(req.path)) return next()
+  if (req.path.toLowerCase().replace(/\/+$/, '') === '/logs/page-visit') return next()
   const gameId = req.params.gameId
   const fullPath = req.originalUrl || req.path
   res.on('finish', () => {
@@ -250,6 +255,7 @@ app.use('/api/:gameId/audience-vote', require('./routes/audienceVote'))
 app.use('/api/:gameId/elimination', require('./routes/elimination'))
 app.use('/api/:gameId/logs', require('./routes/logs'))
 app.use('/api/:gameId/chat', require('./routes/chat'))
+app.use('/api/:gameId/notifications', require('./routes/notifications'))
 
 app.get('/', (req, res) => {
   res.send('乘风2027运气赛 API 服务运行中')
@@ -264,7 +270,9 @@ async function start(port = Number(process.env.PORT || 3033)) {
   await initStore()
   await initData()
   await initSessionIndexes()
+  await initAccessAuditIndexes()
   await require('./routes/teamChat').initTeamChatIndexes()
+  await require('./services/notifications').initNotificationIndexes()
   await initLoginAccounts()
 
   const server = http.createServer(app)

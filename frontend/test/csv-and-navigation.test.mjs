@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parseCsv, csvInteger } from '../src/utils/csv.ts'
+import { readPlayerRosterCsv, writePlayerRosterCsv } from '../src/utils/playerRosterCsv.ts'
 import { playerStagePath } from '../src/router/playerStage.ts'
 import { latestPkRevealStage, orderedPkStages, pkStageName } from '../src/utils/pkShow.ts'
 import { compareRevealedTeamVotes, revealReelDuration, revealedVoteSortValue, voteReelCycle, voteReelCycleDuration, voteReelLanding, voteReelPhase } from '../src/utils/voteRevealTiming.ts'
@@ -70,6 +71,58 @@ test('song imports preserve multiline, quotes and zero', () => {
   assert.equal(csvInteger(rows[1][2], 30), 0)
   assert.equal(csvInteger('', 30), 30)
   assert.throws(() => parseCsv('歌名\n"未关闭'), /引号/)
+})
+
+test('player roster CSV round-trips attributes and all three kinds of login ownership', () => {
+  const accounts = [
+    { id: 'group', name: '共享账户, A', loginCode: 'shared-secret', playerIds: ['p1', 'p2'] },
+    { id: 'p3', name: '独立选手', loginCode: '0012', playerIds: ['p3'], standalone: true }
+  ]
+  const players = [
+    { id: 'p1', name: '王, "一"\n副标题', loginCode: 'old-code', attributes: { vocal: 0, dance: 27.5, charm: 999 } },
+    { id: 'p2', name: '同账户选手' },
+    { id: 'p3', name: '独立选手' },
+    { id: 'p4', name: '未绑定选手' }
+  ]
+  const source = writePlayerRosterCsv(players, accounts)
+  assert.ok(source.startsWith('\uFEFF'))
+  assert.deepEqual(parseCsv(source)[0], parseCsv(writePlayerRosterCsv())[0])
+  assert.doesNotMatch(source, /shared-secret|old-code/)
+  const { entries, errors } = readPlayerRosterCsv(source, accounts)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(entries.map(entry => entry.player.name), players.map(player => player.name))
+  assert.deepEqual(entries.map(entry => entry.account?.id), ['group', 'group', undefined, undefined])
+  assert.deepEqual(entries.map(entry => entry.player.loginCode), ['', '', '0012', ''])
+  assert.deepEqual(entries[0].player.attributes, players[0].attributes)
+})
+
+test('player roster import keeps legacy columns and rejects invalid or ambiguous assignments', () => {
+  const legacy = 'name,loginCode,role,status,vocal,dance,charm\n旧选手,0001,captain,eliminated,0,,50'
+  assert.deepEqual(readPlayerRosterCsv(legacy, []).entries[0].player, {
+    name: '旧选手', loginCode: '0001', role: 'captain', status: 'eliminated', attributes: { vocal: 0, dance: 30, charm: 50 }
+  })
+
+  const accounts = [
+    { id: 'a', name: '同名账户' },
+    { id: 'b', name: '同名账户' }
+  ]
+  const source = [
+    '姓名,登录账户,登录账户 ID,独立登录码,Vocal',
+    '选手甲,同名账户,b,,0',
+    '选手乙,同名账户,,,0',
+    '选手丙,,missing,,0',
+    '选手丁,,a,123,0',
+    '选手戊,,,,5abc'
+  ].join('\n')
+  const { entries, errors } = readPlayerRosterCsv(source, accounts)
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].account.id, 'b')
+  assert.deepEqual(errors, [
+    '第 2 条选手记录：登录账户重名，请填写登录账户 ID',
+    '第 3 条选手记录：登录账户不存在',
+    '第 4 条选手记录：登录账户与独立登录码只能填写一项',
+    '第 5 条选手记录：Vocal、Dance、Charm 必须填写有效数字'
+  ])
 })
 
 test('player stage links use the viewed round and grouping mode', () => {

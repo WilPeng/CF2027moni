@@ -16,6 +16,8 @@ function matches(row, query) {
     if (value === null) return actual == null
     if (typeof value !== 'object') return Array.isArray(actual) ? actual.includes(value) : actual === value
     if ('$gt' in value) return actual > value.$gt
+    if ('$gte' in value) return actual >= value.$gte
+    if ('$lt' in value) return actual < value.$lt
     if ('$lte' in value) return actual <= value.$lte
     if ('$in' in value) return Array.isArray(actual)
       ? actual.some(item => value.$in.includes(item)) : value.$in.includes(actual)
@@ -32,6 +34,16 @@ config.getCollection = name => ({
   find(query) {
     let selected = data[name].filter(row => matches(row, query))
     return {
+      sort(fields) {
+        selected.sort((left, right) => {
+          for (const [field, direction] of Object.entries(fields)) {
+            if (left[field] > right[field]) return direction
+            if (left[field] < right[field]) return -direction
+          }
+          return 0
+        })
+        return this
+      },
       skip(n) {
         selected = selected.slice(n)
         return this
@@ -110,9 +122,10 @@ function launch(t) {
     if (previousSecret === undefined) delete process.env.JWT_SECRET
     else process.env.JWT_SECRET = previousSecret
   })
-  return async (path, { token, method = 'GET', body } = {}) => {
+  return async (path, { token, method = 'GET', body, remoteAddress = '127.0.0.1', forwardedFor } = {}) => {
     const head = [`${method} /api/shengfeng2027${path} HTTP/1.1`, 'Host: localhost', 'Connection: close']
     if (token) head.push(`Authorization: Bearer ${token}`)
+    if (forwardedFor) head.push(`X-Forwarded-For: ${forwardedFor}`)
     const payload = body === undefined ? '' : JSON.stringify(body)
     if (body !== undefined) {
       head.push('Content-Type: application/json', `Content-Length: ${Buffer.byteLength(payload)}`)
@@ -126,6 +139,7 @@ function launch(t) {
           done()
         }
       })
+      socket.remoteAddress = remoteAddress
       const server = createServer((req, res) => {
         res.once('error', reject)
         res.once('finish', () => {
@@ -471,6 +485,65 @@ test('one login account switches independent contestant identities and remembers
   assert.equal((await request(`/login-accounts/${accountId}`, { token: admin, method: 'DELETE' })).status, 200)
   assert.equal((await request('/auth/me', { token: last })).status, 401)
   assert.equal(data.ChatMessage.length, 2)
+})
+
+test('access audit filters visits and operations without mixing accounts on a shared IP', async t => {
+  resetFixtures()
+  const previousHeader = process.env.SF_AUDIT_PROXY_IP_HEADER
+  process.env.SF_AUDIT_PROXY_IP_HEADER = 'x-forwarded-for'
+  t.after(() => {
+    if (previousHeader === undefined) delete process.env.SF_AUDIT_PROXY_IP_HEADER
+    else process.env.SF_AUDIT_PROXY_IP_HEADER = previousHeader
+  })
+
+  const request = launch(t)
+  const admin = await login(request, 'fixture-admin')
+  const created = await request('/login-accounts', {
+    token: admin, method: 'POST', body: { name: '实际玩家', loginCode: 'audit-fixture-code', playerIds: ['player'] }
+  })
+  assert.equal(created.status, 201)
+  const accountId = created.json.data.id
+  const ip = '203.0.113.21'
+  const forwardedFor = `198.51.100.40, ${ip}`
+  const visit = (path, options = {}) => request('/logs/page-visit', { method: 'POST', body: { path }, ...options })
+
+  assert.equal((await visit('/games/shengfeng2027/login', { forwardedFor })).status, 200)
+  assert.equal((await visit('/games/shengfeng2027/admin/logs', { token: admin, forwardedFor })).status, 200)
+  const loggedIn = await request('/auth/login?secret=query-value', {
+    method: 'POST', forwardedFor, body: { code: 'audit-fixture-code' }
+  })
+  assert.equal(loggedIn.status, 200)
+  const token = loggedIn.json.token
+  assert.equal((await visit('/games/shengfeng2027/player/home', { token, forwardedFor })).status, 200)
+  assert.equal((await visit('/games/shengfeng2027/player/home?token=secret', { token, forwardedFor })).status, 400)
+  assert.equal((await visit('/games/shengfeng2027/player/home', { forwardedFor })).status, 401)
+  assert.equal((await visit('/games/shengfeng2027/admin/logs', { token, forwardedFor })).status, 403)
+  assert.equal((await request('/admin/progress/set', { token, method: 'POST', forwardedFor, body: {} })).status, 403)
+  assert.equal((await request('/auth/logout', {
+    token, method: 'POST', remoteAddress: '203.0.113.210', forwardedFor
+  })).status, 200)
+
+  assert.equal((await request('/logs/access')).status, 401)
+  const playerToken = (await request('/auth/login', { method: 'POST', body: { code: 'audit-fixture-code' } })).json.token
+  assert.equal((await request('/logs/access', { token: playerToken })).status, 403)
+  const { json } = await request(`/logs/access?keyword=${ip}`, { token: admin })
+  assert.equal(json.data.total, 5)
+  assert.ok(json.data.list.every(row => row.ip === ip))
+  assert.deepEqual(new Set(json.data.list.map(row => row.accountId)), new Set([null, 'admin', accountId]))
+  const loginEntry = json.data.list.find(row => row.operation === '登录')
+  assert.equal(loginEntry.path, '/auth/login')
+  assert.equal(loginEntry.accountName, '实际玩家')
+  assert.equal(loginEntry.playerName, '选手')
+  assert.ok(!JSON.stringify(json.data).includes('audit-fixture-code'))
+  assert.ok(!JSON.stringify(json.data).includes('query-value'))
+
+  const pages = await request(`/logs/access?category=visit&keyword=${ip}&pageSize=1&page=2`, { token: admin })
+  assert.equal(pages.json.data.total, 3)
+  assert.equal(pages.json.data.list.length, 1)
+  const failed = await request(`/logs/access?category=season&result=failure&keyword=${accountId}`, { token: admin })
+  assert.equal(failed.json.data.total, 1)
+  assert.equal(failed.json.data.list[0].status, 403)
+  assert.equal(data.AccessAudit.find(row => row.operation === '退出登录').ip, '203.0.113.210')
 })
 
 test('admins can move contestants from either table and retain empty login accounts', async t => {
@@ -2192,6 +2265,89 @@ test('captains can race for released claim-mode seats without breaking X groups 
   assert.equal((await pick(captainA, 'x_show-2', 'x4')).status, 409)
 })
 
+test('song drafts rank one representative per team and settle snake turns, including offline teams', async t => {
+  resetFixtures()
+  const { randomUUID } = require('node:crypto')
+  const roundId = 'song-draft-round'
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'concurrent' })
+  data.Round.push({ id: roundId, seasonId: 'season', index: 1, teamCount: 3 })
+  for (const id of ['b', 'c', 'delegate']) data.User.push({ id, name: id, role: 'player', loginCode: id })
+  for (const [teamId, captainId] of [['a', 'player'], ['b', 'b'], ['c', 'c']]) {
+    data.RoundTeam.push({ id: teamId, name: teamId, captainId, roundId })
+    data.RoundTeamMember.push({ roundId, teamId, playerId: captainId })
+  }
+  data.RoundTeamMember.push({ roundId, teamId: 'a', playerId: 'delegate' })
+  const slots = ['t1', 't2', 't3', 'x1', 'x2', 'x3'].map(id => {
+    data.Song.push({ id, name: id })
+    return { id, songId: id, teamId: '', playerIds: [] }
+  })
+  data.RoundSong.push(...slots.slice(0, 3).map(stage => ({ ...stage, roundId, assignedTeamId: null })))
+  data.RoundShowFormat.push({ _id: roundId, roundId, revision: 1, shows: [
+    { kind: 'team_show', enabled: true, entries: [] },
+    { kind: 'x_show', enabled: true, stageCount: 3, entries: slots.slice(3),
+      lineupStrategy: { type: 'team', stagesPerTeam: 1, playersPerStage: 1, selection: 'open' } }
+  ] })
+  const request = launch(t)
+  const [admin, captain, delegate, b] = await Promise.all(['fixture-admin', 'fixture-player', 'delegate', 'b'].map(code => login(request, code)))
+  const path = '/performance/show-format/song-ballot'
+  const post = (action, token, body) => request(path + '/' + action, { token, method: 'POST', body: { roundId, ...body } })
+  const get = async token => (await request(path + '?roundId=' + roundId, { token })).json.data.ballot
+  const setup = { kinds: ['team_show', 'x_show'], turnMinutes: 1, deadline: new Date(Date.now() + 120_000).toISOString() }
+
+  const draw = await post('open', admin, { ...setup, mode: 'draw' })
+  assert.equal(draw.status, 200, draw.json.error)
+  assert.equal((await get(delegate)).draft.order, undefined)
+  const revealed = await post('close', admin)
+  assert.equal(revealed.status, 200, revealed.json.error)
+  assert.deepEqual(revealed.json.data.ballot.draft.order.map(team => team.teamId).sort(), ['a', 'b', 'c'])
+  assert.ok(revealed.json.data.ballot.draft.order.every(team => team.value === null))
+  assert.equal((await post('cancel', admin)).status, 200)
+
+  const opened = await post('open', admin, { ...setup, mode: 'challenge', game: 'reflex' })
+  assert.equal(opened.status, 200, opened.json.error)
+  const { sessionId } = opened.json.data.ballot
+  const attempt = { sessionId, attemptId: randomUUID() }
+  const attemptB = { sessionId, attemptId: randomUUID() }
+  assert.equal((await post('draft-score', delegate, { ...attempt, value: 245 })).status, 409)
+  assert.equal((await post('draft-start', delegate, attempt)).status, 200)
+  assert.equal((await post('draft-start', delegate, attempt)).status, 200)
+  assert.equal((await post('draft-start', captain, { ...attempt, attemptId: randomUUID() })).status, 409)
+  assert.equal((await post('draft-start', b, attemptB)).status, 200)
+  const record = data.RoundSongBallot[0]
+  record.draft.attempts.forEach(item => { item.startedAt -= 3000 })
+  assert.equal((await post('draft-score', captain, { ...attempt, value: 130 })).status, 409)
+  for (const [token, details, value] of [[delegate, attempt, 245], [b, attemptB, 382]]) {
+    assert.equal((await post('draft-score', token, { ...details, value })).status, 200)
+  }
+  assert.equal((await post('draft-score', delegate, { ...attempt, value: 180 })).json.data.ballot.draft.ownAttempt.value, 245)
+  assert.equal((await get(b)).draft.attempts, undefined)
+  assert.equal((await post('close', admin)).status, 409)
+  record.deadline = new Date(Date.now() - 10)
+
+  const first = await get(delegate)
+  assert.deepEqual(first.draft.order.map(team => [team.teamId, team.value]), [['a', 245], ['b', 382], ['c', null]])
+  assert.deepEqual([first.draft.turn, ...first.draft.nextTurns].map(turn => turn.teamId), ['a', 'b', 'c', 'c', 'b', 'a'])
+  assert.equal(first.draft.canPick, true)
+  const pick = (token, turnIndex, poolId, stageId) => post('draft-pick', token, { sessionId, turnIndex, poolId, stageId })
+  assert.equal((await pick(b, 0, 'team_show-0', 't1')).status, 409)
+  assert.equal((await pick(delegate, 0, 'team_show-0', 't1')).status, 200)
+  assert.equal((await pick(b, 1, 'team_show-0', 't1')).status, 409)
+  assert.equal((await pick(b, 1, 'team_show-0', 't2')).status, 200)
+
+  record.deadline = new Date(Date.now() - 60_010)
+  const afterTimeout = await get(b)
+  assert.equal(afterTimeout.draft.turn.teamId, 'b')
+  assert.deepEqual(afterTimeout.draft.picks.filter(pick => pick.teamId === 'c').map(pick => pick.automatic), [true, true])
+  const x = afterTimeout.draft.available.find(seat => seat.poolId === 'x_show-0')
+  assert.equal((await pick(b, 4, x.poolId, x.stageId)).status, 200)
+  const remaining = (await get(delegate)).draft.available[0]
+  const final = await pick(delegate, 5, remaining.poolId, remaining.stageId)
+  assert.equal(final.status, 200, final.json.error)
+  assert.equal(final.json.data.ballot.status, 'settled', final.json.data.ballot.error)
+  assert.equal(final.json.data.ballot.results.length, 6)
+  assert.equal(data.TeamSong.length, 3)
+})
+
 async function recruitmentFixture(t, groupingMode, capacities) {
   resetFixtures()
   const roundId = 'recruitment-round'
@@ -2215,20 +2371,28 @@ async function recruitmentFixture(t, groupingMode, capacities) {
   return { request, post, view, admin, captainA, captainB, third, fourth, fifth, roundId }
 }
 
-test('blind recruitment hides both sets of picks and resolves only mutual choices before filling seats', async t => {
+test('blind recruitment tracks choices for admins and supports additional rounds and private recruitment', async t => {
   const { request, post, view, admin, captainA, captainB, third, fourth, fifth, roundId } = await recruitmentFixture(t, 'blind_door', [2, 3])
   assert.equal((await post(third, { action: 'start' })).status, 403)
-  assert.equal((await post(admin, { action: 'start' })).status, 200)
+  assert.equal((await post(admin, { action: 'start', doorLimit: 1 })).status, 200)
   const releaseStatus = () => request('/concurrent/release-status?roundId=round-2', { token: captainA })
   assert.equal((await releaseStatus()).json.data.recruitmentComplete, false)
   assert.equal((await post(captainA, { action: 'captain-picks', playerIds: ['third', 'fourth'] })).status, 400)
+  assert.equal((await post(admin, { action: 'set-door-limit', doorLimit: 2 })).status, 200)
+  assert.equal((await view(captainA)).myDoorLimit, 2)
   assert.equal((await post(third, { action: 'pick', teamId: 'a' })).status, 200)
   await post(fourth, { action: 'pick', teamId: 'a' })
-  await post(captainA, { action: 'captain-picks', playerIds: ['third'] })
+  await post(captainA, { action: 'captain-picks', playerIds: ['third', 'fourth'] })
   await post(captainB, { action: 'captain-picks', playerIds: ['fourth'] })
+  assert.equal((await post(admin, { action: 'set-door-limit', doorLimit: 1 })).status, 409)
   assert.deepEqual((await view(third)).myCaptainPicks, [])
+  assert.equal((await view(third)).progress, undefined)
   assert.equal((await view(captainA)).myPick, '')
   assert.deepEqual((await view(admin)).myCaptainPicks, [])
+  assert.equal((await view(admin)).progress.find(row => row.playerId === 'third').detail, 'a')
+  assert.equal((await view(admin)).progress.find(row => row.playerId === 'fifth').status, 'pending')
+  await post(fifth, { action: 'pick', teamId: '' })
+  assert.equal((await view(admin)).progress.find(row => row.playerId === 'fifth').status, 'passed')
   assert.deepEqual((await view(fourth)).results, [])
   assert.equal((await request('/teams/free/join', { method: 'POST', token: fifth, body: { roundId, teamId: 'b' } })).status, 409)
   assert.equal((await request('/captain/admin/assign', {
@@ -2236,12 +2400,33 @@ test('blind recruitment hides both sets of picks and resolves only mutual choice
   })).status, 409)
   assert.equal((await request('/season/next', { method: 'POST', token: admin })).status, 409)
   assert.equal((await post(admin, { action: 'advance', phase: 'collect' })).status, 200)
+  assert.equal((await view(admin)).phase, 'review')
   assert.deepEqual((await view(third)).results.map(result => result.player.id), ['third'])
   assert.equal((await view(fourth)).myTeamId, undefined)
-  assert.equal((await post(fourth, { action: 'join', teamId: 'a' })).status, 409)
-  assert.equal((await post(fourth, { action: 'join', teamId: 'b' })).status, 200)
-  assert.equal((await post(admin, { action: 'finish' })).status, 409)
-  assert.equal((await post(admin, { action: 'finish', autoFill: true })).status, 200)
+  assert.equal((await post(fourth, { action: 'join', teamId: 'b' })).status, 403)
+  assert.equal((await post(admin, { action: 'repeat', cycle: 1, doorLimit: 1 })).status, 200)
+  assert.equal((await view(fourth)).myPick, '')
+  assert.equal((await post(fourth, { action: 'pick', cycle: 1, teamId: 'b' })).status, 409)
+  await post(fourth, { action: 'pick', cycle: 2, teamId: 'b' })
+  await post(captainB, { action: 'captain-picks', cycle: 2, playerIds: ['fourth'] })
+  await post(admin, { action: 'advance', cycle: 2, phase: 'collect' })
+  assert.equal((await view(fourth)).myTeamId, 'b')
+  assert.deepEqual((await view(fourth)).history.map(entry => entry.cycle), [1, 2])
+  assert.equal((await view(fourth)).history[0].progress, undefined)
+  assert.equal((await view(admin)).history[0].progress.find(row => row.playerId === 'fifth').status, 'passed')
+  const inbox = token => request('/teams/recruitment/chat?roundId=round-2', { token })
+  assert.equal((await inbox(fifth)).status, 409)
+  await post(admin, { action: 'open-free', cycle: 2 })
+  const message = await request('/teams/recruitment/chat', {
+    method: 'POST', token: fifth, body: { roundId, recipientId: 'second', text: '想和你一队' }
+  })
+  assert.equal(message.status, 200)
+  assert.equal((await inbox(captainB)).json.data.messages[0].text, '想和你一队')
+  assert.deepEqual((await inbox(third)).json.data.messages, [])
+  assert.equal((await inbox(admin)).status, 403)
+  assert.equal((await post(fifth, { action: 'join', cycle: 2, teamId: 'a' })).status, 409)
+  assert.equal((await post(fifth, { action: 'join', cycle: 2, teamId: 'b' })).status, 200)
+  assert.equal((await post(admin, { action: 'finish', cycle: 2 })).status, 200)
   assert.equal((await view(fifth)).myTeamId, 'b')
   assert.equal((await view(fifth)).phase, 'completed')
   assert.equal((await releaseStatus()).json.data.recruitmentComplete, true)
@@ -2266,7 +2451,12 @@ test('a ranked challenge replaces only the nominated seat and allows the incumbe
   assert.deepEqual(result.results.map(item => [item.player.id, item.incumbent.id]), [['fifth', 'third']])
   assert.deepEqual(result.teams[0].members.map(person => person.id).sort(), ['fifth', 'player'])
   assert.equal((await view(fourth)).myTeamId, undefined)
-  assert.equal((await post(third, { action: 'join', teamId: 'b' })).status, 200)
+  assert.equal((await post(admin, { action: 'repeat', cycle: 1, seats })).status, 400)
+  assert.equal((await post(admin, { action: 'repeat', cycle: 1, seats: [{ teamId: 'a', playerId: 'fifth' }] })).status, 200)
+  assert.equal((await post(third, { action: 'pick', cycle: 2, teamId: 'a' })).status, 400)
+  await post(admin, { action: 'advance', cycle: 2, phase: 'collect' })
+  await post(admin, { action: 'open-free', cycle: 2 })
+  assert.equal((await post(third, { action: 'join', cycle: 2, teamId: 'b' })).status, 200)
   assert.equal((await view(third)).myTeamId, 'b')
   assert.ok(data.RoundTeamMember.filter(member => member.playerId === 'third').every(member => member.teamId === 'b'))
   assert.equal(data.RoundTeamMember.filter(member => member.roundId === roundId && member.teamId === 'a').length, 2)
@@ -2279,6 +2469,7 @@ test('random recruitment cards remain private and the nominee chooses one of mul
   assert.equal((await post(captainA, { action: 'nominate', playerId: 'third' })).status, 409)
   assert.equal((await post(third, { action: 'draw' })).status, 403)
   await post(captainA, { action: 'draw' })
+  assert.equal((await view(admin)).progress.find(row => row.playerId === 'player').status, 'progress')
   await post(captainB, { action: 'draw' })
   assert.deepEqual((await view(captainA)).myCard.map(person => person.id).sort(), ['fifth', 'fourth', 'third'])
   assert.deepEqual((await view(third)).myCard, [])
@@ -2294,13 +2485,36 @@ test('random recruitment cards remain private and the nominee chooses one of mul
   assert.equal((await post(fourth, { action: 'accept', teamId: 'a' })).status, 400)
   assert.equal((await post(third, { action: 'accept', teamId: 'a' })).status, 200)
   assert.equal((await post(third, { action: 'accept', teamId: '' })).status, 200)
+  assert.equal((await view(admin)).progress.find(row => row.playerId === 'third').status, 'passed')
   assert.equal((await post(third, { action: 'accept', teamId: 'b' })).status, 200)
   assert.equal((await post(admin, { action: 'advance', phase: 'offers' })).status, 200)
   assert.equal((await view(third)).myTeamId, 'b')
   assert.deepEqual((await view(captainA)).results.map(result => result.teamId), ['b'])
-  const competing = await Promise.all([fourth, fifth].map(token => post(token, { action: 'join', teamId: 'a' })))
+  assert.equal((await post(admin, { action: 'repeat', cycle: 1, cardLimit: 2 })).status, 200)
+  const secondRound = await post(captainA, { action: 'draw', cycle: 2, expectedDraws: 0 })
+  assert.deepEqual(secondRound.json.data.myCard.map(person => person.id).sort(), ['fifth', 'fourth'])
+  assert.equal((await post(captainA, { action: 'draw', cycle: 2, expectedDraws: 0 })).status, 200)
+  assert.equal((await view(captainA)).myDraws, 1)
+  await post(admin, { action: 'advance', cycle: 2, phase: 'collect' })
+  await post(admin, { action: 'advance', cycle: 2, phase: 'offers' })
+  await post(admin, { action: 'open-free', cycle: 2 })
+  const competing = await Promise.all([fourth, fifth].map(token => post(token, { action: 'join', cycle: 2, teamId: 'a' })))
   assert.deepEqual(competing.map(result => result.status).sort(), [200, 409])
   assert.equal((await view(captainA)).teams[0].members.length, 2)
+})
+
+test('configurable card counts reveal new candidates without replaying a draw', async t => {
+  const { post, view, admin, captainA } = await recruitmentFixture(t, 'card_recruitment', [4, 5])
+  for (const id of ['sixth', 'seventh', 'eighth', 'ninth']) data.User.push({ id, name: id, role: 'player', status: 'active' })
+  await post(admin, { action: 'start', cardLimit: 2 })
+  const first = await post(captainA, { action: 'draw', cycle: 1, expectedDraws: 0 })
+  assert.equal(first.json.data.myCard.length, 3)
+  const retry = await post(captainA, { action: 'draw', cycle: 1, expectedDraws: 0 })
+  assert.deepEqual(retry.json.data.myCard, first.json.data.myCard)
+  const second = await post(captainA, { action: 'draw', cycle: 1, expectedDraws: 1 })
+  assert.equal(new Set(second.json.data.myCard.map(person => person.id)).size, 6)
+  assert.equal((await view(captainA)).canDrawCard, false)
+  assert.equal((await post(captainA, { action: 'draw', cycle: 1, expectedDraws: 2 })).status, 409)
 })
 
 test('legacy rounds move references before removal and preserve ambiguous duplicates', async () => {

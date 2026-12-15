@@ -7,7 +7,7 @@
             <h1>操作日志</h1>
           </div>
         </t-col>
-        <t-col :xs="24" :md="12">
+        <t-col v-if="activeTab === 'operations'" :xs="24" :md="12">
           <div class="header-right">
             <t-input
               v-model="searchKeyword"
@@ -22,66 +22,82 @@
       </t-row>
     </t-card>
 
-    <t-card :bordered="false">
-      <t-table
-        :data="logs"
-        :columns="columns"
-        row-key="id"
-        :bordered="true"
-        hover
-        stripe
-        :loading="loading"
-      >
-        <template #time="{ row }">
-          <span class="log-time">{{ row.createdAt }}</span>
-        </template>
-        <template #user="{ row }">
-          <span class="log-user">{{ row.userName }}</span>
-        </template>
-        <template #role="{ row }">
-          <t-tag :theme="getRoleTheme(row.role)" variant="light" size="small">
-            {{ getRoleText(row.role) }}
-          </t-tag>
-        </template>
-        <template #action="{ row }">
-          <t-tag variant="outline" size="small">
-            {{ getActionText(row.actionType) }}
-          </t-tag>
-        </template>
-        <template #target="{ row }">
-          <span class="log-target">{{ row.targetType || '-' }}</span>
-        </template>
-        <template #detail="{ row }">
-          <span class="log-detail">{{ row.detail }}</span>
-        </template>
-      </t-table>
+    <t-tabs :value="activeTab" @change="changeTab">
+      <t-tab-panel value="operations" label="操作日志">
+        <t-card class="logs-panel" :bordered="false">
+          <t-table
+            :data="logs"
+            :columns="columns"
+            row-key="id"
+            :bordered="true"
+            hover
+            stripe
+            :loading="loading"
+          >
+            <template #time="{ row }">
+              <span class="log-time">{{ row.createdAt }}</span>
+            </template>
+            <template #user="{ row }">
+              <span class="log-user">{{ row.userName }}</span>
+            </template>
+            <template #role="{ row }">
+              <t-tag :theme="getRoleTheme(row.role)" variant="light" size="small">
+                {{ getRoleText(row.role) }}
+              </t-tag>
+            </template>
+            <template #action="{ row }">
+              <t-tag variant="outline" size="small">
+                {{ getActionText(row.actionType) }}
+              </t-tag>
+            </template>
+            <template #target="{ row }">
+              <span class="log-target">{{ row.targetType || '-' }}</span>
+            </template>
+            <template #detail="{ row }">
+              <span class="log-detail">{{ row.detail }}</span>
+            </template>
+          </t-table>
 
-      <t-empty v-if="logs.length === 0 && !loading" description="暂无操作日志" />
-      <div class="logs-pager">
-        <t-pagination
-          v-model="pagination.page"
-          :total="pagination.total"
-          :page-size="pagination.pageSize"
-          :page-size-options="[10, 20, 50, 100]"
-          show-jumper
-          @change="loadLogs"
-          @page-size-change="onPageSizeChange"
-        />
-      </div>
-    </t-card>
+          <t-empty v-if="logs.length === 0 && !loading" description="暂无操作日志" />
+          <div class="logs-pager">
+            <t-pagination
+              v-model="pagination.page"
+              :total="pagination.total"
+              :page-size="pagination.pageSize"
+              :page-size-options="[10, 20, 50, 100]"
+              show-jumper
+              @change="loadLogs"
+              @page-size-change="onPageSizeChange"
+            />
+          </div>
+        </t-card>
+      </t-tab-panel>
+      <t-tab-panel value="access" label="访问与操作审计">
+        <AdminAccessAudit v-if="activeTab === 'access'" class="logs-panel" />
+      </t-tab-panel>
+    </t-tabs>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { computed, ref, reactive, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { getLogsPaged } from '../../services/api'
 import type { OperationLog } from '../../types/log'
+import AdminAccessAudit from './AdminAccessAudit.vue'
 
+const route = useRoute()
+const router = useRouter()
+const activeTab = computed(() => route.query.tab === 'access' ? 'access' : 'operations')
 const searchKeyword = ref('')
 const logs = ref<OperationLog[]>([])
 const loading = ref(false)
 const pagination = reactive({ page: 1, pageSize: 20, total: 0 })
+
+function changeTab(tab: string | number) {
+  void router.replace({ query: { ...route.query, tab: tab === 'access' ? 'access' : undefined } })
+}
 
 const columns = [
   { colKey: 'time', title: '时间', width: '160' },
@@ -172,6 +188,10 @@ onMounted(loadLogs)
   :deep(.t-card__body) {
     padding: 20px 24px;
   }
+}
+
+.logs-panel {
+  margin-top: 16px;
 }
 
 .header-left {

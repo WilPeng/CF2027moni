@@ -9,7 +9,7 @@ const {
 } = require('../services/authSessionService')
 const { disconnectSession } = require('../socket/session')
 
-async function completeLogin(res, account, remember = false) {
+async function completeLogin(req, res, account, remember = false) {
   const [user] = await getAccountPlayers(account)
   if (!user) {
     return res.status(403).json({ success: false, error: '此账户暂无可用的参赛身份', code: 'NO_PLAYERS' })
@@ -19,6 +19,7 @@ async function completeLogin(res, account, remember = false) {
   await markLogin(user.id, true)
   user.hasLogin = true
   await logAction(user.id, user.name, user.role, 'login', 'user', user.id, `用户 ${user.name} 登录`)
+  req.auditIdentity = { account, player: user }
   const profile = { id: account.id, name: account.name, role: account.role, avatar: account.avatar }
   res.set('Cache-Control', 'no-store').json({ success: true, data: sanitizeUser(user), account: profile, token, rememberToken })
 }
@@ -41,7 +42,7 @@ router.post('/login', async (req, res) => {
     if (expectedId && account.id !== expectedId) {
       return res.status(400).json({ success: false, error: '登录码与所选账号不匹配', code: 'ACCOUNT_MISMATCH' })
     }
-    await completeLogin(res, account, remember === true)
+    await completeLogin(req, res, account, remember === true)
   } catch (error) {
     console.error('Login error:', error.name)
     res.status(500).json({ success: false, error: '登录失败', code: 'SERVER_ERROR' })
@@ -55,7 +56,7 @@ router.post('/remembered-login', async (req, res) => {
     if (!account) {
       return res.status(401).json({ success: false, error: '快捷登录已失效，请重新输入登录码', code: 'REMEMBERED_LOGIN_INVALID' })
     }
-    await completeLogin(res, account)
+    await completeLogin(req, res, account)
   } catch (error) {
     console.error('Remembered login error:', error.name)
     res.status(503).json({ success: false, error: '快捷登录失败，请稍后重试', code: 'AUTH_UNAVAILABLE' })
@@ -102,6 +103,7 @@ router.post('/switch-player', auth, async (req, res) => {
     disconnectSession(req.app.get('io'), req.authSession.sessionId)
     const { player, token } = result
     await logAction(player.id, player.name, player.role, 'switch_player', 'user', player.id, `切换参赛身份为 ${player.name}`)
+    req.auditIdentity = { account: req.authSession.account, player }
     res.set('Cache-Control', 'no-store').json({ success: true, data: { user: sanitizeUser(player), token } })
   } catch (error) {
     if (error instanceof InvalidSession) return res.status(401).json({ success: false, error: '会话已失效' })
