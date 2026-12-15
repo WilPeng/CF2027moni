@@ -29,10 +29,10 @@
 
       <div v-if="tab === 'settings'" class="reminder-settings">
         <div class="reminder-guide">
-          <h3>{{ subscription ? '设备通知已开启' : '开启此设备的通知' }}</h3>
+          <h3>{{ subscription ? '此设备已订阅通知' : '开启此设备的通知' }}</h3>
           <p>当赛程切换或管理员发布提醒时，设备会显示标题和内容。点按通知可打开对应页面。</p>
           <p v-if="support === 'install'" class="reminder-callout">
-            iPhone 或 iPad 请使用 iOS 16.4 或以上版本，在 Safari 点「分享」→「添加到主屏幕」，然后从桌面图标打开网站并登录。
+            iPhone 或 iPad 请使用 iOS 16.4 或以上版本，在 Safari 点「分享」→「添加到主屏幕」。如果看到「作为网页 App 打开」，请开启它，然后从桌面图标进入并登录。
           </p>
           <p v-else-if="support === 'insecure'" class="reminder-callout">请使用网站的 HTTPS 地址开启设备通知。</p>
           <p v-else-if="support === 'unsupported'" class="reminder-callout">请在支持网页通知的浏览器中打开此网站。微信等应用内页面可从菜单选择「在浏览器打开」。</p>
@@ -41,7 +41,7 @@
               <li>
                 <strong>允许网站发送通知</strong>
                 <p v-if="permission === 'denied'">{{ siteHelp }}设置后回到这里，再点「开启设备通知」。</p>
-                <p v-else-if="permission === 'granted'">浏览器已授权。</p>
+                <p v-else-if="permission === 'granted'">站点通知权限已允许。</p>
                 <p v-else>点「开启设备通知」，然后在浏览器弹窗中选择「允许」。</p>
               </li>
               <li>
@@ -50,7 +50,7 @@
               </li>
               <li>
                 <strong>发送测试通知</strong>
-                <p>开启后点「发送测试」，确认设备能显示通知横幅。</p>
+                <p>点「测试后台通知」后切到主屏幕或其他应用，约 10 秒后查看横幅和系统通知中心。</p>
               </li>
             </ol>
             <div class="reminder-row">
@@ -58,7 +58,8 @@
                 {{ preparing && !prepared ? '正在连接提醒服务…' : '开启设备通知' }}
               </button>
               <template v-else>
-                <button type="button" class="reminder-primary" :disabled="busy" @click="runTest">发送测试</button>
+                <button type="button" class="reminder-primary" :disabled="busy" @click="runTest(true)">测试后台通知</button>
+                <button type="button" :disabled="busy" @click="runTest(false)">立即测试</button>
                 <button type="button" :disabled="busy" @click="disable">关闭设备通知</button>
               </template>
             </div>
@@ -169,9 +170,9 @@ const siteHelp = appleMobile
   ? '请到系统「设置」→「通知」→「乘风2027」允许通知。'
   : '请打开地址栏旁的网站设置，找到「通知」并选择「允许」。'
 const systemHelp = appleMobile
-  ? '打开系统「设置」→「通知」→「乘风2027」，开启「允许通知」和「横幅」。'
+  ? '打开系统「设置」→「通知」→「乘风2027」，开启「允许通知」和「横幅」。如果已开启定时推送摘要，请将本应用设为立即推送。'
   : android
-    ? '在手机「设置」→「应用」→ 当前浏览器 →「通知」中允许通知，并检查横幅或锁屏显示。'
+    ? '打开手机「设置」→「应用」→ 当前浏览器 →「通知」，允许通知。在网站通知类别里选择响铃提醒并开启横幅或悬浮通知。'
     : '在系统「设置」→「通知」中允许当前浏览器发送通知，并开启通知横幅。'
 
 function isCurrent(current: string) {
@@ -294,6 +295,7 @@ async function perform(action: (current: string) => Promise<void>) {
     await action(current)
   } catch (reason) {
     if (!isCurrent(current)) return
+    feedback.value = ''
     error.value = reason instanceof DOMException
       ? '浏览器无法完成设备通知设置。请检查站点和系统的通知权限，然后重试。'
       : reason instanceof Error ? reason.message : '操作失败，请重试。'
@@ -323,7 +325,7 @@ function enable() {
     if (!isCurrent(current)) return
     subscription.value = device
     localStorage.setItem(`${storageKey.value}:enabled`, 'yes')
-    feedback.value = '设备通知已开启。可以发送测试，检查系统横幅。'
+    feedback.value = '此设备订阅成功。可以测试后台通知，检查系统横幅。'
   })
 }
 
@@ -353,10 +355,11 @@ function setPreference(key: keyof ReminderPreferences, event: Event) {
   })
 }
 
-function runTest() {
+function runTest(background: boolean) {
   void perform(async current => {
     if (!subscription.value) return
-    await testDevice(subscription.value.endpoint)
+    if (background) feedback.value = '请现在切到主屏幕或其他应用。测试通知将在约 10 秒后发出。'
+    await testDevice(subscription.value.endpoint, background)
     if (isCurrent(current)) feedback.value = '测试已发出。请查看系统通知中心或顶部横幅。'
   })
 }
@@ -381,7 +384,8 @@ watch(() => realtime.notification, notice => {
   if (!notice || !identity.value) return
   const chat = notice.category === 'chat' || notice.category === 'teamChat'
   if (!chat) insertNotice(notice)
-  if ((auth.isAdmin && !chat) || !preferences.value[notice.category] || !document.hasFocus() ||
+  if ((auth.isAdmin && !chat) || !preferences.value[notice.category] ||
+    document.visibilityState !== 'visible' || !document.hasFocus() ||
     (chat && noticePath(notice) === route.fullPath)) return
   if (preferences.value.sound) playSound()
   if (!subscription.value) {

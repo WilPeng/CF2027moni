@@ -76,6 +76,12 @@ test('notification publishing, device opt-outs and session expiry', { skip: !bin
   await request('/notifications/test', { token: player, method: 'POST', body: { endpoint } })
   assert.equal(sent.at(-1).category, 'test')
   assert.equal(sent.at(-1).silent, true)
+  await register({ stage: false, sound: true })
+  const testStartedAt = performance.now()
+  await request('/notifications/test', { token: player, method: 'POST', body: { endpoint, background: true } })
+  assert.ok(performance.now() - testStartedAt >= 10000)
+  assert.equal(sent.at(-1).category, 'test')
+  assert.equal(sent.at(-1).silent, false)
 
   const publish = (token, status = 200) => request('/notifications', {
     token, method: 'POST', status, body: { title: '请完成训练', body: '请在今晚确认训练结束。', destination: 'home' }

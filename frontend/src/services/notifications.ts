@@ -36,8 +36,8 @@ export function disableDevice(endpoint: string) {
   return doRequest<boolean>('/notifications/device', { method: 'DELETE', body: JSON.stringify({ endpoint }) })
 }
 
-export function testDevice(endpoint: string) {
-  return doRequest<boolean>('/notifications/test', { method: 'POST', body: JSON.stringify({ endpoint }) })
+export function testDevice(endpoint: string, background: boolean) {
+  return doRequest<boolean>('/notifications/test', { method: 'POST', body: JSON.stringify({ endpoint, background }) })
 }
 
 export function publishReminder(draft: { title: string; body: string; destination: 'home' | 'chat' }) {

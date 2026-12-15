@@ -14,7 +14,8 @@ self.addEventListener('push', event => {
     if (!notice?.title) return
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     // The active page plays the custom sound. The OS controls audio in the background.
-    const pageFocused = notice.category !== 'test' && windows.some(client => client.focused)
+    const pageFocused = notice.category !== 'test' &&
+      windows.some(client => client.focused && client.visibilityState === 'visible')
     await self.registration.showNotification(notice.title, {
       body: notice.body,
       icon: '/notification-icon-192.png',

@@ -1,5 +1,6 @@
 const express = require('express')
 const { randomUUID } = require('node:crypto')
+const { setTimeout: delay } = require('node:timers/promises')
 const { auth, requireAdmin } = require('../middleware/auth')
 const {
   notices, devices, getVapid, parseSubscription, parsePreferences, isPushEndpoint, saveDevice,
@@ -52,10 +53,16 @@ router.delete('/device', handle(async (req, res) => {
 }))
 
 router.post('/test', handle(async (req, res) => {
-  const endpoint = req.body?.endpoint
+  const { endpoint, background } = req.body || {}
   if (!isPushEndpoint(endpoint)) return fail(res, 400, '订阅信息无效')
-  const device = await devices().findOne(deviceFilter(req, endpoint))
+  const findDevice = () => devices().findOne(deviceFilter(req, endpoint))
+  let device = await findDevice()
   if (!device) return fail(res, 404, '请先在这台设备上开启通知')
+  if (background === true) {
+    await delay(10000)
+    device = await findDevice()
+    if (!device) return fail(res, 410, '订阅已关闭或失效，请重新开启设备通知')
+  }
   const delivered = await sendToDevice(device, {
     gameId: req.gameId, id: randomUUID(), category: 'test',
     title: '乘风2027 · 测试通知', body: '看到这条通知，就表示这台设备已成功接收提醒。',
