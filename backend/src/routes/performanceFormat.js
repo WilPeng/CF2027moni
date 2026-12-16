@@ -13,6 +13,7 @@ const TeamPerformance = require('../models/TeamPerformance')
 const PlayerPerformance = require('../models/PlayerPerformance')
 const PerformanceValue = require('../models/PerformanceValue')
 const AudienceVoteFinalRanking = require('../models/AudienceVoteFinalRanking')
+const AudienceVoteSession = require('../models/AudienceVoteSession')
 const AudienceMember = require('../models/AudienceMember')
 const Elimination = require('../models/Elimination')
 const DangerConfirm = require('../models/DangerConfirm')
@@ -866,10 +867,11 @@ function createPerformanceFormatRouter(resolveRound) {
     const onlyPreShow = !format.result && format.stageResults.every(show => show.kind === 'pre_show')
     requireShowActivity(round, context.season, onlyPreShow ? 'pre_show' : null)
     const filter = { roundId: { $in: roundIds(round) } }
-    const [danger, elimination, audience] = await Promise.all([
+    const [danger, elimination, audience, session] = await Promise.all([
       DangerConfirm.findOne({ ...filter, confirmed: true }), Elimination.findOne(filter),
-      AudienceVoteFinalRanking.findOne(filter)
+      AudienceVoteFinalRanking.findOne(filter), AudienceVoteSession.findOne(filter)
     ])
+    if (session?.eliminationPlan) throw formatError('本轮已开启舞台与淘汰，无法撤回结算', 409)
     if (danger || elimination || audience || format.published || format.revealed.length ||
         format.scoreReveals?.length || format.ratingReveals?.length) {
       throw formatError('已有公开结果或淘汰记录，本轮赛制已锁定', 409)

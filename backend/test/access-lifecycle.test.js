@@ -2449,6 +2449,73 @@ async function recruitmentFixture(t, groupingMode, capacities) {
   return { request, post, view, admin, captainA, captainB, third, fourth, fifth, roundId }
 }
 
+test('admins can restore a previous roster, team up former captains, and appoint one again', async t => {
+  resetFixtures()
+  data.Season.push({ id: 'season', currentRound: 2, currentStage: 'preparation' })
+  data.Round.push(
+    { id: 'old-round', seasonId: 'season', roundIndex: 1 },
+    { id: 'current-round', seasonId: 'season', index: 2 }
+  )
+  for (const [id, name, status] of [
+    ['old-captain', '上一公队长甲', 'active'], ['other-captain', '上一公队长乙', 'active'],
+    ['third-captain', '上一公队长丙', 'active'], ['unlinked-captain', '上一公队长丁', 'active'],
+    ['eliminated', '已淘汰选手', 'eliminated']
+  ]) {
+    data.User.push({ id, name, status, role: 'player' })
+  }
+  data.RoundTeam.push(
+    { id: 'old-team', name: '上一公甲队', roundId: 'round_1', index: 1 },
+    { id: 'old-team-b', name: '上一公乙队', roundId: 'old-round', index: 2, captainId: 'other-captain' },
+    { id: 'old-team-c', name: '上一公丙队', roundId: 'old-round', index: 3, captainId: 'third-captain' },
+    { id: 'team-a', name: '本轮甲队', roundId: 'current-round', roundIndex: 2, index: 1, maxMembers: 2 },
+    { id: 'team-b', name: '本轮乙队', roundId: 'current-round', roundIndex: 2, index: 2, maxMembers: 2 },
+    { id: 'team-c', name: '本轮丙队', roundId: 'current-round', roundIndex: 2, index: 3, maxMembers: 1 }
+  )
+  data.RoundCaptain.push(
+    { id: 'old-role', roundId: 'old-round', teamId: 'old-team', playerId: 'old-captain' },
+    { id: 'unlinked-role', roundId: 'old-round', teamId: null, playerId: 'unlinked-captain' }
+  )
+  data.RoundTeamMember.push(
+    { roundId: 'old-round', teamId: 'old-team', playerId: 'player' },
+    { roundId: 'round_1', teamId: 'old-team', playerId: 'eliminated' }
+  )
+  const request = launch(t)
+  const admin = await login(request, 'fixture-admin')
+  const player = await login(request, 'fixture-player')
+  const endpoint = '/teams/admin/previous-lineup'
+  const preview = `${endpoint}?roundId=round-2`
+  const submit = (body, token = admin) => request(endpoint, { token, method: 'POST', body: { roundId: 'round-2', ...body } })
+  assert.equal((await request(preview, { token: player })).status, 403)
+  assert.equal((await submit({ teamId: 'team-a', sourceTeamId: 'old-team' }, player)).status, 403)
+  const lineup = (await request(preview, { token: admin })).json.data
+  assert.equal(lineup.editable, true)
+  assert.deepEqual(lineup.previousTeams[0].memberIds, ['old-captain', 'player', 'eliminated'])
+  assert.deepEqual(lineup.previousCaptains.at(-1), { id: 'unlinked-captain', teamName: null })
+  assert.equal(lineup.players.find(item => item.id === 'eliminated').unavailable, '已淘汰')
+
+  assert.equal((await submit({ teamId: 'team-c', sourceTeamId: 'old-team' })).status, 409)
+  const restore = await submit({ teamId: 'team-a', sourceTeamId: 'old-team' })
+  assert.deepEqual(restore.json.data, { added: 2, skipped: 1 })
+  assert.deepEqual((await submit({ teamId: 'team-a', sourceTeamId: 'old-team' })).json.data, { added: 0, skipped: 1 })
+  const conflict = await submit({ teamId: 'team-b', playerIds: ['old-captain', 'other-captain'] })
+  assert.equal(conflict.status, 409)
+  assert.match(conflict.json.error, /已在其他队伍/)
+  assert.equal(data.RoundTeamMember.filter(member => member.teamId === 'team-b').length, 0)
+  assert.equal((await submit({ teamId: 'team-b', playerIds: ['player'] })).status, 400)
+  const grouped = { teamId: 'team-b', playerIds: ['other-captain', 'unlinked-captain'] }
+  const groupResults = await Promise.all([submit(grouped), submit(grouped)])
+  assert.deepEqual(groupResults.map(result => result.json.data.added).sort(), [0, 2])
+  assert.equal(data.RoundTeamMember.filter(member => member.teamId === 'team-b').length, 2)
+
+  const appointed = await submit({ teamId: 'team-a', captainId: 'old-captain', expectedCaptainId: null })
+  assert.equal(appointed.json.data.captainId, 'old-captain')
+  assert.equal(data.RoundCaptain.find(record => record.teamId === 'team-a').playerId, 'old-captain')
+  assert.equal(data.RoundTeamMember.filter(member => member.teamId === 'team-a').length, 2)
+  assert.equal(data.RoundTeamMember.filter(member => member.teamId === 'old-team').length, 2)
+  data.Season[0].currentStage = 'performance'
+  assert.equal((await submit({ teamId: 'team-c', sourceTeamId: 'old-team' })).status, 409)
+})
+
 test('blind recruitment tracks choices for admins and supports additional rounds and private recruitment', async t => {
   const { request, post, view, admin, captainA, captainB, third, fourth, fifth, roundId } = await recruitmentFixture(t, 'blind_door', [2, 3])
   assert.equal((await post(third, { action: 'start' })).status, 403)

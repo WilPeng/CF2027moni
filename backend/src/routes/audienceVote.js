@@ -19,7 +19,7 @@ const {
   stageRoster, stagePlayers, normalizeStageEntries, normalizeStageTheme, readAudienceStages, visibleStages
 } = require('../services/audienceStage')
 const { createRevealPortraitRouter } = require('./revealPortraits')
-const { requirePlan, loadPlanContext, loadBallotPerformances, visiblePlan, lockedStagePlayers,
+const { requirePlan, canArrangeStage, loadPlanContext, loadBallotPerformances, visiblePlan, lockedStagePlayers,
   overallStagePlayers, updatePlan } = require('../services/eliminationPlan')
 const { currentRules, stageForRule, protectStageSurvivors } = require('../services/eliminationSchedule')
 
@@ -75,12 +75,18 @@ function tallyRankings(playerPerfs, votes, users, teams) {
 
 const revealFields = ['playerName', 'teamName', 'votes']
 
+function rankingOpened(progress) {
+  return Boolean(progress && progress.rankingOpened !== false)
+}
+
 function visibleReveal(rankings, progress, released = false) {
+  const started = released || rankingOpened(progress)
+  if (!started) return { started, released, rows: [], groups: [] }
   const cells = {}
   for (const field of revealFields) cells[field] = new Set(progress?.cells[field])
 
   return {
-    started: released || Boolean(progress),
+    started,
     released,
     rows: rankings.map(entry => {
       const row = { rank: entry.rank }
@@ -95,6 +101,7 @@ function visibleReveal(rankings, progress, released = false) {
 
 async function revealWithStage(gameId, rankings, progress, released = false, admin = false, theme, eliminationPlan) {
   const state = visibleReveal(rankings, progress, released)
+  if (admin && progress?.rankingOpened === false) state.votesLocked = true
   const stages = await visibleStages(gameId, readAudienceStages(progress), admin)
   state.stages = stages
   if (stages.length) state.stage = stages[stages.length - 1]
@@ -184,11 +191,13 @@ async function eliminationPlanRequest(req, res, round, body) {
   if (!body) return res.json({ success: true, data: visiblePlan(plan, stages, context, actor) })
 
   const season = await getCurrentSeason(req.gameId) ?? await getCurrentSeason()
-  requirePlan(season?.id === round.seasonId && season.currentRound === round.index &&
-    season.currentStage === 'elimination', '请先进入本轮舞台与淘汰环节')
-  requirePlan(!format || format.published, '请先公布本轮公演总榜')
+  requirePlan(canArrangeStage(season, round, format), '请先结算本轮公演或进入淘汰环节')
+  if (['apply', 'finish', 'completeStep'].includes(body.action)) {
+    requirePlan(season.currentStage === 'elimination', '请先从公演工作台进入正式淘汰')
+  }
+  requirePlan(!format || season.currentStage === 'performance' || format.published, '请先公布本轮公演总榜')
   requirePlan(session && rankings.length, '请先生成本轮个人喜爱度投票')
-  const progress = session.reveal ?? { rankings, cells: {}, groups: [] }
+  const progress = session.reveal ?? { rankings, cells: {}, groups: [], ...(format && { rankingOpened: false }) }
   const next = await updatePlan(round, session, context, actor, body, progress)
   const performances = canViewBallot ? await loadBallotPerformances(round, format) : undefined
   return res.json({ success: true, data: visiblePlan(next, stages, context, actor, performances) })
@@ -253,12 +262,12 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
       if (plan && plan.phase !== 'arranging') return fail(409, '舞台结果已锁定')
       if (plan) {
         const season = await getCurrentSeason(req.gameId) ?? await getCurrentSeason()
-        if (season?.id !== round.seasonId || season.currentRound !== round.index || season.currentStage !== 'elimination') {
-          return fail(409, '只能在本轮淘汰环节调整舞台')
+        if (!canArrangeStage(season, round, format)) {
+          return fail(409, '只能在本轮公演或淘汰环节调整舞台')
         }
       }
       if (!session) return fail(409, '请先生成大众评审投票')
-      if (format && !format.published) return fail(409, '请先公布本轮公演总榜')
+      if (format && !format.published && !plan) return fail(409, '请先开启本轮舞台控制')
 
       const progress = session.reveal
       const stages = readAudienceStages(progress)
@@ -420,10 +429,10 @@ router.post('/reveal', auth, requireAdmin, async (req, res) => {
       if (session?.eliminationPlan && session.eliminationPlan.phase !== 'confirmed') {
         return res.status(409).json({ success: false, error: '请先确认本轮淘汰名单，再继续揭晓个人喜爱度' })
       }
-      if (action !== 'open' && !session?.reveal) {
+      if (action !== 'open' && !rankingOpened(session?.reveal)) {
         return res.status(409).json({ success: false, error: '请先发布喜爱度揭晓', code: 'AUDIENCE_UNPUBLISHED' })
       }
-      if (action === 'open' && session?.reveal) {
+      if (action === 'open' && rankingOpened(session?.reveal)) {
         return res.json({ success: true, data: await revealWithStage(req.gameId, session.reveal.rankings, session.reveal, false, true, session.stageTheme, session.eliminationPlan) })
       }
       if (isStageLive(session?.reveal)) {
@@ -435,6 +444,7 @@ router.post('/reveal', auth, requireAdmin, async (req, res) => {
       }
 
       const progress = session.reveal || { rankings, cells: {}, groups: [] }
+      if (action === 'open') progress.rankingOpened = true
       const byRank = new Map(rankings.map(row => [row.rank, row]))
       const selected = ranks === 'all' && action === 'cells'
         ? rankings.map(row => row.rank)
@@ -781,7 +791,7 @@ router.post('/release', auth, requireAdmin, async (req, res) => {
         return res.status(409).json({ success: false, error: '请先完成舞台揭晓', code: 'STAGE_REVEAL_IN_PROGRESS' })
       }
       const rankings = session?.reveal?.rankings
-      if (!rankings?.length) {
+      if (!rankingOpened(session?.reveal) || !rankings?.length) {
         return res.status(409).json({ success: false, error: '请先发布喜爱度揭晓', code: 'AUDIENCE_UNPUBLISHED' })
       }
 

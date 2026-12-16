@@ -411,6 +411,7 @@ export interface AudienceStageTheme {
 export interface AudienceRevealState {
   started: boolean
   released: boolean
+  votesLocked?: boolean
   myRank?: number
   rows: AudienceRevealRow[]
   groups: { ranks: number[]; names: string[] }[]

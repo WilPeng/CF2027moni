@@ -40,6 +40,7 @@
         <div class="round-toolbar" style="margin-top:14px">
           <t-button type="submit" theme="primary" :loading="saving" :disabled="!canSave || loading">保存配置</t-button>
           <t-button variant="text" :disabled="!hasChanges || loading || saving" @click="handleReset">撤销修改</t-button>
+          <PreviousLineupDialog v-if="hasSavedTeams && !hasChanges && !saving && !loading" :round="currentRound" />
         </div>
         <details v-if="hasSavedTeams" class="round-disclosure">
           <summary>重建队伍</summary><p>清空本轮已有成员、队长和申请后，再按当前容量创建队伍。</p>
@@ -83,6 +84,7 @@ import type { GroupingMode } from '../../services/api'
 import { RECRUITMENT_OPTIONS } from '../../types/recruitment'
 import RoundSections from '../../components/common/RoundSections.vue'
 import AdminShowFormat from '../../components/admin/AdminShowFormat.vue'
+import PreviousLineupDialog from '../../components/admin/PreviousLineupDialog.vue'
 import AdminRoundTeamRatingRules from '../../components/admin/AdminRoundTeamRatingRules.vue'
 import EliminationStepEditor from '../../components/admin/EliminationStepEditor.vue'
 import { getAdminShowFormat } from '../../services/showFormatService'

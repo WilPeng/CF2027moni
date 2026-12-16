@@ -123,6 +123,8 @@
       <div class="round-panel-head">
         <div><h2>队伍目录</h2><p>共 {{ visibleTeams.length }} 支队伍。选择一支查看成员、属性和曲目。</p></div>
         <div class="round-toolbar">
+          <PreviousLineupDialog :round="roundFromRoute || seasonStore.currentRoundNumber"
+            @changed="teamStore.fetchTeams(currentRoundId)" />
           <t-input class="round-search" v-model="teamSearch" aria-label="搜索队伍或选手" clearable placeholder="搜索队伍或选手" />
           <t-checkbox v-model="onlyVacancies">只看有空位的队伍</t-checkbox>
         </div>
@@ -449,6 +451,7 @@ import ShowLineupPanel from '../../components/common/ShowLineupPanel.vue'
 import StagePhotoDialog from '../../components/admin/StagePhotoDialog.vue'
 import AdminSafetyPk from '../../components/admin/AdminSafetyPk.vue'
 import AdminTeamChat from '../../components/admin/AdminTeamChat.vue'
+import PreviousLineupDialog from '../../components/admin/PreviousLineupDialog.vue'
 import { useRoute } from 'vue-router'
 import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next'
 import { SettingIcon, RefreshIcon } from 'tdesign-icons-vue-next'

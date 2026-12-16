@@ -261,7 +261,8 @@ const fixedItems = computed(() => [
 
 // 赛程控制菜单
 const stageItems = computed(() => [
-  { path: `${gamePrefix.value}/admin/stage`, icon: '🎯', text: '赛程矩阵' }
+  { path: `${gamePrefix.value}/admin/stage`, icon: '🎯', text: '赛程矩阵' },
+  { path: `${gamePrefix.value}/admin/opening-stage`, icon: '🎬', text: '初舞台 1V1' }
 ])
 
 // 阶段配置（按新的阶段顺序，单个轮次内使用并发行动中心）

@@ -350,13 +350,17 @@
         <!-- ==================== 阶段三：喜爱度票数 ==================== -->
         <div class="step-section">
           <section v-if="customFormat && !formatState?.published" class="round-panel">
-            <p>公布本轮公演总榜后，可以发布喜爱度。</p>
-            <t-button variant="outline" @click="activeTab = 'format'">前往赛制编排</t-button>
+            <p v-if="formatState?.result">喜爱度已在后台生成。公演总榜公布后，可手动发布喜爱度揭晓。</p>
+            <template v-else>
+              <p>评分数据齐备后可在后台结算并生成喜爱度。选手端会继续显示当前的揭晓进度。</p>
+              <t-button theme="primary" :disabled="!canRunPerformance || restarting" :loading="settlingPopularity"
+                @click="handleSettlePopularity">结算并生成个人喜爱度</t-button>
+            </template>
           </section>
           <AudienceVoteView v-if="!customFormat || formatState?.result" :round-id="currentRoundIdComputed" embedded
             :publish-allowed="!customFormat || Boolean(formatState?.published)"
-            :elimination-allowed="showReadyForElimination && seasonStore.currentRoundNumber === currentRoundNumber"
-            :entering-elimination="advancingToDanger" @enter-elimination="handleGoToEliminationPage"
+            :elimination-allowed="canOpenStageControl"
+            :entering-elimination="advancingToDanger" @enter-elimination="openStageControl()"
             @release="handleAudienceVoteReleased" />
         </div>
       </section>
@@ -365,19 +369,22 @@
         <div class="round-panel-head">
           <div>
             <h2>淘汰交接</h2>
-            <p>公演结果揭晓后，可进入舞台与淘汰。未公开的个人喜爱度可以在淘汰名单确认后继续揭晓。</p>
+            <p v-if="customFormat">公演期间可现场安排选手上台，逐人揭晓安全、危险或暂别。公布公演总榜后，可进入正式淘汰确认名单。</p>
+            <p v-else>公演结果揭晓后，可进入舞台与淘汰。</p>
           </div>
           <div class="round-toolbar">
             <t-button variant="outline" @click="handleGoToAudienceVote">查看个人喜爱度</t-button>
             <t-button variant="outline"
-              :disabled="!showReadyForElimination || seasonStore.currentRoundNumber !== currentRoundNumber || advancingToDanger"
-              @click="handleGoToEliminationPage('team-elimination')">
+              :disabled="!canOpenStageControl || advancingToDanger"
+              @click="openStageControl('team-elimination')">
               设置团内淘汰与内投
             </t-button>
+            <t-button v-if="customFormat" variant="outline" :disabled="!canOpenStageControl || advancingToDanger"
+              @click="openStageControl()">前往舞台控制</t-button>
             <t-button theme="primary"
               :disabled="!showReadyForElimination || seasonStore.currentRoundNumber !== currentRoundNumber"
               :loading="advancingToDanger" @click="handleGoToEliminationPage()">
-              进入舞台与淘汰
+              {{ customFormat ? '进入正式淘汰' : '进入舞台与淘汰' }}
             </t-button>
           </div>
         </div>
@@ -444,7 +451,7 @@ import RehearsalStagePhoto from '../../components/common/RehearsalStagePhoto.vue
 import AdminRehearsalScenes from '../../components/admin/AdminRehearsalScenes.vue'
 import { getAdminRehearsalPreview } from '../../services/adminRehearsalFilmService'
 import type { AdminRehearsalFilm } from '../../services/adminRehearsalFilmService'
-import { getAdminShowFormat } from '../../services/showFormatService'
+import { getAdminShowFormat, runShowFormatAction } from '../../services/showFormatService'
 import type { AdminShowFormatState } from '../../types/showFormat'
 
 const router = useRouter()
@@ -598,6 +605,8 @@ function finishDigitAnimation(teamId: string, digit: string) {
 const fullVoteCount = computed(() => teamPerformanceResults.value.filter(votesVisibleOnBoard).length)
 const showReadyForElimination = computed(() => customFormat.value ? Boolean(formatState.value?.published)
   : audienceVoteReleased.value || (fullVoteCount.value > 0 && fullVoteCount.value === teamPerformanceResults.value.length))
+const canOpenStageControl = computed(() => seasonStore.currentRoundNumber === currentRoundNumber.value &&
+  (customFormat.value && canRunPerformance.value ? Boolean(formatState.value?.result) : showReadyForElimination.value))
 const voteTiles = computed(() => orderedTeams.value.map(team => {
   const players = getTeamPlayers(team)
   return {
@@ -994,13 +1003,14 @@ function handleAudienceVoteReleased() {
 }
 
 const advancingToDanger = ref(false)
+const settlingPopularity = ref(false)
 const restartDialogOpen = ref(false)
 const restartMode = ref('settlement')
 const restarting = ref(false)
 const canRestartPerformance = computed(() => canRunPerformance.value && (customFormat.value
   ? Boolean(formatState.value?.result || formatState.value?.stageResults.length) : hasCalculated.value))
 const restartBusy = computed(() => calculating.value || !!revealingTeamId.value || loadingTeamFilms.size > 0 || digitSaving.value ||
-  savingOrder.value || !!savingMatrixTeamId.value || advancingToDanger.value || performanceStore.audienceVoteLoading)
+  savingOrder.value || !!savingMatrixTeamId.value || advancingToDanger.value || settlingPopularity.value || performanceStore.audienceVoteLoading)
 
 function openRestartDialog() {
   restartMode.value = 'settlement'
@@ -1033,6 +1043,30 @@ async function handleRestartPerformance() {
   } finally {
     restarting.value = false
   }
+}
+
+async function handleSettlePopularity() {
+  const state = formatState.value
+  const roundId = currentRoundIdComputed.value
+  if (!state?.shows || state.result || !canRunPerformance.value || settlingPopularity.value || restarting.value) return
+  settlingPopularity.value = true
+  try {
+    const settled = await runShowFormatAction(roundId, state.revision, 'settle')
+    if (roundId === currentRoundIdComputed.value) {
+      formatState.value = settled
+      MessagePlugin.success('个人喜爱度已生成，仅管理员可见')
+    }
+  } catch (error) {
+    MessagePlugin.error(error instanceof Error ? error.message : '生成个人喜爱度失败')
+  } finally { settlingPopularity.value = false }
+}
+
+function openStageControl(tab?: 'team-elimination') {
+  if (!canOpenStageControl.value || advancingToDanger.value) return
+  if (!customFormat.value || !canRunPerformance.value) return handleGoToEliminationPage(tab)
+  return router.push({
+    name: 'AdminRoundElimination', params: { round: currentRoundNumber.value }, query: tab ? { tab } : undefined
+  })
 }
 
 async function handleGoToEliminationPage(tab?: 'team-elimination') {

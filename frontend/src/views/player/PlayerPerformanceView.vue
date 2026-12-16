@@ -5,6 +5,8 @@
         <p>第 {{ currentRound }} 公演</p>
         <h1>公演结果</h1>
         <span class="hero-status" :class="{ 'is-live': resultStatus.live }" role="status">{{ resultStatus.label }}</span>
+        <router-link v-if="inPerformance && audienceReveal?.eliminationPhase" class="result-action"
+          :to="{ name: 'PlayerElimination', params: { round: currentRound } }">查看内投和我的舞台结果</router-link>
       </div>
       <MemphisOrnaments class="memphis-stage-art" />
       <dl v-if="myShowStanding?.rank != null || myShowSafety || myAudienceRanking" class="hero-figures">
@@ -92,8 +94,8 @@
       <RehearsalFilmPanel :round="currentRound" published-only />
     </section>
 
-    <section v-else-if="resultSection === 'audience'" class="result-content" aria-label="喜爱度结果">
-      <div v-if="audienceReveal" class="round-panel">
+    <section v-else-if="resultSection === 'audience' && audienceReveal?.started" class="result-content" aria-label="喜爱度结果">
+      <div class="round-panel">
         <div class="round-panel-head"><h2>喜爱度结果</h2></div>
         <AudienceRevealBoard :key="roundId" v-model:dismissed-groups="dismissedAudienceGroups" :state="audienceReveal" dismissible />
       </div>
@@ -259,6 +261,7 @@ async function loadShowFormat() {
 // ===== 轮次状态 =====
 interface RoundStatus { started: boolean; settled: boolean; released: boolean; opened: boolean; seasonStage: string | null; generationMode: PerformanceGenerationMode }
 const roundStatus = ref<RoundStatus | null>(null)
+const inPerformance = computed(() => roundStatus.value?.seasonStage === 'performance')
 
 const phase = computed(() => {
   if (!roundStatus.value) return -1
@@ -357,7 +360,8 @@ function loadSeatDetail(seatNumber: number) {
 
 const audienceReveal = ref<AudienceRevealState | null>(null)
 const viewedAudienceStageId = ref<string | null>(null)
-const audienceStages = computed(() => audienceReveal.value?.eliminationPhase ? [] : audienceReveal.value?.stages ?? [])
+const audienceStages = computed(() => audienceReveal.value?.eliminationPhase && !inPerformance.value
+  ? [] : audienceReveal.value?.stages ?? [])
 const audienceStageSections = computed(() => audienceStages.value.map(stage => ({ key: stage.id, label: stage.title })))
 const viewedAudienceStage = computed(() => audienceStages.value.find(stage => stage.id === viewedAudienceStageId.value) ??
   audienceStages.value[audienceStages.value.length - 1])
@@ -395,8 +399,8 @@ async function fetchAudienceReveal() {
       const openAudience = route.query.tab === 'audience' && !audienceReveal.value?.rows.length && state.rows.length
       audienceReveal.value = state
       if (openAudience) resultSection.value = 'audience'
-      if (state.eliminationPhase && resultSection.value === 'audience-stage') resultSection.value = 'overview'
-      if (!state.eliminationPhase && latestStage && isNewStage && latestStage.revealedCount < latestStage.players.length) {
+      if (!audienceStages.value.length && resultSection.value === 'audience-stage') resultSection.value = 'overview'
+      if (audienceStages.value.length && latestStage && isNewStage && latestStage.revealedCount < latestStage.players.length) {
         viewedAudienceStageId.value = latestStage.id
         resultSection.value = 'audience-stage'
       }

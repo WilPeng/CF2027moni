@@ -240,6 +240,7 @@ app.use('/api/:gameId', (req, res, next) => {
 
 app.use('/api/:gameId/auth', require('./routes/auth'))
 app.use('/api/:gameId/season', require('./routes/season'))
+app.use('/api/:gameId/opening-stage', require('./routes/openingStage'))
 app.use('/api/:gameId/admin', require('./routes/admin'))
 app.use('/api/:gameId/users', require('./routes/users'))
 app.use('/api/:gameId/login-accounts', require('./routes/loginAccounts'))

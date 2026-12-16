@@ -14,7 +14,9 @@ const { settledShows, teamRatingReveals } = require('./performanceFormatReveal')
 const { rankedTeamGroups, stageForRule, currentRules, protectStageSurvivors } = require('./eliminationSchedule')
 
 async function eliminationProgressError(season, roundIndex, stage) {
-  if (roundIndex !== season.currentRound || stage !== 'elimination') {
+  const stayingInHandoff = roundIndex === season.currentRound && (stage === 'elimination' ||
+    (season.currentStage === 'performance' && ['performance', 'danger_confirm'].includes(stage)))
+  if (!stayingInHandoff) {
     const previous = await Round.findOne({ seasonId: season.id, index: season.currentRound })
     if (previous) {
       const filter = { roundId: { $in: roundIds(previous) } }
@@ -36,6 +38,11 @@ async function eliminationProgressError(season, roundIndex, stage) {
 
 function requirePlan(condition, message) {
   if (!condition) throw Object.assign(new Error(message), { status: 409 })
+}
+
+function canArrangeStage(season, round, format) {
+  return season?.id === round.seasonId && season.currentRound === round.index &&
+    (season.currentStage === 'elimination' || (season.currentStage === 'performance' && Boolean(format?.result)))
 }
 
 async function loadPlanContext(round, rankings, format) {
@@ -78,7 +85,7 @@ async function loadPlanContext(round, rankings, format) {
 async function loadBallotPerformances(round, format) {
   const rows = new Map()
   const add = (id, performance) => rows.set(id, [...(rows.get(id) ?? []), performance])
-  if (format?.published) {
+  if (format) {
     const shows = settledShows(format)
     const publicShows = new Set(format.revealed)
     const publicRatings = new Map(teamRatingReveals(format, shows).map(row => [row.stageId, new Set(row.playerIds)]))
@@ -92,7 +99,7 @@ async function loadBallotPerformances(round, format) {
         }
       }
     }
-  } else if (!format) {
+  } else {
     const filter = { roundId: { $in: roundIds(round) } }
     const [members, teams] = await Promise.all([RoundTeamMember.find(filter), TeamPerformance.find(filter)])
     const songs = new Map(teams.filter(team => team.songName).map(team => [team.teamId, team.songName]))
@@ -388,5 +395,5 @@ async function updatePlan(round, session, context, actor, body, progress) {
     { voterId: actor.userId, targetId: body.targetId }] })
 }
 
-module.exports = { eliminationProgressError, requirePlan, loadPlanContext, loadBallotPerformances, visiblePlan,
+module.exports = { eliminationProgressError, requirePlan, canArrangeStage, loadPlanContext, loadBallotPerformances, visiblePlan,
   lockedStagePlayers, overallStagePlayers, updatePlan }

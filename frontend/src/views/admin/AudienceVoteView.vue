@@ -150,8 +150,8 @@
             公布全部并完成揭晓
           </t-button>
           <t-tag v-else theme="success" variant="light">揭晓完成</t-tag>
-          <t-button v-if="eliminationAllowed && !eliminationPending" size="small" variant="outline"
-            :loading="enteringElimination" @click="emit('enterElimination')">进入舞台与淘汰</t-button>
+          <t-button v-if="eliminationAllowed" size="small" variant="outline"
+            :loading="enteringElimination" @click="emit('enterElimination')">前往舞台控制</t-button>
         </t-space>
       </div>
 
@@ -356,16 +356,16 @@ const selectedRanks = ref<number[]>([])
 const selectedTeam = ref('')
 const released = computed(() => !!revealState.value?.released)
 const eliminationPending = computed(() => !!revealState.value?.eliminationPhase && revealState.value.eliminationPhase !== 'confirmed')
-const canEditVotes = computed(() => revealState.value?.started === false && !revealError.value)
+const canEditVotes = computed(() => revealState.value?.started === false && !revealState.value.votesLocked && !revealError.value)
 const canOperate = computed(() => !!revealState.value && store.audienceRankings.length > 0 && !revealError.value &&
   !loadingRound.value && !store.audienceVoteLoading && !revealing.value && !releasing.value && !savingSeat.value)
-const canOpen = computed(() => canOperate.value && props.publishAllowed && !revealState.value?.started)
 const stageLive = computed(() => {
   const stage = revealState.value?.stage
   return stage && stage.revealedCount < stage.players.length
 })
-const canReveal = computed(() => canOperate.value && !!revealState.value?.started && !released.value &&
-  !stageLive.value && !eliminationPending.value)
+const canPublish = computed(() => canOperate.value && props.publishAllowed && !stageLive.value && !eliminationPending.value)
+const canOpen = computed(() => canPublish.value && !revealState.value?.started)
+const canReveal = computed(() => canPublish.value && !!revealState.value?.started && !released.value)
 const privateVotesByRank = computed(() => new Map(store.audienceRankings.map(row => [row.rank, row.votes])))
 const previewState = computed<AudienceRevealState>(() => ({
   started: false, released: false, rows: store.audienceRankings, groups: []
@@ -582,7 +582,8 @@ async function handleGenerate() {
     return
   }
 
-  if (store.audienceVoteLoading || revealing.value || releasing.value || savingSeat.value || revealState.value?.started) return
+  if (store.audienceVoteLoading || revealing.value || releasing.value || savingSeat.value ||
+      revealState.value?.started || revealState.value?.votesLocked) return
   const success = await store.generateAudienceVotes(roundId)
   if (success && roundId === currentRoundId.value) {
     MessagePlugin.success('大众评审投票已生成')

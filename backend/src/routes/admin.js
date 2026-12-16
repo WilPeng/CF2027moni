@@ -34,6 +34,7 @@ const AudienceVoteSession = require('../models/AudienceVoteSession')
 const { getCollection } = require('../config/db')
 const { GROUPING_MODES, RECRUITMENT_MODES, isRecruiting, readRecruitment, recruitmentProgressError } = require('../services/recruitment')
 const { guardRecruitmentRosterWrite } = require('./recruitment')
+const { OpeningStageError } = require('../services/openingStage')
 
 // ===== 辅助函数 =====
 
@@ -98,6 +99,7 @@ router.post('/progress/set', auth, requireAdmin, async (req, res) => {
     res.json({ success: true, data: { currentRound: season.currentRound, currentStage: season.currentStage, currentStageName: getStageName(season.currentStage) } })
   } catch (e) {
     console.error(e)
+    if (e instanceof OpeningStageError) return res.status(e.status).json({ success: false, error: e.message, code: e.code })
     res.status(500).json({ success: false, error: '设置进度失败', code: 'SERVER_ERROR' })
   }
 })
@@ -141,6 +143,7 @@ router.post('/progress/next', auth, requireAdmin, async (req, res) => {
     })
   } catch (e) {
     console.error(e)
+    if (e instanceof OpeningStageError) return res.status(e.status).json({ success: false, error: e.message, code: e.code })
     res.status(500).json({ success: false, error: '推进失败', code: 'SERVER_ERROR' })
   }
 })

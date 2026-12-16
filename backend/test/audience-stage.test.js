@@ -407,4 +407,80 @@ test('a round supports multiple audience stages with editable casts and isolated
     const privateRanking = await request(`${base}/reveal?roundId=${roundId}`, a2)
     assert.ok(privateRanking.rows.every(row => !Object.hasOwn(row, 'votes')))
   })
+
+  await t.test('a team can reveal its stage outcomes during the show while personal popularity stays private', async () => {
+    const roundId = 'live-show-round'
+    const round = 5
+    const teamIds = ['late-team', 'lead-team']
+    const cast = [['live-alice', 'live-bob'], ['live-carol']]
+    await getCollection('Season').updateOne({ id: season.id }, { $set: { currentRound: round, currentStage: 'preparation' } })
+    await getCollection('Round').insertOne({ id: roundId, index: round, seasonId: season.id, teamCount: 2, gameId })
+    await getCollection('User').insertMany(cast.flat().map(id => ({
+      id, name: id, role: 'player', loginCode: id, gameId
+    })))
+    await getCollection('RoundTeam').insertMany(teamIds.map((id, index) => ({ id, name: id, roundId, index: index + 1 })))
+    await getCollection('RoundTeamMember').insertMany(cast.flatMap((ids, index) => ids.map(playerId => ({
+      roundId, playerId, teamId: teamIds[index]
+    }))))
+    const viewer = { token: (await login(cast[0][0])).token }
+    const formatPath = '/performance/show-format'
+    const revealPath = base + '/reveal'
+    const planPath = revealPath + '/elimination'
+    const stagePath = revealPath + '/stage'
+    const write = (path, body = {}, status = 200, method = 'POST') =>
+      request(path, { ...admin, method, status, body: { roundId, ...body } })
+    const read = (path, actor = viewer) => request(path + '?roundId=' + roundId, actor)
+    const move = (stage, status = 200) =>
+      request('/season/set', { ...admin, method: 'POST', status, body: { round, stage } })
+    const shows = ['team_show', 'x_show', 'pre_show', 'pk_show'].map(kind => ({
+      kind, enabled: ['team_show', 'x_show'].includes(kind), scoreSource: 'manual',
+      includeScore: true, tieAward: 'all', winnerBonus: 0,
+      entries: ['team_show', 'x_show'].includes(kind) ? teamIds.map((teamId, index) => ({
+        id: kind + '-' + index, name: teamId, teamId, score: 50 + index * 10,
+        playerIds: kind === 'x_show' ? [cast[index][0]] : []
+      })) : []
+    }))
+    const { revision } = await write(formatPath, { revision: 0, shows }, 200, 'PUT')
+    await move('performance')
+    await write(formatPath + '/settle', { revision })
+    assert.equal((await read(base + '/ranking', admin)).rankings.length, 3)
+    assert.deepEqual((await read(base + '/ranking')).rankings, [])
+    assert.deepEqual((await read(revealPath)).rows, [])
+    await write(formatPath + '/publish', { revision, kind: 'team_show' })
+    await move('elimination', 409)
+
+    const plan = await write(planPath, { action: 'start' })
+    assert.deepEqual(plan.bottomTeams.team_show, [teamIds[0]])
+    assert.equal(plan.schedule, null)
+    assert.deepEqual((await read(revealPath)).rows, [])
+    const stageId = 'stage-1'
+    const players = [{ playerId: cast[0][0], outcome: 'danger' }, { playerId: cast[0][1], outcome: 'safe' }]
+    await write(stagePath, { action: 'open', stageId, title: '团秀垫底团', players })
+    await write(stagePath, { action: 'next', stageId, index: 0 })
+    const live = await read(revealPath)
+    assert.equal(live.started, false)
+    assert.deepEqual(live.rows, [])
+    assert.equal(live.stage.players[0].outcome, 'danger')
+    assert.equal(live.stage.players[1].outcome, undefined)
+    await write(revealPath, { action: 'open' }, 409)
+    await write(stagePath, { action: 'next', stageId, index: 1 })
+    await write(planPath, { action: 'apply' }, 409)
+    assert.deepEqual((await read(formatPath)).shows.map(show => show.kind), ['team_show'])
+    assert.equal((await read(formatPath)).standings, null)
+
+    await write(formatPath + '/publish', { revision, kind: 'x_show' })
+    await write(formatPath + '/publish', { revision, kind: 'all' })
+    await move('danger_confirm')
+    await move('elimination')
+    await write(planPath, { action: 'apply' })
+    await write(planPath, { action: 'finish' })
+    await write(base + '/release', {}, 409)
+    assert.deepEqual((await read(revealPath)).rows, [])
+    await write(revealPath, { action: 'open' })
+    const opened = await read(revealPath)
+    assert.equal(opened.stage.revealedCount, 2)
+    assert.deepEqual(opened.rows, [{ rank: 1 }, { rank: 2 }, { rank: 3 }])
+    await write(base + '/release')
+    assert.ok((await read(revealPath)).rows.every(row => Number.isInteger(row.votes)))
+  })
 })

@@ -70,4 +70,5 @@ export interface InitialAttributeResult {
   claim: InitialAttributeClaim | null
   draw: InitialAttributeDraw | null
   attributes: AttributeValues | null
+  openingStageScore?: number | null
 }

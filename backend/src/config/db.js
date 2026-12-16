@@ -7,6 +7,8 @@ const COLLECTIONS = [
   'AuthSession',     // 登录会话（到期自动清除）
   'RememberedLogin', // 快捷登录凭据（到期自动清除）
   'Season',          // 赛季（一个）
+  'OpeningStage',    // 赛季初舞台 1V1 PK
+  'OpeningStagePhoto', // 初舞台定装照
   'Round',           // 轮次（一公/二公/...）
   'RoundArchive',    // 重开后可查询的历史轮次索引
   'RoundTeam',       // 轮次内的队伍（替代 Team）

@@ -188,6 +188,8 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { getAccountPlayers, getAvatarUrl, getCurrentUser } from '../services/api'
 import type { GroupingMode } from '../services/api'
 import { playerStagePath } from '../router/playerStage'
+import { getOpeningStage } from '../services/openingStageService'
+import { useSfRefresh } from '../composables/useSfRefresh'
 
 const authStore = useAuthStore()
 const seasonStore = useSeasonStore()
@@ -195,6 +197,15 @@ const realtime = useSfRealtimeStore()
 const route = useRoute()
 const router = useRouter()
 const mobileMenuOpen = ref(false)
+const openingStageVisible = ref(false)
+
+async function loadOpeningStageLink() {
+  const stage = await getOpeningStage().catch(() => null)
+  if (stage) openingStageVisible.value = stage.status !== 'draft'
+}
+
+useSfRefresh(loadOpeningStageLink, /\/opening-stage(?:$|\/)|\/season\/(?:reset|restart)/)
+watch(() => realtime.connected, connected => { if (connected) void loadOpeningStageLink() })
 
 // 管理员切换轮次/赛季配置后，选手端通过 websocket 实时跟进（进度、菜单、当前轮分组模式）
 watch(() => realtime.seasonTick, async () => {
@@ -311,6 +322,7 @@ const stageClass = computed(() => {
 const fixedItems = computed(() => [
   { path: `${gamePrefix.value}/player/home`, icon: '🏠', text: '首页' },
   { path: `${gamePrefix.value}/player/profile`, icon: '✨', text: '我的属性' },
+  ...(openingStageVisible.value ? [{ path: `${gamePrefix.value}/player/opening-stage`, text: '初舞台 1V1' }] : []),
   { path: `${gamePrefix.value}/player/chat`, icon: '💬', text: '聊天室' },
   { path: `${gamePrefix.value}/player/history`, icon: '📝', text: '我的记录' }
 ])
@@ -508,6 +520,7 @@ async function refreshCurrentUser() {
 
 onMounted(async () => {
   realtime.connect()
+  void loadOpeningStageLink()
   await refreshCurrentUser()
   try {
     await seasonStore.fetchProgress()

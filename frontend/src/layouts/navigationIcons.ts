@@ -13,7 +13,7 @@ const icons: Record<string, typeof DashboardIcon> = {
   training: LayersIcon, 'training-cards': LayersIcon, 'training-records': ViewListIcon,
   preparation: TaskIcon, concurrent: ActivityIcon, captain: FlagIcon, captain_vote: FlagIcon,
   captain_choice: FlagIcon, 'captain-choice': FlagIcon, 'captain-draft': FlagIcon,
-  performance: PlayCircleIcon, performance_draw: ActivityIcon, 'performance-draw': ActivityIcon,
+  performance: PlayCircleIcon, 'opening-stage': PlayCircleIcon, performance_draw: ActivityIcon, 'performance-draw': ActivityIcon,
   ranking: ChartBarIcon, 'audience-vote': ChartBarIcon, danger_confirm: FlagIcon, elimination: FlagIcon,
   'rating-mechanisms': SettingIcon,
 }

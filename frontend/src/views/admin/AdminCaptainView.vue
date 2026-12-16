@@ -10,6 +10,7 @@
       <div class="round-panel-head">
         <div><h2>队伍席位</h2><p>选中队伍即可指定、替换或取消队长。</p></div>
         <div class="round-toolbar">
+          <PreviousLineupDialog :round="currentRound" @changed="teamStore.fetchTeams(roundId)" />
           <t-button theme="primary" :disabled="loading || saving || !votePlan.length" @click="openPlan('votes')">按得票补齐空缺</t-button>
           <t-button variant="outline" :disabled="loading || saving || !randomPlanAvailable" @click="openPlan('random')">随机补齐空缺</t-button>
         </div>
@@ -132,6 +133,7 @@ import { usePlayerStore } from '../../stores/playerStore'
 import { useSeasonStore } from '../../stores/seasonStore'
 import { useTeamStore } from '../../stores/teamStore'
 import RoundSections from '../../components/common/RoundSections.vue'
+import PreviousLineupDialog from '../../components/admin/PreviousLineupDialog.vue'
 import type { PlayerResult } from '../../types/performance'
 import type { RoundTeam } from '../../types/round'
 import type { User } from '../../types/user'

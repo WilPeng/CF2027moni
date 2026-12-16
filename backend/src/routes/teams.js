@@ -3,6 +3,8 @@ const { auth, requireAdmin } = require('../middleware/auth')
 const { generateId, logAction, maskPlayer, getCurrentSeason, ACTION_TYPES } = require('../utils/helpers')
 const { getCollection } = require('../config/db')
 const { planTeamSetup } = require('../services/teamSetupService')
+const { loadPreviousTeamRoster, planRosterImport } = require('../services/previousTeamRoster')
+const { roundIds } = require('../services/performanceMutation')
 const RoundTeam = require('../models/RoundTeam')
 const RoundTeamMember = require('../models/RoundTeamMember')
 const RoundCaptain = require('../models/RoundCaptain')
@@ -78,7 +80,7 @@ router.use('/:teamId/stage-photo', auth, requireAdmin, createStagePhotoRouter(ge
 router.use('/chat', createTeamChatRouter(getRound))
 router.use('/recruitment', createRecruitmentRouter(getRound))
 
-const rosterWrites = /^\/(?:setup|admin\/(?:manual-assign|random-assign)|auto-form|free\/(?:join|leave)|draft\/(?:start|pick|reset)|select-song|preference|(?:match|assign)-preferences|invites\/[^/]+\/(?:accept|reject)|[^/]+\/(?:captain|members\/(?:add|remove)|lock|unlock|invite|apply|applications\/[^/]+\/(?:accept|reject)))\/?$/
+const rosterWrites = /^\/(?:setup|admin\/(?:manual-assign|random-assign|previous-lineup)|auto-form|free\/(?:join|leave)|draft\/(?:start|pick|reset)|select-song|preference|(?:match|assign)-preferences|invites\/[^/]+\/(?:accept|reject)|[^/]+\/(?:captain|members\/(?:add|remove)|lock|unlock|invite|apply|applications\/[^/]+\/(?:accept|reject)))\/?$/
 
 const checkRosterWrite = guardRecruitmentRosterWrite(async req => {
   const [, first, second] = req.path.split('/')
@@ -1026,13 +1028,13 @@ router.post('/draft/reset', auth, requireAdmin, async (req, res) => {
 
 let captainAssignmentQueue = Promise.resolve()
 
-async function updateTeamCaptain(req, res) {
+async function updateTeamCaptain(req, res, { teamId = req.params.teamId, body = req.body } = {}) {
   let newMemberId
   let savedTeam = false
   try {
-    const { userId, playerId, roundId, expectedCaptainId } = req.body
+    const { userId, playerId, roundId, expectedCaptainId } = body
     const targetPlayerId = playerId || userId
-    const team = await RoundTeam.findOne({ id: req.params.teamId })
+    const team = await RoundTeam.findOne({ id: teamId })
     if (!team) return res.status(404).json({ success: false, error: '队伍不存在', code: 'NOT_FOUND' })
 
     const isRemoving = !targetPlayerId
@@ -1136,6 +1138,83 @@ router.post('/:teamId/captain', auth, requireAdmin, (req, res) => {
   const operation = captainAssignmentQueue.then(() => updateTeamCaptain(req, res))
   captainAssignmentQueue = operation.catch(() => {})
   return operation
+})
+
+async function getLineupRound(roundId) {
+  if (typeof roundId !== 'string' || !roundId) return null
+  const [round, season] = await Promise.all([getRound(roundId), getCurrentSeason()])
+  if (!round?.seasonId || round.seasonId !== season?.id || round.index <= 1) return null
+  const editable = round.index === season.currentRound &&
+    ['preparation', 'captain_vote', 'concurrent'].includes(season.currentStage)
+  return { round, editable }
+}
+
+router.get('/admin/previous-lineup', auth, requireAdmin, async (req, res) => {
+  try {
+    const context = await getLineupRound(req.query.roundId)
+    if (!context) return res.status(404).json({ success: false, error: '请先保存本轮队伍配置。' })
+    const data = await loadPreviousTeamRoster(context.round)
+    res.json({ success: true, data: { ...data, editable: context.editable } })
+  } catch (error) {
+    console.error('Load previous lineup failed:', error)
+    res.status(500).json({ success: false, error: '读取上一公名单失败。' })
+  }
+})
+
+router.post('/admin/previous-lineup', auth, requireAdmin, async (req, res) => {
+  try {
+    const { roundId, teamId, sourceTeamId, playerIds, captainId, expectedCaptainId } = req.body || {}
+    const context = await getLineupRound(roundId)
+    const reject = error => res.status(409).json({ success: false, error })
+    if (!context?.editable) return reject('请在当前公演的预先准备、队长选举或组队阶段操作。')
+    const { round } = context
+    const { teams, previousTeams, previousCaptains, players } = await loadPreviousTeamRoster(round)
+    const target = teams.find(team => team.id === teamId)
+    if (!target || target.locked) return reject('请选择本轮未锁定的队伍。')
+    const activeDraft = round.groupingMode === 'captain_draft' &&
+      await RoundDraft.findOne({ roundId: { $in: roundIds(round) }, status: 'active' })
+    if (activeDraft) return reject('互动选秀进行中，请在选秀页面管理队伍。')
+
+    const oldCaptains = new Set(previousCaptains.map(captain => captain.id))
+    const previousTeam = previousTeams.find(team => team.id === sourceTeamId)
+    const selectedIds = sourceTeamId ? previousTeam?.memberIds : captainId ? [captainId] : playerIds
+    if (!Array.isArray(selectedIds) || !selectedIds.length ||
+        (!sourceTeamId && selectedIds.some(id => !oldCaptains.has(id)))) {
+      return res.status(400).json({ success: false, error: '请选择上一公的队伍或队长。' })
+    }
+    const selected = new Set(selectedIds)
+    const eligible = players.filter(player => selected.has(player.id) && !player.unavailable)
+    if (!eligible.length || (!sourceTeamId && eligible.length !== selected.size)) {
+      return reject(sourceTeamId ? '这支队伍没有可用选手。' : '所选队长中有不可用选手，请重新选择。')
+    }
+    const plan = planRosterImport(teams, target, eligible)
+    if (plan.error) return reject(plan.error)
+
+    if (captainId && !sourceTeamId) {
+      return await updateTeamCaptain(req, res, {
+        teamId, body: { roundId: target.roundId, playerId: captainId, expectedCaptainId }
+      })
+    }
+
+    const entries = plan.addedIds.map(playerId => ({
+      id: generateId(), roundId: target.roundId, roundIndex: round.index, teamId, playerId
+    }))
+    try {
+      await RoundTeamMember.insertMany(entries)
+    } catch (error) {
+      await RoundTeamMember.deleteMany({ id: { $in: entries.map(entry => entry.id) } })
+        .catch(rollback => console.error('Rollback previous lineup import failed:', rollback))
+      throw error
+    }
+    if (entries.length) {
+      logAction(req.user.userId, req.user.name || 'admin', 'admin', ACTION_TYPES.TEAM_MANUAL_ASSIGN, 'team', teamId,
+        `从上一公名单加入 ${entries.length} 名成员`)
+    }
+    res.json({ success: true, data: { added: entries.length, skipped: selected.size - eligible.length } })
+  } catch (error) {
+    console.error('Import previous lineup failed:', error)
+    res.status(500).json({ success: false, error: '保存上一公名单失败。' })
+  }
 })
 
 // ===== POST /api/teams/:teamId/members/add - 添加单个成员 =====

@@ -104,7 +104,8 @@ function playerResult(player) {
   return {
     claim: player?.initialAttributesClaim ?? null,
     draw: player?.initialAttributesDraw ?? null,
-    attributes: player?.attributes ?? null
+    attributes: player?.attributes ?? null,
+    openingStageScore: player?.openingStageScore ?? null
   }
 }
 
@@ -123,9 +124,8 @@ async function getInitialAttributesStatus(seasonId, user) {
     ranges: config.ranges,
     rerolls: config.rerolls,
     version: config.version,
+    ...playerResult(player),
     claim: redraw ? null : player?.initialAttributesClaim ?? null,
-    draw: player?.initialAttributesDraw ?? null,
-    attributes: player?.attributes ?? null,
     redraw
   }
 }
@@ -177,10 +177,14 @@ function rerollDigit(value, scale) {
   return value + (replacement - digit) * scale
 }
 
-function saveClaim(users, filter, attributes, automatic, options) {
+function drawOpeningStageScore() {
+  return randomInt(100, 301)
+}
+
+function saveClaim(users, filter, attributes, automatic, options, openingStageScore) {
   const claimedAt = new Date().toISOString()
   return users.findOneAndUpdate(filter, {
-    $set: { initialAttributesClaim: { attributes, claimedAt, automatic }, attributes, updatedAt: claimedAt },
+    $set: { initialAttributesClaim: { attributes, claimedAt, automatic }, attributes, openingStageScore, updatedAt: claimedAt },
     $unset: { initialAttributesDraw: '', initialAttributesReopenEligible: '' }
   }, { ...options, returnDocument: 'after' })
 }
@@ -224,9 +228,10 @@ function claimInitialAttributes(seasonId, userId, version) {
       ? { ...baseFilter, 'initialAttributesClaim.automatic': true, initialAttributesReopenEligible: true }
       : { ...filter, initialAttributesDraw: { $exists: false } }
     const draw = { id: randomUUID(), attributes, required: config.rerolls, used: 0 }
+    const openingStageScore = player.openingStageScore ?? drawOpeningStageScore()
     const updated = config.rerolls === 0
-      ? await saveClaim(users, claimable, attributes, false, options)
-      : await users.findOneAndUpdate(claimable, { $set: { initialAttributesDraw: draw } }, {
+      ? await saveClaim(users, claimable, attributes, false, options, openingStageScore)
+      : await users.findOneAndUpdate(claimable, { $set: { initialAttributesDraw: draw, openingStageScore } }, {
         ...options, returnDocument: 'after'
       })
     if (updated) return playerResult(updated)
@@ -260,7 +265,7 @@ function rerollInitialAttribute(seasonId, userId, input) {
     delete baseFilter.initialAttributesClaim
     const expected = { ...baseFilter, 'initialAttributesDraw.id': drawId, 'initialAttributesDraw.used': used }
     const updated = next.used === draw.required
-      ? await saveClaim(users, expected, attributes, false, options)
+      ? await saveClaim(users, expected, attributes, false, options, player.openingStageScore ?? drawOpeningStageScore())
       : await users.findOneAndUpdate(expected, { $set: { initialAttributesDraw: next } }, {
         ...options, returnDocument: 'after'
       })
@@ -366,7 +371,8 @@ async function settleIncompleteInitialAttributes(season, options) {
   for (const player of players) {
     const base = player.initialAttributesDraw?.attributes ?? drawAttributes(config)
     const attributes = Object.fromEntries(attributeKeys.map(key => [key, rerollDigit(base[key], 1)]))
-    await saveClaim(users, { ...filter, id: player.id }, attributes, true, options)
+    await saveClaim(users, { ...filter, id: player.id }, attributes, true, options,
+      player.openingStageScore ?? drawOpeningStageScore())
   }
 }
 
@@ -374,5 +380,5 @@ module.exports = {
   InitialAttributesError, serializePreseasonMutation, isPreseason,
   getInitialAttributesStatus, configureInitialAttributes, claimInitialAttributes,
   rerollInitialAttribute, settleIncompleteInitialAttributes,
-  reopenInitialAttributes, closeInitialAttributes
+  reopenInitialAttributes, closeInitialAttributes, drawOpeningStageScore
 }

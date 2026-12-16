@@ -20,6 +20,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('../layouts/PlayerLayout.vue'),
     children: [
       { path: 'home', name: 'PlayerHome', component: () => import('../views/player/PlayerHomeView.vue') },
+      { path: 'opening-stage', name: 'PlayerOpeningStage', component: () => import('../views/OpeningStageView.vue') },
       { path: 'profile', name: 'PlayerProfile', component: () => import('../views/player/PlayerProfileView.vue') },
       { path: 'chat', name: 'PlayerChat', component: () => import('../views/ChatView.vue') },
       { path: 'history', name: 'PlayerHistory', component: () => import('../views/player/PlayerHistoryView.vue') },
@@ -54,6 +55,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('../layouts/AdminLayout.vue'),
     children: [
       { path: 'dashboard', name: 'AdminDashboard', component: () => import('../views/admin/AdminDashboardView.vue') },
+      { path: 'opening-stage', name: 'AdminOpeningStage', component: () => import('../views/OpeningStageView.vue'), props: { admin: true } },
       { path: 'players', name: 'AdminPlayers', component: () => import('../views/admin/AdminPlayerView.vue') },
       { path: 'stage', name: 'AdminStage', component: () => import('../views/admin/AdminStageView.vue') },
       { path: 'performance-rounds', redirect: { name: 'AdminStage' } },

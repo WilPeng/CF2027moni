@@ -7,48 +7,53 @@
         {{ result.automatic ? '开赛时，系统已将三项属性的个位各重抽一次并锁定结果。' : '初始属性已锁定。' }}
       </p>
       <template v-else-if="activeDraw">
-        <p role="status">已重抽 {{ activeDraw.used }} / {{ activeDraw.required }} 次，还须重抽 {{ activeDraw.required - activeDraw.used }} 次。</p>
-        <p>点击要重抽的一位数字，可以多次选择同一位。用完次数后自动锁定。</p>
+        <p role="status"><strong>还须重抽 {{ activeDraw.required - activeDraw.used }} 次</strong>（已用 {{ activeDraw.used }} / {{ activeDraw.required }} 次）。用完后自动锁定。</p>
+        <p>点数字下方的「重抽」按钮，可以重复重抽同一位。</p>
       </template>
       <p v-else-if="showClaim">
         <template v-if="status?.redraw">
           管理员已重新开放补抽，你可以重新抽取初始属性，抽取结果会覆盖当前属性。
         </template>
         <template v-else>
-          {{ isRandom ? '按下列范围抽取起始值。' : '抽取下列起始值。' }}
+          {{ isRandom ? '先随机抽出下列三项属性的六位起始数字。' : '抽取下列起始值。' }}
         </template>
-        <template v-if="status?.rerolls">抽取后须用完 {{ status.rerolls }} 次重抽。</template>
+        <template v-if="status?.rerolls">须用完 {{ status.rerolls }} 次重抽才会锁定结果。</template>
       </p>
     </div>
     <dl v-if="showClaim || values || rollingDigits.length" class="attribute-grid">
       <div v-for="(field, index) in initialAttributeFields" :key="field.key" class="attribute">
         <dt>{{ field.label }}</dt>
         <dd v-if="rollingDigits.length || (values && values[field.key] <= 99)" class="digits">
-          <component
-            :is="activeDraw || rollingDigits.length ? 'button' : 'span'"
-            v-for="(place, offset) in digitPlaces"
-            :key="place"
-            class="digit"
-            :type="activeDraw || rollingDigits.length ? 'button' : undefined"
-            :role="activeDraw || rollingDigits.length ? undefined : 'img'"
-            :aria-disabled="activeDraw || rollingDigits.length ? busy || !activeDraw : undefined"
-            :aria-label="digitLabel(field.label, field.key, offset)"
-            @click="reroll(index * 2 + offset)"
-          >
-            <VoteRevealDigits
-              :key="reelKey"
-              :digits="1"
-              :votes="digitValue(field.key, offset)"
-              :reveal="rollingDigits.includes(index * 2 + offset) && !revealStarts ? hiddenDigit : revealedDigit"
-              :reveal-starts="rollingDigits.includes(index * 2 + offset) ? revealStarts : undefined"
-              aria-hidden="true"
-              @digit-settled="finishRolling(index * 2 + offset)"
-            />
-          </component>
+          <div v-for="(place, offset) in digitPlaces" :key="place" class="digit-column">
+            <div class="digit" role="img" :aria-label="digitLabel(field.label, field.key, offset, index * 2 + offset)">
+              <VoteRevealDigits
+                :key="reelKey"
+                :digits="1"
+                :votes="digitValue(field.key, offset)"
+                :reveal="rollingDigits.includes(index * 2 + offset) && !revealStarts ? hiddenDigit : revealedDigit"
+                :reveal-starts="rollingDigits.includes(index * 2 + offset) ? revealStarts : undefined"
+                aria-hidden="true"
+                @digit-settled="finishRolling(index * 2 + offset)"
+              />
+            </div>
+            <button
+              v-if="activeDraw"
+              type="button"
+              class="digit-reroll"
+              :aria-label="`重抽${field.label}${place}`"
+              :disabled="busy"
+              @click="reroll(index * 2 + offset)"
+            >
+              重抽
+            </button>
+          </div>
         </dd>
         <dd v-else>{{ values?.[field.key] ?? displayRange(field.key) }}</dd>
       </div>
     </dl>
+    <p v-if="status?.openingStageScore != null && (result || activeDraw) && !rollingDigits.length">
+      初舞台得分 <strong>{{ status.openingStageScore }}</strong>
+    </p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div v-if="showClaim || error">
       <t-button v-if="showClaim" theme="primary" :loading="requesting || rollingDigits.length > 0"
@@ -87,7 +92,7 @@ let reloadPending = false
 
 const showClaim = computed(() => status.value?.open && !status.value.claim && !status.value.draw)
 const activeDraw = computed(() => status.value?.open ? status.value.draw : null)
-const result = computed(() => props.showResult || showLocalResult.value ? status.value?.claim : null)
+const result = computed(() => !activeDraw.value && (props.showResult || showLocalResult.value) ? status.value?.claim : null)
 const values = computed(() => activeDraw.value?.attributes ?? result.value?.attributes)
 const isRandom = computed(() => status.value?.mode === 'random')
 const busy = computed(() => requesting.value || loading.value || rollingDigits.value.length > 0)
@@ -103,10 +108,9 @@ function digitValue(key: keyof AttributeRanges, offset: number) {
   return offset === 0 ? Math.floor(value / 10) : value % 10
 }
 
-function digitLabel(label: string, key: keyof AttributeRanges, offset: number) {
-  const digit = values.value ? digitValue(key, offset) : '抽取中'
-  const action = activeDraw.value ? '重抽' : ''
-  return `${action}${label}${digitPlaces[offset]} ${digit}`
+function digitLabel(label: string, key: keyof AttributeRanges, offset: number, index: number) {
+  const digit = rollingDigits.value.includes(index) ? '抽取中' : digitValue(key, offset)
+  return `${label}${digitPlaces[offset]} ${digit}`
 }
 
 function finishRolling(index: number) {
@@ -193,7 +197,7 @@ function reroll(digit: number) {
 }
 
 onMounted(load)
-useSfRefresh(load, /\/season\/(?!initial-attributes\/(?:claim|reroll))|\/admin\/progress\/|\/performance\/|\/admin\/concurrent\/publish/)
+useSfRefresh(load, /\/season\/(?!initial-attributes\/(?:claim|reroll))|\/opening-stage$|\/admin\/progress\/|\/performance\/|\/admin\/concurrent\/publish/)
 </script>
 
 <style scoped>
@@ -213,10 +217,25 @@ p { margin: 0; color: var(--text-secondary); }
 .attribute { min-width: 0; padding: 6px 2px; text-align: center; border: 1px solid var(--card-border); border-radius: 8px; }
 dt { color: var(--text-secondary); font-size: 13px; }
 dd { margin: 4px 0 0; font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.digits { display: flex; justify-content: center; }
-.digit { display: inline-flex; min-width: 0; padding: 2px; border: 0; border-radius: 8px; background: transparent; }
-button.digit[aria-disabled="false"] { cursor: pointer; }
-button.digit[aria-disabled="false"]:hover, button.digit:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
+.digits { display: flex; justify-content: center; gap: 4px; }
+.digit-column { display: grid; min-width: 0; justify-items: center; gap: 4px; }
+.digit { display: inline-flex; }
+.digit-reroll {
+  width: 100%;
+  min-height: 36px;
+  padding: 2px 3px;
+  border: 1px solid var(--td-brand-color);
+  border-radius: 6px;
+  background: var(--td-brand-color-light);
+  color: var(--td-brand-color);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.digit-reroll:enabled:hover { background: var(--td-brand-color); color: var(--td-text-color-anti); }
+.digit-reroll:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: 2px; }
+.digit-reroll:disabled { opacity: 0.55; cursor: default; }
 .digit :deep(.vote-reveal-digits) { min-width: 0; padding: 0; }
 .digit :deep(.digit-slot) { --digit-height: 44px; width: clamp(24px, 8vw, 40px); border-radius: 7px; }
 .digit :deep(.digit-num) { font-size: 27px; }

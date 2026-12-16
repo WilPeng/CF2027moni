@@ -21,7 +21,7 @@
           <div>
             <strong>开启本轮后可设置赛制和内投</strong>
             <p v-if="editable">开启后会暂停尚未公开的个人喜爱度揭晓，直到确认最终淘汰名单。</p>
-            <p v-else>请先完成公演揭晓，再从「公演 → 淘汰交接」进入本轮淘汰。</p>
+            <p v-else>请从「公演 → 淘汰交接」进入本轮舞台控制。</p>
           </div>
           <t-button v-if="editable" theme="primary" :loading="busy" @click="startWorkspace('rules')">开启并设置规则</t-button>
           <router-link v-else :to="handoffLink">前往淘汰交接</router-link>
@@ -63,8 +63,9 @@
               <p v-else-if="!stepReady">完成本步所有舞台揭晓后，即可确认本步淘汰。</p>
               <t-popconfirm v-if="stepReady || schedule.active.applying"
                 content="写入本步淘汰名单并更新在赛名单？下一步将使用更新后的名单。" @confirm="runStep('completeStep')">
-                <t-button theme="primary" :loading="busy">确认本步淘汰</t-button>
+                <t-button theme="primary" :loading="busy" :disabled="!canConfirmResults">确认本步淘汰</t-button>
               </t-popconfirm>
+              <p v-if="stepReady && !canConfirmResults">进入正式淘汰后可确认本步名单。</p>
             </template>
           </template>
         </div>
@@ -218,7 +219,8 @@
         <div class="round-panel-head">
           <div>
             <h2 tabindex="-1">{{ plan.phase === 'confirmed' ? '淘汰名单已确认' : '确认淘汰名单' }}</h2>
-            <p v-if="plan.phase === 'arranging'">舞台结果确认后，暂别选手正式淘汰，危险选手可参加 PK。没有危险选手也可结束本轮淘汰。</p>
+            <p v-if="plan.phase === 'arranging' && !canConfirmResults">公演期间可继续揭晓舞台。进入正式淘汰后可确认名单和安排 PK。</p>
+            <p v-else-if="plan.phase === 'arranging'">舞台结果确认后，暂别选手正式淘汰，危险选手可参加 PK。没有危险选手也可结束本轮淘汰。</p>
             <p v-else-if="plan.phase === 'applying'">舞台结果正在写入。若上次操作中断，可重试确认。</p>
             <p v-else-if="plan.phase === 'pk'">可在现场 PK 处理危险队列，也可直接确认现有淘汰名单，队列剩余选手晋级。</p>
             <p v-else>可以继续本轮个人喜爱度揭晓。</p>
@@ -226,7 +228,7 @@
           <div class="rule-actions">
             <t-popconfirm v-if="editable && (plan.phase === 'arranging' || plan.phase === 'applying')"
               content="将已揭晓的暂别与危险结果写入正式名单？" @confirm="change({ action: 'apply' })">
-              <t-button theme="primary" :loading="busy" :disabled="stageLive || stepPending || plan.rules.some(rule => !rule.stageId)">
+              <t-button theme="primary" :loading="busy" :disabled="!canConfirmResults || stageLive || stepPending || plan.rules.some(rule => !rule.stageId)">
                 确认舞台结果
               </t-button>
             </t-popconfirm>
@@ -274,6 +276,7 @@ import { useRoute } from 'vue-router'
 const props = defineProps<{
   roundId: string
   editable: boolean
+  canConfirmResults: boolean
   queueSize: number
   pendingPk: boolean
   eliminatedNames: string[]

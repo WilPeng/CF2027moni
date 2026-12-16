@@ -319,14 +319,15 @@ function guardRecruitmentRosterWrite(resolveRound) {
   return async (req, res, next) => {
     try {
       const round = await resolveRound(req)
-      if (!round?.seasonId || (!RECRUITMENT_MODES.includes(round.groupingMode)
-        && !RECRUITMENT_MODES.includes(req.body?.groupingMode))) return next()
+      if (!round?.seasonId) return next()
 
       await withRoundMutation(round, async () => {
-        const state = await readRecruitment(round)
-        if (req.user.role !== 'admin' || isRecruiting(state)) {
-          res.status(409).json({ success: false, error: '请在本轮组队玩法中操作名单。', code: 'RECRUITMENT_ACTIVE' })
-          return
+        if (RECRUITMENT_MODES.includes(round.groupingMode) || RECRUITMENT_MODES.includes(req.body?.groupingMode)) {
+          const state = await readRecruitment(round)
+          if (req.user.role !== 'admin' || isRecruiting(state)) {
+            res.status(409).json({ success: false, error: '请在本轮组队玩法中操作名单。', code: 'RECRUITMENT_ACTIVE' })
+            return
+          }
         }
         await new Promise(resolve => {
           const done = () => {

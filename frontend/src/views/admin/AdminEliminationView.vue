@@ -6,6 +6,9 @@
         <p>第 {{ currentRound }} 公演</p>
       </div>
       <t-space>
+        <router-link v-if="inPerformance" :to="{ name: 'AdminRoundPerformance', params: { round: currentRound }, query: { tab: 'format' } }">
+          返回公演揭晓
+        </router-link>
         <t-button variant="outline" :loading="loading" @click="loadAll">刷新数据</t-button>
         <t-button v-if="!eliminationPhase && activeSection === 'live'" theme="warning" variant="outline" :loading="stopping" @click="confirmStop">
           结束淘汰环节
@@ -16,7 +19,7 @@
     <RoundSections v-model="activeSection" :sections="visibleSections" label="淘汰工作区" />
     <ShowSafetySummary :teams="store.dangerStatus?.safeTeams ?? []" />
     <EliminationStageWorkspace v-show="activeSection === 'stage'" :key="currentRound" :round-id="`round-${currentRound}`"
-      :editable="seasonStore.getStageStatus(currentRound, 'elimination') === 'current'"
+      :editable="inPerformance || inElimination" :can-confirm-results="inElimination"
       :prefer-rules="route.query.tab === 'team-elimination'"
       :queue-size="pkQueue.length" :pending-pk="!!currentPk"
       :eliminated-names="store.records.map(record => record.userName)"
@@ -552,7 +555,7 @@ const roundSections = [{"key":"stage","label":"舞台与赛制"},{"key":"live","
 const activeSection = ref<(typeof roundSections)[number]['key']>('stage')
 const eliminationPhase = ref<EliminationPhase | null>(null)
 const visibleSections = computed(() => roundSections.filter(section =>
-  !eliminationPhase.value || section.key !== 'roster'))
+  inPerformance.value ? section.key === 'stage' : !eliminationPhase.value || section.key !== 'roster'))
 const authStore = useAuthStore()
 const store = useEliminationStore()
 const seasonStore = useSeasonStore()
@@ -568,6 +571,8 @@ const currentRound = computed<number>(() => {
   }
   return Number(seasonStore.currentRound) || 1
 })
+const inPerformance = computed(() => seasonStore.getStageStatus(currentRound.value, 'performance') === 'current')
+const inElimination = computed(() => seasonStore.getStageStatus(currentRound.value, 'elimination') === 'current')
 
 const loading = ref(false)  // 本地loading状态
 const batchEliminating = ref(false)

@@ -3,6 +3,7 @@ const { isDeepStrictEqual } = require('node:util')
 const { getCollection, runBatch } = require('../config/db')
 const { GAME_ID } = require('../config/game')
 const { isPreseason, serializePreseasonMutation, settleIncompleteInitialAttributes } = require('../services/initialAttributes')
+const { guardOpeningStageProgress } = require('../services/openingStage')
 
 /**
  * 赛季（整个游戏只有一个赛季）
@@ -79,6 +80,7 @@ class Season extends BaseModel {
         if (progressChanged && (!isPreseason(this) || !isPreseason(this.#savedDocument))) {
           previousProgress = await runBatch(async options => {
             const current = await collection.findOne(filter, options)
+            if (isPreseason(current) && !isPreseason(this)) await guardOpeningStageProgress(this.id, options)
             if (isPreseason(current) && !current.initialAttributesLocked) {
               await settleIncompleteInitialAttributes(current, options)
             }

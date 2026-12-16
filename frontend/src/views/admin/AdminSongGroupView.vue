@@ -28,6 +28,7 @@
 
     <div class="action-bar">
       <t-button theme="primary" :loading="loading" @click="loadAll">刷新</t-button>
+      <PreviousLineupDialog :round="currentRound" @changed="loadAll" />
       <t-tag v-if="songReleased" theme="success" variant="light">选歌已开放</t-tag>
       <t-tag v-else theme="default" variant="light">选歌未开放</t-tag>
     </div>
@@ -74,6 +75,7 @@ import { useRoute } from 'vue-router'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import SongPlanningTabs from '../../components/admin/SongPlanningTabs.vue'
 import StagePhotoDialog from '../../components/admin/StagePhotoDialog.vue'
+import PreviousLineupDialog from '../../components/admin/PreviousLineupDialog.vue'
 import { useTeamStore } from '../../stores/teamStore'
 import { getSongGroupOptions, getConcurrentReleaseStatus } from '../../services/api'
 import type { SongGroupOption } from '../../services/api'

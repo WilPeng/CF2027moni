@@ -67,11 +67,13 @@ async function changeSeason(seasonId, { preserveHistory }) {
         if (statNames[name]) stats[statNames[name]] = deletedCount
       }
       await roundStore.deleteMany(preserveHistory ? { seasonId } : {}, options)
+      await getCollection('OpeningStage').deleteOne({ _id: seasonId }, options)
+      await getCollection('OpeningStagePhoto').deleteMany({ seasonId }, options)
 
       const updatedAt = new Date().toISOString()
       const { matchedCount } = await getCollection('User').updateMany({ role: { $ne: 'admin' } }, {
         $set: { status: 'active', role: 'player', teamId: null, trainingCount: 0, attributes: { vocal: 30, dance: 30, charm: 30 }, updatedAt },
-        $unset: { initialAttributesClaim: '', initialAttributesDraw: '', initialAttributesReopenEligible: '' }
+        $unset: { initialAttributesClaim: '', initialAttributesDraw: '', initialAttributesReopenEligible: '', openingStageScore: '' }
       }, options)
       const newState = { currentRound: 1, currentStage: 'preparation' }
       const seasons = getCollection('Season')

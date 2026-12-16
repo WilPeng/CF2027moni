@@ -21,6 +21,7 @@ const { visibleFormatResults, hiddenTeamRatingPlayers } = require('../services/p
 const { changeSeason, LifecycleBusyError } = require('../services/seasonLifecycle')
 const { eliminationProgressError } = require('../services/eliminationPlan')
 const { recruitmentProgressError } = require('../services/recruitment')
+const { OpeningStageError } = require('../services/openingStage')
 const {
   InitialAttributesError, getInitialAttributesStatus, configureInitialAttributes, claimInitialAttributes,
   rerollInitialAttribute, reopenInitialAttributes, closeInitialAttributes
@@ -207,6 +208,7 @@ router.post('/set', auth, requireAdmin, async (req, res) => {
     res.json({ success: true, data: serializeSeason(season) })
   } catch (e) {
     console.error(e)
+    if (e instanceof OpeningStageError) return res.status(e.status).json({ success: false, error: e.message, code: e.code })
     res.status(500).json({ success: false, error: '设置进度失败', code: 'SERVER_ERROR' })
   }
 })
@@ -264,6 +266,7 @@ router.post('/next', auth, requireAdmin, async (req, res) => {
     res.json({ success: true, data: serializeSeason(season) })
   } catch (e) {
     console.error(e)
+    if (e instanceof OpeningStageError) return res.status(e.status).json({ success: false, error: e.message, code: e.code })
     res.status(500).json({ success: false, error: '推进失败', code: 'SERVER_ERROR' })
   }
 })
