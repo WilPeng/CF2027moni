@@ -23,7 +23,7 @@ const { eliminationProgressError } = require('../services/eliminationPlan')
 const { recruitmentProgressError } = require('../services/recruitment')
 const { OpeningStageError } = require('../services/openingStage')
 const {
-  InitialAttributesError, getInitialAttributesStatus, configureInitialAttributes, claimInitialAttributes,
+  InitialAttributesError, getInitialAttributesStatus, configureInitialAttributes, assignInitialAttributes, claimInitialAttributes,
   rerollInitialAttribute, reopenInitialAttributes, closeInitialAttributes
 } = require('../services/initialAttributes')
 
@@ -74,6 +74,14 @@ router.get('/initial-attributes', auth, initialAttributesHandler(
 router.put('/initial-attributes', auth, requireAdmin, initialAttributesHandler(
   (id, req) => configureInitialAttributes(id, req.body)
 ))
+router.post('/initial-attributes/assign', auth, requireAdmin, initialAttributesHandler(async (id, req) => {
+  const { settings, assigned } = await assignInitialAttributes(id, req.body)
+  await logAction(
+    req.user.userId, req.user.name, req.user.role,
+    'initial_attributes_assign', 'season', id, `代抽并锁定初始属性（${assigned} 人）`
+  )
+  return { settings, assigned }
+}))
 router.post('/initial-attributes/claim', auth, initialAttributesHandler(
   (id, req) => claimInitialAttributes(id, req.user.userId, req.body?.version)
 ))

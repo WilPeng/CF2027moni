@@ -1,6 +1,7 @@
 import { doRequest } from './api'
 
 export type RevealDigit = 'hundreds' | 'tens' | 'units'
+export type OpeningOutcome = 'win' | 'loss' | 'tie'
 export type OpeningPhase = 'select' | 'left' | 'rolling' | 'stopping' | 'right' | 'votes' | 'between' | 'complete'
 export interface OpeningCard { id: string; keyword: string; name?: string; used: boolean }
 export interface OpeningMatch {
@@ -13,7 +14,9 @@ export interface OpeningMatch {
   starts: Partial<Record<RevealDigit, number>>
   displays?: string[]
   abstained: number | null
+  result?: [OpeningOutcome, OpeningOutcome] | null
 }
+interface OpeningRankingEntry { id: string; name: string; votes: number; rank: number; result?: OpeningOutcome }
 export interface OpeningDraftPlayer { id: string; name: string; keyword: string; hasPhoto: boolean }
 export interface OpeningManagement {
   version: string | null
@@ -21,6 +24,7 @@ export interface OpeningManagement {
   players?: OpeningDraftPlayer[]
   abstention?: { min: number; max: number }
   pendingAttributes?: number
+  nextSession?: { currentTitle: string; nextTitle: string } | null
 }
 export interface OpeningStage {
   status: 'draft' | 'live' | 'complete'
@@ -28,7 +32,9 @@ export interface OpeningStage {
   serverNow?: number
   cards?: OpeningCard[]
   active?: OpeningMatch | null
-  ranking?: { id: string; name: string; votes: number; rank: number }[]
+  ranking?: OpeningRankingEntry[]
+  sessionRankings?: { title: string; ranking: OpeningRankingEntry[] }[]
+  highlightCount?: number
   matchNumber?: number
   management?: OpeningManagement
 }
@@ -36,6 +42,8 @@ export type OpeningAction =
   | { action: 'configure'; keywords: { playerId: string; keyword: string }[]; abstention: { min: number; max: number } }
   | { action: 'select'; cardId: string }
   | { action: 'reveal-digit'; digit: RevealDigit }
+  | { action: 'open-session'; currentTitle: string; nextTitle: string }
+  | { action: 'configure-highlight'; count: number }
   | { action: 'launch' | 'flip-left' | 'stop' | 'flip-right' | 'next' }
 
 const path = '/opening-stage'

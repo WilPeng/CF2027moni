@@ -18,26 +18,39 @@ export interface InitialAttributeConfig {
   version: string | null
 }
 
-export interface InitialAttributeRedrawCandidate {
+export interface InitialAttributeCandidate {
   id: string
   name: string
+  drawing: boolean
+  attributes?: AttributeValues | null
+}
+
+export interface InitialAttributeRedrawCandidate extends InitialAttributeCandidate {
   attributes: AttributeValues | null
   claimedAt: string | null
   /** 当前是否已被管理员选中补抽 */
   selected: boolean
-  /** 已开始补抽（正在重抽中），不建议取消 */
-  drawing: boolean
 }
+
+export type InitialAttributeProgress = { id: string; name: string } & (
+  | { status: 'unstarted' | 'pending-redraw' }
+  | { status: 'drawing' | 'redrawing'; used: number; required: number }
+  | { status: 'locked'; source: 'player' | 'admin' | 'system' }
+)
 
 export interface InitialAttributeSettings {
   config: InitialAttributeConfig
   editable: boolean
+  assignable: boolean
+  assignmentCandidates: InitialAttributeCandidate[]
   total: number
   claimed: number
   drawing: number
+  openingScoresDrawn?: number
+  playerProgress: InitialAttributeProgress[]
   /** 当前已选中补抽的人数 */
   redraw: number
-  /** 可补抽名单（赛前被系统自动锁定、尚未手动抽取的选手） */
+  /** 可补抽名单（管理员代抽或系统自动锁定的选手） */
   redrawCandidates: InitialAttributeRedrawCandidate[]
   locked: boolean
   reopened: boolean
@@ -47,6 +60,7 @@ export interface InitialAttributeClaim {
   attributes: AttributeValues
   claimedAt: string
   automatic?: boolean
+  assignedByAdmin?: boolean
 }
 
 export interface InitialAttributeDraw {

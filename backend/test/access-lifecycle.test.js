@@ -192,6 +192,7 @@ test('preseason draws require every reroll and settle unfinished players at kick
   )
   const root = '/season/initial-attributes'
   const read = async token => (await request(root, { token })).json.data
+  const progress = async id => (await read(admin)).playerProgress.find(entry => entry.id === id)
   const configure = body => request(root, { token: admin, method: 'PUT', body })
   const claim = (token, version) => request(root + '/claim', { token, method: 'POST', body: { version } })
   const reroll = (token, draw, digit) => request(root + '/reroll', {
@@ -203,6 +204,8 @@ test('preseason draws require every reroll and settle unfinished players at kick
     ranges: Object.fromEntries(Object.entries(base).map(([key, value]) => [key, { min: value, max: value }]))
   }
   assert.equal(config.rerolls, 3)
+  assert.deepEqual(await progress('absent'), { id: 'absent', name: 'absent', status: 'unstarted' })
+  assert.equal(await progress('eliminated'), undefined)
   assert.equal((await configure({ ...rule, rerolls: -1 })).status, 400)
   assert.equal((await configure({ ...rule, ranges: { ...rule.ranges, vocal: { min: 100, max: 100 } } })).status, 400)
   const { config: opened } = (await configure(rule)).json.data
@@ -212,6 +215,7 @@ test('preseason draws require every reroll and settle unfinished players at kick
   let draw = begins[0].json.data.draw
   assert.deepEqual(draw.attributes, base)
   assert.equal(draw.required, 3)
+  assert.deepEqual(await progress('player'), { id: 'player', name: '选手', status: 'drawing', used: 0, required: 3 })
   assert.equal((await reroll(player, draw, 6)).status, 400)
   assert.equal((await reroll(partial, draw, 1)).status, 409)
 
@@ -219,6 +223,8 @@ test('preseason draws require every reroll and settle unfinished players at kick
   assert.deepEqual(concurrent.map(response => response.status).sort(), [200, 409])
   const first = await read(player)
   assert.equal(first.draw.used, 1)
+  assert.equal(first.playerProgress, undefined)
+  assert.deepEqual(await progress('player'), { id: 'player', name: '选手', status: 'drawing', used: 1, required: 3 })
   assert.equal(first.claim, null)
   assert.deepEqual(first.attributes, original)
   assert.notEqual(first.draw.attributes.vocal, draw.attributes.vocal)
@@ -229,11 +235,13 @@ test('preseason draws require every reroll and settle unfinished players at kick
   const { config: updated } = (await configure({ ...opened, rerolls: 4 })).json.data
   const second = (await reroll(player, draw, 1)).json.data
   assert.equal(second.draw.required, 3)
+  assert.equal((await progress('player')).required, 3)
   assert.equal(second.claim, null)
   assert.notEqual(second.draw.attributes.vocal, draw.attributes.vocal)
   const completed = (await reroll(player, second.draw, 1)).json.data
   assert.equal(completed.draw, null)
   assert.equal(completed.claim.automatic, false)
+  assert.deepEqual(await progress('player'), { id: 'player', name: '选手', status: 'locked', source: 'player' })
   assert.notEqual(completed.attributes.vocal, second.draw.attributes.vocal)
   assert.equal(Math.floor(completed.attributes.vocal / 10), 0)
   assert.equal((await reroll(player, second.draw, 1)).status, 409)
@@ -267,6 +275,7 @@ test('preseason draws require every reroll and settle unfinished players at kick
   assert.deepEqual(data.User.find(user => user.id === 'eliminated').attributes, original)
   assert.equal((await reroll(partial, partialDraw, 0)).status, 409)
   const settled = await read(absent)
+  assert.equal((await progress('absent')).source, 'system')
 
   const reopenResponse = await request(root + '/reopen', {
     token: admin, method: 'POST', body: { playerIds: ['partial'] }
@@ -278,6 +287,7 @@ test('preseason draws require every reroll and settle unfinished players at kick
   assert.equal(reopened.redrawCandidates.length, 2)
   assert.equal(reopened.redrawCandidates.find(candidate => candidate.id === 'partial').selected, true)
   assert.equal(reopened.redrawCandidates.find(candidate => candidate.id === 'absent').selected, false)
+  assert.equal(reopened.playerProgress.find(entry => entry.id === 'partial').status, 'pending-redraw')
   const forbidden = await request(root + '/reopen', {
     token: player, method: 'POST', body: { playerIds: ['partial'] }
   })
@@ -305,6 +315,7 @@ test('preseason draws require every reroll and settle unfinished players at kick
   assert.equal(untouched.claim.automatic, true)
   let redraw = (await claim(partial, redrawable.version)).json.data
   assert.ok(redraw.draw)
+  assert.deepEqual(await progress('partial'), { id: 'partial', name: 'partial', status: 'redrawing', used: 0, required: 4 })
   while (redraw.draw) {
     redraw = (await reroll(partial, redraw.draw, 0)).json.data
   }
@@ -313,6 +324,7 @@ test('preseason draws require every reroll and settle unfinished players at kick
   const afterRedraw = await read(admin)
   assert.equal(afterRedraw.redraw, 0)
   assert.equal(afterRedraw.redrawCandidates.length, 1)
+  assert.equal(afterRedraw.playerProgress.find(entry => entry.id === 'partial').status, 'locked')
   const closedAgain = (await request(root + '/close', { token: admin, method: 'POST' })).json.data
   assert.equal(closedAgain.reopened, false)
   assert.equal(closedAgain.locked, true)

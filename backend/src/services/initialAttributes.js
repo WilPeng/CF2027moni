@@ -40,6 +40,10 @@ function canConfigure(season) {
   return isPreseason(season) || season.initialAttributesReopened === true
 }
 
+function canAssign(season) {
+  return isPreseason(season) && !season.initialAttributesLocked
+}
+
 function getConfig(season) {
   const saved = season.initialAttributeConfig
   if (!saved) return defaultConfig
@@ -71,32 +75,53 @@ function validateConfig(input) {
   return { enabled, mode, ranges: normalized, rerolls }
 }
 
+function playerDrawProgress(player, editable, reopened) {
+  const { id, initialAttributesClaim: claim, initialAttributesDraw: draw } = player
+  const name = player.name || id
+  const redraw = reopened && claim?.automatic === true && player.initialAttributesReopenEligible === true
+  if (editable && draw) {
+    return { id, name, status: redraw ? 'redrawing' : 'drawing', used: draw.used, required: draw.required }
+  }
+  if (redraw) return { id, name, status: 'pending-redraw' }
+  if (!claim) return { id, name, status: 'unstarted' }
+  const source = claim.assignedByAdmin ? 'admin' : claim.automatic ? 'system' : 'player'
+  return { id, name, status: 'locked', source }
+}
+
 async function getAdminStatus(season) {
-  const users = getCollection('User')
-  const [total, claimed, drawing, candidates] = await Promise.all([
-    users.countDocuments(participantRoles),
-    users.countDocuments({ ...participantRoles, initialAttributesClaim: { $exists: true } }),
-    users.countDocuments({ ...eligiblePlayers, initialAttributesDraw: { $exists: true } }),
-    users.find({ ...eligiblePlayers, 'initialAttributesClaim.automatic': true }).toArray()
-  ])
-  const redrawCandidates = candidates.map(player => ({
+  const players = await getCollection('User').find(participantRoles, {
+    projection: { _id: 0, id: 1, name: 1, status: 1, attributes: 1, initialAttributesClaim: 1,
+      initialAttributesDraw: 1, initialAttributesReopenEligible: 1, openingStageScore: 1 }
+  }).toArray()
+  players.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'zh-CN'))
+  const active = players.filter(player => player.status !== 'eliminated')
+  const editable = canConfigure(season)
+  const assignable = canAssign(season)
+  const reopened = Boolean(season?.initialAttributesReopened) && !season?.initialAttributesLocked
+  const redrawCandidates = active.filter(player => player.initialAttributesClaim?.automatic === true).map(player => ({
     id: player.id,
     name: player.name,
     attributes: player.attributes ?? null,
     claimedAt: player.initialAttributesClaim?.claimedAt ?? null,
     selected: player.initialAttributesReopenEligible === true,
     drawing: Boolean(player.initialAttributesDraw)
-  })).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+  }))
   return {
     config: getConfig(season),
-    editable: canConfigure(season),
-    total,
-    claimed,
-    drawing,
+    editable,
+    assignable,
+    assignmentCandidates: assignable ? active.filter(player => !Object.hasOwn(player, 'initialAttributesClaim')).map(player => ({
+      id: player.id, name: player.name, drawing: Boolean(player.initialAttributesDraw)
+    })) : [],
+    total: players.length,
+    claimed: players.filter(player => Object.hasOwn(player, 'initialAttributesClaim')).length,
+    drawing: active.filter(player => Object.hasOwn(player, 'initialAttributesDraw')).length,
+    openingScoresDrawn: players.filter(({ openingStageScore: score }) => typeof score === 'number' && score >= 100 && score <= 300).length,
     redraw: redrawCandidates.filter(candidate => candidate.selected).length,
     redrawCandidates,
+    playerProgress: active.map(player => playerDrawProgress(player, editable, reopened)),
     locked: Boolean(season?.initialAttributesLocked),
-    reopened: Boolean(season?.initialAttributesReopened) && !season?.initialAttributesLocked
+    reopened
   }
 }
 
@@ -113,7 +138,12 @@ async function getInitialAttributesStatus(seasonId, user) {
   const season = await getCollection('Season').findOne({ id: seasonId })
   if (user.role === 'admin') return getAdminStatus(season)
 
-  const player = await getCollection('User').findOne({ ...participantRoles, id: user.userId })
+  const users = getCollection('User')
+  const filter = { ...participantRoles, id: user.userId }
+  let player = await users.findOne(filter)
+  if (player?.openingStageScore == null && (player?.initialAttributesClaim || player?.initialAttributesDraw)) {
+    player = await serializePreseasonMutation(() => fillLegacyOpeningScore(users, filter))
+  }
   const config = getConfig(season)
   const eligible = player && player.status !== 'eliminated' && canConfigure(season)
   const redraw = Boolean(player?.initialAttributesReopenEligible === true &&
@@ -181,12 +211,63 @@ function drawOpeningStageScore() {
   return randomInt(100, 301)
 }
 
-function saveClaim(users, filter, attributes, automatic, options, openingStageScore) {
+async function fillLegacyOpeningScore(users, filter, options) {
+  const updated = await users.findOneAndUpdate({
+    ...filter, openingStageScore: null,
+    $or: [{ initialAttributesClaim: { $exists: true } }, { initialAttributesDraw: { $exists: true } }]
+  }, { $set: { openingStageScore: drawOpeningStageScore() } }, { ...options, returnDocument: 'after' })
+  return updated ?? users.findOne(filter, options)
+}
+
+function saveClaim(users, filter, attributes, automatic, options, openingStageScore, assignedByAdmin = false) {
   const claimedAt = new Date().toISOString()
+  const claim = { attributes, claimedAt, automatic }
+  if (assignedByAdmin) claim.assignedByAdmin = true
   return users.findOneAndUpdate(filter, {
-    $set: { initialAttributesClaim: { attributes, claimedAt, automatic }, attributes, openingStageScore, updatedAt: claimedAt },
+    $set: { initialAttributesClaim: claim, attributes, openingStageScore, updatedAt: claimedAt },
     $unset: { initialAttributesDraw: '', initialAttributesReopenEligible: '' }
   }, { ...options, returnDocument: 'after' })
+}
+
+async function assignInitialAttributes(seasonId, input) {
+  const { playerIds, version } = input || {}
+  if (!Array.isArray(playerIds) || !playerIds.length || playerIds.some(id => typeof id !== 'string' || !id)) {
+    throw new InitialAttributesError(400, 'INVALID_INITIAL_ASSIGNMENT', '请选择至少一位需要代抽的选手')
+  }
+  const ids = [...new Set(playerIds)]
+
+  return serializePreseasonMutation(async () => {
+    const seasons = getCollection('Season')
+    const users = getCollection('User')
+    const season = await runBatch(async options => {
+      const current = await seasons.findOne({ id: seasonId }, options)
+      if (!canAssign(current)) {
+        throw new InitialAttributesError(409, 'INITIAL_ATTRIBUTES_CLOSED', '当前阶段无法代抽初始属性')
+      }
+      const config = getConfig(current)
+      if (version !== config.version) {
+        throw new InitialAttributesError(409, 'INITIAL_RULE_CHANGED', '领取规则已更新，请查看新规则后再代抽')
+      }
+      if (options.session) {
+        await seasons.updateOne({ id: seasonId }, { $inc: { initialAttributeClaimSequence: 1 } }, options)
+      }
+
+      const filter = { ...eligiblePlayers, ...unclaimed }
+      const players = await users.find({ ...filter, id: { $in: ids } }, options).toArray()
+      const unavailable = () => new InitialAttributesError(
+        409, 'INITIAL_ASSIGNMENT_CHANGED', '代抽名单已更新，请重新选择选手'
+      )
+      if (players.length !== ids.length) throw unavailable()
+
+      for (const player of players) {
+        const updated = await settleInitialAttributeDraw(users, filter, player, config, options, true)
+        if (!updated) throw unavailable()
+      }
+      return current
+    })
+
+    return { settings: await getAdminStatus(season), assigned: ids.length }
+  })
 }
 
 function mutatePlayerDraw(seasonId, userId, operation) {
@@ -211,7 +292,12 @@ function claimInitialAttributes(seasonId, userId, version) {
   return mutatePlayerDraw(seasonId, userId, async (player, season, users, filter, options) => {
     const redraw = player.initialAttributesReopenEligible === true &&
       player.initialAttributesClaim?.automatic === true
-    if ((player.initialAttributesClaim && !redraw) || player.initialAttributesDraw) return playerResult(player)
+    if ((player.initialAttributesClaim && !redraw) || player.initialAttributesDraw) {
+      const current = player.openingStageScore == null
+        ? await fillLegacyOpeningScore(users, { ...eligiblePlayers, id: userId }, options)
+        : player
+      return playerResult(current)
+    }
 
     const config = getConfig(season)
     if (!canConfigure(season) || !config.enabled) {
@@ -264,9 +350,10 @@ function rerollInitialAttribute(seasonId, userId, input) {
     const baseFilter = { ...filter }
     delete baseFilter.initialAttributesClaim
     const expected = { ...baseFilter, 'initialAttributesDraw.id': drawId, 'initialAttributesDraw.used': used }
+    const openingStageScore = player.openingStageScore ?? drawOpeningStageScore()
     const updated = next.used === draw.required
-      ? await saveClaim(users, expected, attributes, false, options, player.openingStageScore ?? drawOpeningStageScore())
-      : await users.findOneAndUpdate(expected, { $set: { initialAttributesDraw: next } }, {
+      ? await saveClaim(users, expected, attributes, false, options, openingStageScore)
+      : await users.findOneAndUpdate(expected, { $set: { initialAttributesDraw: next, openingStageScore } }, {
         ...options, returnDocument: 'after'
       })
     if (updated) return playerResult(updated)
@@ -369,16 +456,20 @@ async function settleIncompleteInitialAttributes(season, options) {
   if (!config.enabled && !season.initialAttributesOpened) filter.initialAttributesDraw = { $exists: true }
   const players = await users.find(filter, options).toArray()
   for (const player of players) {
-    const base = player.initialAttributesDraw?.attributes ?? drawAttributes(config)
-    const attributes = Object.fromEntries(attributeKeys.map(key => [key, rerollDigit(base[key], 1)]))
-    await saveClaim(users, { ...filter, id: player.id }, attributes, true, options,
-      player.openingStageScore ?? drawOpeningStageScore())
+    await settleInitialAttributeDraw(users, filter, player, config, options)
   }
+}
+
+function settleInitialAttributeDraw(users, filter, player, config, options, assignedByAdmin = false) {
+  const base = player.initialAttributesDraw?.attributes ?? drawAttributes(config)
+  const attributes = Object.fromEntries(attributeKeys.map(key => [key, rerollDigit(base[key], 1)]))
+  return saveClaim(users, { ...filter, id: player.id }, attributes, true, options,
+    player.openingStageScore ?? drawOpeningStageScore(), assignedByAdmin)
 }
 
 module.exports = {
   InitialAttributesError, serializePreseasonMutation, isPreseason,
-  getInitialAttributesStatus, configureInitialAttributes, claimInitialAttributes,
+  getInitialAttributesStatus, configureInitialAttributes, assignInitialAttributes, claimInitialAttributes,
   rerollInitialAttribute, settleIncompleteInitialAttributes,
   reopenInitialAttributes, closeInitialAttributes, drawOpeningStageScore
 }

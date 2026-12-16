@@ -17,7 +17,7 @@ defineProps<{ keyword: string; name?: string; photo?: string; flipped?: boolean 
 </script>
 
 <style scoped>
-.opening-card { position: relative; aspect-ratio: 16 / 9; perspective: 900px; }
+.opening-card { position: relative; aspect-ratio: var(--opening-card-ratio, 9 / 16); perspective: 900px; }
 .card-turn { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform 820ms cubic-bezier(.36,.03,.19,1); }
 .flipped .card-turn { transform: rotateY(180deg); }
 .card-face {

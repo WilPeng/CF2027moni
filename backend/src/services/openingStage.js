@@ -32,7 +32,7 @@ function phase(stage, now) {
   if (!match.right) return 'rolling'
   if (now < match.stopAt + DRAW_MS) return 'stopping'
   if (!match.rightAt) return 'right'
-  if (now < match.rightAt + FLIP_MS || !match.starts.units || now < match.starts.units + DIGIT_MS) return 'votes'
+  if (digits.some(digit => !match.starts[digit] || now < match.starts[digit] + DIGIT_MS)) return 'votes'
   return stage.history.length * 2 + 2 === stage.players.length ? 'complete' : 'between'
 }
 
@@ -71,16 +71,48 @@ function drawVotes(leftWeight, rightWeight, abstention) {
   return [left, valid - left]
 }
 
+function sessionTitles(stage) {
+  return stage.sessionTitles ?? ['全场']
+}
+
+function nextSessionSettings(stage, state) {
+  if (state !== 'between' && state !== 'select') return null
+  const titles = sessionTitles(stage)
+  const previous = stage.history.at(-1)
+  if (state === 'select' && (!previous || (previous.sessionIndex ?? 0) !== titles.length - 1)) return null
+  if (stage.history.length * 2 >= stage.players.length) return null
+  return {
+    currentTitle: titles.length === 1 ? '上半场' : titles.at(-1),
+    nextTitle: ['下半场', '第三场'][titles.length - 1] ?? `第 ${titles.length + 1} 场`
+  }
+}
+
+function rankEntries(entries) {
+  return entries.slice().sort((a, b) => b.votes - a.votes).map((player, index) => ({ ...player, rank: index + 1 }))
+}
+
+function outcome([left, right]) {
+  if (left === right) return ['tie', 'tie']
+  return left > right ? ['win', 'loss'] : ['loss', 'win']
+}
+
 function publicStage(stage, now = Date.now()) {
   const state = phase(stage, now)
   if (state === 'draft') return { status: 'draft' }
   const { match, history, players } = stage
-  const completed = ['between', 'complete'].includes(state) ? [...history, match] : history
+  const settled = state === 'between' || state === 'complete'
+  const completed = settled ? [...history, match] : history
   const used = new Set(history.flatMap(pair => [pair.left, pair.right]))
   const byId = new Map(players.map(player => [player.cardId, player]))
-  const ranking = completed.flatMap(pair => [pair.left, pair.right].map((id, side) => ({
-    id, name: byId.get(id).name, votes: pair.votes[side]
-  }))).sort((a, b) => b.votes - a.votes).map((player, index) => ({ ...player, rank: index + 1 }))
+  const titles = sessionTitles(stage)
+  const entries = titles.map(() => [])
+  for (const pair of completed) {
+    const results = outcome(pair.votes)
+    entries[pair.sessionIndex ?? 0].push(...[pair.left, pair.right].map((id, side) => ({
+      id, name: byId.get(id).name, votes: pair.votes[side], result: results[side]
+    })))
+  }
+  const sessionRankings = titles.map((title, index) => ({ title, ranking: rankEntries(entries[index]) }))
 
   const cards = players.map(({ cardId: id, keyword, name }) => {
     const revealed = used.has(id) || (match?.left === id && !!match.leftAt) || (match?.right === id && !!match.rightAt)
@@ -94,9 +126,11 @@ function publicStage(stage, now = Date.now()) {
     pool: players.filter(player => !used.has(player.cardId) && player.cardId !== match.left).map(player => player.cardId),
     starts: match.starts,
     displays: match.votes?.map(votes => Array.from(String(votes), (value, i) => match.starts[digits[i]] ? value : '?').join('')),
-    abstained: ['between', 'complete'].includes(state) ? 1000 - match.votes[0] - match.votes[1] : null
+    abstained: settled ? 1000 - match.votes[0] - match.votes[1] : null,
+    result: settled ? outcome(match.votes) : null
   }
-  return { status: state === 'complete' ? 'complete' : 'live', phase: state, cards, active, ranking,
+  return { status: state === 'complete' ? 'complete' : 'live', phase: state, cards, active,
+    ranking: rankEntries(entries.flat()), sessionRankings, highlightCount: stage.highlightCount ?? 1,
     matchNumber: history.length + (match ? 1 : 0), serverNow: now }
 }
 
@@ -104,6 +138,7 @@ async function view(season, stage, admin, roster) {
   const data = publicStage(stage)
   if (!admin) return data
   const management = { version: stage.version, editable: data.status === 'draft' && isPreseason(season) }
+  if (data.status === 'live' && isPreseason(season)) management.nextSession = nextSessionSettings(stage, data.phase)
   if (data.status === 'draft') {
     const players = roster ?? await activeRoster()
     const stored = new Map(stage.keywords.map(row => [row.playerId, row.keyword]))
@@ -157,7 +192,7 @@ async function launch(season, stage, roster) {
     let score = player.openingStageScore
     if (score == null) {
       const users = getCollection('User')
-      await users.updateOne({ id: playerId, openingStageScore: { $exists: false } },
+      await users.updateOne({ id: playerId, openingStageScore: null },
         { $set: { openingStageScore: drawOpeningStageScore() } })
       score = (await users.findOne({ id: playerId })).openingStageScore
     }
@@ -178,7 +213,8 @@ function runMatch(stage, input, now) {
       const used = new Set(history.flatMap(pair => [pair.left, pair.right]))
       assert(state === 'select' && players.some(card => card.cardId === input.cardId && !used.has(card.cardId)),
         '请选择一张未出场的关键词卡')
-      stage.match = { left: input.cardId, right: null, leftAt: null, rightAt: null, stopAt: null, starts: {} }
+      stage.match = { left: input.cardId, right: null, leftAt: null, rightAt: null, stopAt: null, starts: {},
+        sessionIndex: sessionTitles(stage).length - 1 }
       break
     }
     case 'flip-left':
@@ -201,10 +237,9 @@ function runMatch(stage, input, now) {
       break
     }
     case 'reveal-digit': {
-      assert(state === 'votes' && now >= match.rightAt + FLIP_MS, '请先翻开两位选手')
-      const position = digits.findIndex(digit => !match.starts[digit])
-      assert(position >= 0 && input.digit === digits[position] &&
-        (position === 0 || now >= match.starts[digits[position - 1]] + DIGIT_MS), '请按百位、十位、个位依次揭晓')
+      assert(digits.includes(input.digit), '请选择百位、十位或个位', 400)
+      assert(match?.rightAt && now >= match.rightAt + FLIP_MS, '请先翻开两位选手')
+      assert(!match.starts[input.digit], '该位票数已开始揭晓')
       match.starts[input.digit] = cue
       break
     }
@@ -213,6 +248,19 @@ function runMatch(stage, input, now) {
       history.push(match)
       stage.match = null
       break
+    case 'open-session': {
+      assert(nextSessionSettings(stage, state), '请在本场至少完成一组对决后，再开启下一场')
+      const currentTitle = typeof input.currentTitle === 'string' ? input.currentTitle.trim() : ''
+      const nextTitle = typeof input.nextTitle === 'string' ? input.nextTitle.trim() : ''
+      assert([currentTitle, nextTitle].every(title => title && [...title].length <= 20), '场次名称须为 1 至 20 字', 400)
+      const previousTitles = sessionTitles(stage).slice(0, -1)
+      assert(new Set([...previousTitles, currentTitle, nextTitle].map(title => title.normalize('NFKC').toLowerCase())).size ===
+        previousTitles.length + 2, '场次名称不能重复', 400)
+      if (state === 'between') history.push(match)
+      stage.match = null
+      stage.sessionTitles = [...previousTitles, currentTitle, nextTitle]
+      break
+    }
     default:
       throw new OpeningStageError(400, '无效的初舞台操作')
   }
@@ -221,14 +269,21 @@ function runMatch(stage, input, now) {
 function mutateOpeningStage(seasonId, version, input) {
   return serializePreseasonMutation(async () => {
     const season = await getCollection('Season').findOne({ id: seasonId })
-    assert(season && isPreseason(season), '初舞台仅可在一公开始前操作')
+    const settingHighlight = input.action === 'configure-highlight'
+    assert(season && (settingHighlight || isPreseason(season)), '初舞台仅可在一公开始前操作')
     const stage = await stages().findOne({ _id: seasonId }) ?? draft(seasonId)
     assert(stage.version === version, '初舞台已更新，请确认当前状态后重试')
     const expected = stage.version
     let roster
     const newPhotos = []
     let previousPhotoIds = []
-    if (['configure', 'photos', 'launch'].includes(input.action)) {
+    if (settingHighlight) {
+      assert(stage.players, '初舞台尚未开始')
+      const { count } = input
+      assert(Number.isInteger(count) && count >= 0 && count <= stage.players.length,
+        `高亮人数须为 0 至 ${stage.players.length} 的整数`, 400)
+      stage.highlightCount = count
+    } else if (['configure', 'photos', 'launch'].includes(input.action)) {
       assert(!stage.players, '初舞台开始后，关键词、照片和规则已锁定')
       roster = await activeRoster()
       if (input.action === 'configure') configure(stage, roster, input)

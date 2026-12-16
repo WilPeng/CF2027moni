@@ -328,6 +328,16 @@ export function saveInitialAttributeSettings(config: InitialAttributeConfig): Pr
   return doRequest('/season/initial-attributes', { method: 'PUT', body: JSON.stringify(config) })
 }
 
+export function assignInitialAttributes(playerIds: string[], version: string | null): Promise<{
+  settings: InitialAttributeSettings
+  assigned: number
+}> {
+  return doRequest('/season/initial-attributes/assign', {
+    method: 'POST',
+    body: JSON.stringify({ playerIds, version })
+  })
+}
+
 export function getInitialAttributeStatus(): Promise<InitialAttributeStatus> {
   return doRequest('/season/initial-attributes')
 }
