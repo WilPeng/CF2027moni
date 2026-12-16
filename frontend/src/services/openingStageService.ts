@@ -53,9 +53,12 @@ export function getOpeningPhoto(id: string) {
   return doRequest<{ image: string } | null>(photo(id))
 }
 
-export function uploadOpeningPhoto(id: string, file: File, version: string | null) {
+export const openingPhotoBatchSize = 6
+
+export function uploadOpeningPhotos(rows: { playerId: string; file: File }[], version: string | null) {
   const body = new FormData()
-  body.append('image', file)
+  body.append('playerIds', JSON.stringify(rows.map(row => row.playerId)))
+  for (const { file } of rows) body.append('images', file)
   const query = version ? `?version=${encodeURIComponent(version)}` : ''
-  return doRequest<OpeningStage>(photo(id) + query, { method: 'PUT', body })
+  return doRequest<OpeningStage>(`${path}/photos${query}`, { method: 'POST', body })
 }

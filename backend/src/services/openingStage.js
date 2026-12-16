@@ -226,20 +226,32 @@ function mutateOpeningStage(seasonId, version, input) {
     assert(stage.version === version, '初舞台已更新，请确认当前状态后重试')
     const expected = stage.version
     let roster
-    let newPhotoId
-    let previousPhotoId
-    if (['configure', 'photo', 'launch'].includes(input.action)) {
+    const newPhotos = []
+    let previousPhotoIds = []
+    if (['configure', 'photos', 'launch'].includes(input.action)) {
       assert(!stage.players, '初舞台开始后，关键词、照片和规则已锁定')
       roster = await activeRoster()
       if (input.action === 'configure') configure(stage, roster, input)
       if (input.action === 'launch') await launch(season, stage, roster)
-      if (input.action === 'photo') {
-        assert(roster.some(player => player.id === input.playerId), '选手不存在', 404)
-        newPhotoId = randomUUID()
-        await photos().insertOne({ _id: newPhotoId, seasonId, image: input.image })
-        previousPhotoId = stage.photoRefs.find(row => row.playerId === input.playerId)?.id
-        stage.photoRefs = [...stage.photoRefs.filter(row => row.playerId !== input.playerId),
-          { playerId: input.playerId, id: newPhotoId }]
+      if (input.action === 'photos') {
+        const eligible = new Set(roster.map(player => player.id))
+        const assigned = new Set()
+        const refs = input.assignments.map(({ playerId, image }) => {
+          assert(eligible.has(playerId), '选手不存在或已离开参赛名单', 404)
+          assert(!assigned.has(playerId), '同一批次中每位选手只能分配一张照片', 400)
+          assigned.add(playerId)
+          const id = randomUUID()
+          newPhotos.push({ _id: id, seasonId, image })
+          return { playerId, id }
+        })
+        previousPhotoIds = stage.photoRefs.filter(row => assigned.has(row.playerId)).map(row => row.id)
+        stage.photoRefs = [...stage.photoRefs.filter(row => !assigned.has(row.playerId)), ...refs]
+        try {
+          await photos().insertMany(newPhotos)
+        } catch (error) {
+          await photos().deleteMany({ _id: { $in: newPhotos.map(photo => photo._id) } })
+          throw error
+        }
       }
     } else {
       assert(stage.players, '初舞台尚未开始')
@@ -252,15 +264,17 @@ function mutateOpeningStage(seasonId, version, input) {
         await stages().insertOne(stage)
       } catch (error) {
         if (error.code !== 11000) throw error
-        if (newPhotoId) await photos().deleteOne({ _id: newPhotoId })
+        if (newPhotos.length) await photos().deleteMany({ _id: { $in: newPhotos.map(photo => photo._id) } })
         throw new OpeningStageError(409, '初舞台已更新，请确认当前状态后重试')
       }
     } else {
       const result = await stages().replaceOne({ _id: seasonId, version: expected }, stage)
-      if (!result.matchedCount && newPhotoId) await photos().deleteOne({ _id: newPhotoId })
+      if (!result.matchedCount && newPhotos.length) {
+        await photos().deleteMany({ _id: { $in: newPhotos.map(photo => photo._id) } })
+      }
       assert(result.matchedCount, '初舞台已更新，请确认当前状态后重试')
     }
-    if (previousPhotoId) await photos().deleteOne({ _id: previousPhotoId })
+    if (previousPhotoIds.length) await photos().deleteMany({ _id: { $in: previousPhotoIds } })
     return view(season, stage, true, roster)
   })
 }

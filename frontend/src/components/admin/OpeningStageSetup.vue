@@ -5,9 +5,19 @@
         <h2 id="opening-setup-title">初舞台准备</h2>
         <p>{{ config.editable ? '为每位选手设置一个关键词和一张定装照。准备好后，手动开启初舞台。' : '初舞台可在一公开始前开启。' }}</p>
       </div>
-      <strong v-if="config.editable">{{ photoCount }} / {{ players.length }} 张定装照</strong>
     </header>
     <template v-if="config.editable">
+      <div class="photo-tools">
+        <div>
+          <strong>定装照分配</strong>
+          <p>先选多张图片，再根据缩略图分配给选手。</p>
+        </div>
+        <div class="file-tools">
+          <span class="photo-count">已分配 {{ photoCount }} / {{ players.length }} 人</span>
+          <PlayerPhotoBatchDialog :players="players" photo-label="定装照" prominent :disabled="busy"
+            :batch-size="openingPhotoBatchSize" :upload="uploadPhotos" />
+        </div>
+      </div>
       <div class="setup-tools">
         <div class="file-tools">
           <label class="setup-button" :class="{ disabled: busy }">导入关键词 CSV
@@ -29,10 +39,8 @@
           <label :for="'opening-keyword-' + player.id">{{ player.name }}</label>
           <input :id="'opening-keyword-' + player.id" v-model="keywords[player.id]" :disabled="busy"
             maxlength="40" type="text" placeholder="输入关键词">
-          <button v-if="player.hasPhoto" type="button" class="preview" :disabled="busy" @click="showPhoto(player)">查看</button>
-          <label class="setup-button" :class="{ disabled: busy }">{{ player.hasPhoto ? '替换定装照' : '上传定装照' }}
-            <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="busy" @change="upload($event, player.id)">
-          </label>
+          <span class="photo-state" :class="{ assigned: player.hasPhoto }">{{ player.hasPhoto ? '已分配' : '待分配' }}</span>
+          <button v-if="player.hasPhoto" type="button" class="preview" :disabled="busy" @click="showPhoto(player)">查看定装照</button>
         </div>
         <p v-if="!players.length" class="setup-note">添加参赛选手后可设置关键词和定装照。</p>
       </div>
@@ -48,7 +56,7 @@
           <button type="button" class="setup-button primary" :disabled="busy || !ready" @click="confirmLaunch = true">开始初舞台</button>
         </div>
       </footer>
-      <p v-if="!ready" class="setup-note">开场条件为偶数位选手、初始属性已锁定、关键词已保存、定装照已上传。</p>
+      <p v-if="!ready" class="setup-note">开场条件为偶数位选手、初始属性已锁定、关键词已保存、每位选手已分配定装照。</p>
     </template>
     <t-dialog v-model:visible="confirmLaunch" header="开始初舞台"
       body="选手端会开放初舞台，关键词、定装照和投票规则随即锁定。" @confirm="launch" />
@@ -63,13 +71,17 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { getOpeningPhoto, type OpeningAction, type OpeningDraftPlayer, type OpeningManagement } from '../../services/openingStageService'
+import PlayerPhotoBatchDialog from './PlayerPhotoBatchDialog.vue'
+import { getOpeningPhoto, openingPhotoBatchSize, type OpeningAction, type OpeningDraftPlayer, type OpeningManagement } from '../../services/openingStageService'
 import { parseCsv } from '../../utils/csv'
 
-const props = defineProps<{ config: OpeningManagement; busy: boolean }>()
+const props = defineProps<{
+  config: OpeningManagement
+  busy: boolean
+  uploadPhotos: (rows: { playerId: string; file: File }[]) => Promise<void>
+}>()
 const emit = defineEmits<{
   action: [input: OpeningAction]
-  photo: [id: string, file: File]
   lock: []
 }>()
 const players = computed(() => props.config.players ?? [])
@@ -105,17 +117,6 @@ function getFile(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   return file
-}
-
-function upload(event: Event, id: string) {
-  const file = getFile(event)
-  if (!file) return
-  message.value = ''
-  if (file.size > 8 * 1024 * 1024) {
-    message.value = '定装照不能超过 8 MB。'
-    return
-  }
-  emit('photo', id, file)
 }
 
 async function showPhoto(player: OpeningDraftPlayer) {
@@ -209,7 +210,12 @@ function lock() {
 .setup header, .setup footer, .setup-tools, .file-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .setup header, .setup footer, .setup-tools { justify-content: space-between; }
 .setup header p { margin-top: 6px; color: #c1ccca; }
-.setup header strong { color: #e8c486; }
+.photo-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; border: 1px solid #6d624a; background: #202b30; border-radius: 10px; }
+.photo-tools strong, .photo-count { color: #e8c486; }
+.photo-tools p, .photo-state { color: #c1ccca; font-size: .85rem; }
+.photo-tools p { margin-top: 3px; }
+.photo-state { min-width: 3em; }
+.photo-state.assigned { color: #a9e3cb; }
 .setup fieldset { display: flex; align-items: center; gap: 6px; margin: 0; padding: 5px 9px 8px; border: 1px solid #54636b; border-radius: 8px; }
 .setup fieldset input { width: 4.1em; }
 .setup input:is([type='number'], [type='text']) { min-width: 0; background: #08131d; border: 1px solid #54636b; border-radius: 7px; color: #f0eee4; padding: 7px 9px; font: inherit; }

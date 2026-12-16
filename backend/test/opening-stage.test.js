@@ -79,13 +79,33 @@ test('opening stage protects cards and votes, persists the draw and ranks only c
 
   // The actual photo lookup uses a separate collection and anonymous card IDs.
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jNoUAAAAASUVORK5CYII=', 'base64')
-  for (const { playerId } of keywords) {
+  const firstPlayerId = keywords[0].playerId
+  const single = new FormData()
+  single.append('image', new Blob([png], { type: 'image/png' }), 'old.png')
+  stage = (await request(`${path}/photo/${firstPlayerId}?version=${stage.management.version}`,
+    { token: admin, method: 'PUT', body: single })).data
+  const draftPhotos = getCollection('OpeningStagePhoto')
+  const original = await draftPhotos.findOne({})
+  const ids = keywords.map(row => row.playerId)
+  async function uploadBatch(playerIds, { token = admin, status = 200, version = stage.management.version, invalidImage = false } = {}) {
     const form = new FormData()
-    form.append('image', new Blob([png], { type: 'image/png' }), 'look.png')
-    const { data } = await request(`${path}/photo/${playerId}?version=${stage.management.version}`,
-      { token: admin, method: 'PUT', body: form })
-    stage = data
+    form.append('playerIds', JSON.stringify(playerIds))
+    for (const [index] of playerIds.entries()) {
+      const image = invalidImage && index === 1 ? 'invalid' : png
+      form.append('images', new Blob([image], { type: 'image/png' }), `look-${index}.png`)
+    }
+    return (await request(`${path}/photos?version=${version}`, { token, body: form, status })).data
   }
+  await uploadBatch(ids, { token: player, status: 403 })
+  await uploadBatch([ids[0], ids[0]], { status: 400 })
+  await uploadBatch(ids, { invalidImage: true, status: 400 })
+  await uploadBatch(ids, { version: randomUUID(), status: 409 })
+  assert.equal(await draftPhotos.countDocuments(), 1)
+  stage = await uploadBatch(ids)
+  assert.ok(stage.management.players.every(row => row.hasPhoto))
+  assert.equal(await draftPhotos.countDocuments(), 4)
+  assert.equal(await draftPhotos.findOne({ _id: original._id }), null)
+  assert.equal((await request(`${path}/photo/${firstPlayerId}`, { token: player })).data, null)
   const { data: settings } = await request(initialPath, { token: admin })
   const { data: rule } = await request(initialPath, {
     token: admin, method: 'PUT', body: { ...settings.config, enabled: true, rerolls: 0 }

@@ -12,7 +12,7 @@
       {{ error }} <button type="button" class="action" :disabled="busy" @click="load()">刷新状态</button>
     </div>
     <OpeningStageSetup v-if="stage?.status === 'draft' && stage.management" :config="stage.management" :busy="busy"
-      @action="perform" @photo="upload" @lock="lockAttributes" />
+      :upload-photos="uploadPhotos" @action="perform" @lock="lockAttributes" />
     <section v-else-if="!stage || stage.status === 'draft'" class="stage-idle" role="status">
       {{ stage ? '初舞台尚未开放' : error ? '暂时无法读取初舞台' : '正在读取初舞台…' }}
     </section>
@@ -101,7 +101,7 @@ import { useRevealRefresh } from '../composables/useRevealRefresh'
 import { useSfRealtimeStore } from '../stores/sfRealtimeStore'
 import { closeInitialAttributes } from '../services/api'
 import {
-  getOpeningPhoto, getOpeningStage, runOpeningAction, uploadOpeningPhoto,
+  getOpeningPhoto, getOpeningStage, runOpeningAction, uploadOpeningPhotos,
   type OpeningAction, type OpeningCard, type OpeningStage, type RevealDigit
 } from '../services/openingStageService'
 import { revealReelDuration, teamVotePositions } from '../utils/voteRevealTiming'
@@ -145,24 +145,32 @@ async function load(clearError = true) {
   }
 }
 
-async function mutate(operation: () => Promise<OpeningStage>) {
-  if (busy.value) return
+async function mutate(operation: () => Promise<OpeningStage>, throwOnError = false) {
+  if (busy.value) {
+    if (throwOnError) throw new Error('初舞台正在保存，请稍后重试')
+    return
+  }
   ++requestId
   busy.value = true
   error.value = ''
+  let failure: unknown
   try {
     accept(await operation())
   } catch (problem) {
-    error.value = (problem as Error).message
+    failure = problem
+    if (!throwOnError) error.value = (problem as Error).message
   } finally {
     busy.value = false
   }
-  if (error.value) await load(false)
+  if (failure) {
+    await load(false)
+    if (throwOnError) throw failure
+  }
 }
 
 const version = () => stage.value?.management?.version ?? null
 const perform = (input: OpeningAction) => mutate(() => runOpeningAction(input, version()))
-const upload = (id: string, file: File) => mutate(() => uploadOpeningPhoto(id, file, version()))
+const uploadPhotos = (rows: { playerId: string; file: File }[]) => mutate(() => uploadOpeningPhotos(rows, version()), true)
 const lockAttributes = () => mutate(async () => {
   await closeInitialAttributes()
   return getOpeningStage()

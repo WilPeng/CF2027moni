@@ -6,10 +6,15 @@ const { MAX_STAGE_IMAGE_BYTES, stageImageType } = require('../services/teamStage
 const { OpeningStageError, getOpeningStage, mutateOpeningStage, getOpeningPhoto } = require('../services/openingStage')
 
 const router = express.Router()
+const maxPhotosPerBatch = 6
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_STAGE_IMAGE_BYTES, files: 1, fields: 0 }
 }).single('image')
+const uploadBatch = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_STAGE_IMAGE_BYTES, files: maxPhotosPerBatch, fields: 1, fieldSize: 4096 }
+}).array('images', maxPhotosPerBatch)
 
 function handle(operation) {
   return async (req, res) => {
@@ -30,11 +35,30 @@ function handle(operation) {
 
 router.get('/', auth, handle((season, req) => getOpeningStage(season, req.user.role === 'admin')))
 router.post('/', auth, requireAdmin, handle((season, req) => {
-  if (!req.body || req.body.action === 'photo') throw new OpeningStageError(400, '无效的初舞台操作')
+  if (!req.body || req.body.action === 'photos') throw new OpeningStageError(400, '无效的初舞台操作')
   return mutateOpeningStage(season.id, req.body.version ?? null, req.body)
 }))
 router.get('/photo/:id', auth, handle((season, req) =>
   getOpeningPhoto(season.id, req.params.id, req.user.role === 'admin')))
+router.post('/photos', auth, requireAdmin, (req, res, next) => {
+  uploadBatch(req, res, error => {
+    if (error) return res.status(400).json({ success: false, error: `每批最多上传 ${maxPhotosPerBatch} 张定装照，每张不超过 8 MB` })
+    next()
+  })
+}, handle((season, req) => {
+  let playerIds
+  try { playerIds = JSON.parse(req.body?.playerIds) } catch { /* Invalid mapping */ }
+  if (!Array.isArray(playerIds) || !req.files?.length || playerIds.length !== req.files.length) {
+    throw new OpeningStageError(400, '请为每张定装照分配一位选手')
+  }
+  const assignments = req.files.map((file, index) => {
+    if (!stageImageType(file.buffer)) {
+      throw new OpeningStageError(400, `第 ${index + 1} 张定装照不是有效的 JPG、PNG 或 WebP 图片`)
+    }
+    return { playerId: playerIds[index], image: file.buffer }
+  })
+  return mutateOpeningStage(season.id, req.query.version ?? null, { action: 'photos', assignments })
+}))
 router.put('/photo/:id', auth, requireAdmin, (req, res, next) => {
   upload(req, res, error => {
     if (error) return res.status(400).json({ success: false, error: '请上传一张不超过 8 MB 的定装照' })
@@ -43,7 +67,9 @@ router.put('/photo/:id', auth, requireAdmin, (req, res, next) => {
 }, handle((season, req) => {
   const image = req.file?.buffer
   if (!image || !stageImageType(image)) throw new OpeningStageError(400, '请选择有效的 JPG、PNG 或 WebP 图片')
-  return mutateOpeningStage(season.id, req.query.version ?? null, { action: 'photo', playerId: req.params.id, image })
+  return mutateOpeningStage(season.id, req.query.version ?? null, {
+    action: 'photos', assignments: [{ playerId: req.params.id, image }]
+  })
 }))
 
 module.exports = router

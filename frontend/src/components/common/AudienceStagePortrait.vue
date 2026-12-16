@@ -43,6 +43,7 @@ watch(() => [props.roundId, props.playerId, props.version], async (_, __, onClea
   position: absolute;
   inset: auto -6% 0;
   width: 112%;
+  max-width: none;
   height: 94%;
   object-fit: cover;
   object-position: center 24%;
@@ -51,7 +52,7 @@ watch(() => [props.roundId, props.playerId, props.version], async (_, __, onClea
 }
 .stage-silhouette {
   position: absolute;
-  inset: 20% 5% 0 15%;
+  inset: 20% 10% 0;
   opacity: .43;
   background:
     radial-gradient(ellipse 32% 21% at 50% 25%, #9b82ab 98%, transparent),
