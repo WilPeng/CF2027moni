@@ -5,6 +5,9 @@
         <p class="masthead-kicker">第 {{ seasonStore.currentRoundNumber }} 公演</p>
         <h1 id="home-title">{{ currentUser?.name || "选手工作台" }}</h1>
         <p class="masthead-current">{{ seasonStore.stageName }}<span v-if="currentTeam"> · {{ currentTeam.name }}</span></p>
+        <button type="button" class="masthead-button switch-player-button" aria-haspopup="dialog" @click="emit('switchPlayer')">
+          切换参赛身份
+        </button>
       </div>
       <MemphisOrnaments class="memphis-stage-art" />
       <div class="masthead-task">
@@ -125,6 +128,7 @@ import { useLogStore } from '../../stores/logStore'
 import { playerStagePath } from '../../router/playerStage'
 import MemphisOrnaments from '../../components/common/MemphisOrnaments.vue'
 
+const emit = defineEmits<{ switchPlayer: [] }>()
 const authStore = useAuthStore()
 const seasonStore = useSeasonStore()
 const teamStore = useTeamStore()
@@ -207,6 +211,10 @@ onMounted(async () => {
 <style lang="scss" scoped>
 .player-home {
 color: var(--text-primary);
+}
+
+.switch-player-button {
+  margin-top: 12px;
 }
 
 .welcome-section {

@@ -100,7 +100,10 @@
 
       <main id="workspace-main" :key="route.path" class="player-main work-main" tabindex="-1">
         <InitialAttributesPanel :key="authStore.currentUser?.id" :show-result="route.name === 'PlayerHome'" />
-        <router-view :key="`${String(route.name)}:${route.params.round || ''}:${realtime.stageTick}:${performanceRestartKey}`" />
+        <router-view
+          :key="`${String(route.name)}:${route.params.round || ''}:${realtime.stageTick}:${performanceRestartKey}`"
+          v-on="route.name === 'PlayerHome' ? { switchPlayer: openSwitchModal } : {}"
+        />
       </main>
     </div>
 
