@@ -23,7 +23,7 @@
     </t-alert>
     <ul v-if="rows.length" class="batch-list" :class="{ 'wide-photos': prominent }" aria-label="图片分配">
       <li v-for="row in rows" :key="row.preview" class="batch-row">
-        <img :src="row.preview" alt="" />
+        <img :src="row.preview" loading="lazy" decoding="async" alt="" />
         <div class="row-content">
           <strong>{{ row.file.name }}</strong>
           <p v-if="row.saved" class="saved">

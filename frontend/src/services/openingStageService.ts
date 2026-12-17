@@ -57,8 +57,8 @@ export function runOpeningAction(input: OpeningAction, version: string | null) {
   return doRequest<OpeningStage>(path, { method: 'POST', body: JSON.stringify({ ...input, version }) })
 }
 
-export function getOpeningPhoto(id: string) {
-  return doRequest<{ image: string } | null>(photo(id))
+export function getOpeningPhoto(id: string, signal: AbortSignal) {
+  return doRequest(`${photo(id)}?raw=1`, { signal }, 'blob')
 }
 
 export const openingPhotoBatchSize = 6

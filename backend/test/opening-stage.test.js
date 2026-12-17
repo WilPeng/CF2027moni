@@ -110,6 +110,19 @@ test('opening stage protects cards and votes, persists the draw and ranks only c
   assert.equal(await draftPhotos.countDocuments(), ids.length)
   assert.equal(await draftPhotos.findOne({ _id: original._id }), null)
   assert.equal((await request(`${path}/photo/${firstPlayerId}`, { token: player })).data, null)
+  assert.equal((await request(`${path}/photo/${firstPlayerId}?raw=1`, { token: player })).data, null)
+  const readPhoto = (id, token) => fetch(`${base}${path}/photo/${id}?raw=1`, {
+    headers: token ? { Authorization: 'Bearer ' + token } : {}
+  })
+  assert.equal((await readPhoto(firstPlayerId)).status, 401)
+  async function checkPhoto(id, token) {
+    const response = await readPhoto(id, token)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-type'), 'image/png')
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), png)
+  }
+  await checkPhoto(firstPlayerId, admin)
   const { data: settings } = await request(initialPath, { token: admin })
   const { data: rule } = await request(initialPath, {
     token: admin, method: 'PUT', body: { ...settings.config, enabled: true, rerolls: 0 }
@@ -199,6 +212,7 @@ test('opening stage protects cards and votes, persists the draw and ranks only c
     await action({ action: 'open-session', currentTitle: '上半场', nextTitle: '下半场' }, 409)
     await action({ action: 'flip-left' })
     assert.ok((await request(`${path}/photo/${left}`, { token: player })).data.image.startsWith('data:image/png;'))
+    await checkPhoto(left, player)
     await action({ action: 'stop' }, 409)
     await finishAnimation('match.leftAt')
     await action({ action: 'stop' })
@@ -207,6 +221,7 @@ test('opening stage protects cards and votes, persists the draw and ranks only c
     const hidden = await read()
     assert.equal(hidden.cards.find(card => card.id === right).name, undefined)
     assert.equal((await request(`${path}/photo/${right}`, { token: player })).data, null)
+    assert.equal((await request(`${path}/photo/${right}?raw=1`, { token: player })).data, null)
     await action({ action: 'flip-right' }, 409)
     await finishAnimation('match.stopAt')
     assert.equal((await read()).phase, 'right')

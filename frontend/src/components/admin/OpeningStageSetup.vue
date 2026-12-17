@@ -63,14 +63,14 @@
     <t-dialog v-model:visible="confirmLock" header="锁定初始属性"
       body="系统会按现有规则结算尚未完成的初始属性，选手将结束领取。" @confirm="lock" />
     <t-dialog v-model:visible="previewOpen" :header="previewName + ' · 定装照'" :footer="false">
-      <img v-if="previewImage" class="preview-image" :src="previewImage" :alt="previewName + '的定装照'">
+      <img v-if="previewImage" class="preview-image" :src="previewImage" :alt="previewName + '的定装照'" decoding="async">
       <p v-else>正在读取定装照…</p>
     </t-dialog>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import PlayerPhotoBatchDialog from './PlayerPhotoBatchDialog.vue'
 import { getOpeningPhoto, openingPhotoBatchSize, type OpeningAction, type OpeningDraftPlayer, type OpeningManagement } from '../../services/openingStageService'
 import { parseCsv } from '../../utils/csv'
@@ -95,6 +95,7 @@ const confirmLaunch = ref(false)
 const previewOpen = ref(false)
 const previewImage = ref('')
 const previewName = ref('')
+let previewRequest: AbortController | undefined
 const dirty = computed(() =>
   players.value.some(player => keywords.value[player.id] !== player.keyword) ||
   abstention.value.min !== props.config.abstention?.min || abstention.value.max !== props.config.abstention?.max)
@@ -119,15 +120,29 @@ function getFile(event: Event) {
   return file
 }
 
-async function showPhoto(player: OpeningDraftPlayer) {
-  previewName.value = player.name
+function clearPreview() {
+  previewRequest?.abort()
+  previewRequest = undefined
+  if (previewImage.value) URL.revokeObjectURL(previewImage.value)
   previewImage.value = ''
+}
+
+watch(previewOpen, open => { if (!open) clearPreview() }, { flush: 'sync' })
+onBeforeUnmount(clearPreview)
+
+async function showPhoto(player: OpeningDraftPlayer) {
+  clearPreview()
+  const request = new AbortController()
+  previewRequest = request
+  previewName.value = player.name
   previewOpen.value = true
   try {
-    const data = await getOpeningPhoto(player.id)
-    if (!data) throw new Error('暂时无法读取这张定装照。')
-    if (previewName.value === player.name) previewImage.value = data.image
+    const image = await getOpeningPhoto(player.id, request.signal)
+    if (request.signal.aborted) return
+    if (!image) throw new Error('暂时无法读取这张定装照。')
+    previewImage.value = URL.createObjectURL(image)
   } catch (error) {
+    if (request.signal.aborted) return
     previewOpen.value = false
     message.value = (error as Error).message
   }

@@ -2,7 +2,7 @@ const express = require('express')
 const multer = require('multer')
 const { auth, requireAdmin } = require('../middleware/auth')
 const { getCurrentSeason } = require('../utils/helpers')
-const { MAX_STAGE_IMAGE_BYTES, stageImageType } = require('../services/teamStagePhotos')
+const { MAX_STAGE_IMAGE_BYTES, stageImageData, stageImageType } = require('../services/teamStagePhotos')
 const { OpeningStageError, getOpeningStage, mutateOpeningStage, getOpeningPhoto } = require('../services/openingStage')
 
 const router = express.Router()
@@ -16,13 +16,16 @@ const uploadBatch = multer({
   limits: { fileSize: MAX_STAGE_IMAGE_BYTES, files: maxPhotosPerBatch, fields: 1, fieldSize: 4096 }
 }).array('images', maxPhotosPerBatch)
 
-function handle(operation) {
+const sendJson = (req, res, data) => res.json({ success: true, data })
+
+function handle(operation, send = sendJson) {
   return async (req, res) => {
     try {
       const season = await getCurrentSeason()
       if (!season) throw new OpeningStageError(404, '赛季尚未创建')
       const data = await operation(season, req)
-      res.set('Cache-Control', 'no-store').json({ success: true, data })
+      res.set('Cache-Control', 'no-store')
+      send(req, res, data)
     } catch (error) {
       if (error instanceof OpeningStageError) {
         return res.status(error.status).json({ success: false, code: error.code, error: error.message })
@@ -39,7 +42,10 @@ router.post('/', auth, requireAdmin, handle((season, req) => {
   return mutateOpeningStage(season.id, req.body.version ?? null, req.body)
 }))
 router.get('/photo/:id', auth, handle((season, req) =>
-  getOpeningPhoto(season.id, req.params.id, req.user.role === 'admin')))
+  getOpeningPhoto(season.id, req.params.id, req.user.role === 'admin'), (req, res, data) => {
+  if (data && req.query.raw === '1') return res.type(data.mime).send(data.image)
+  return sendJson(req, res, data ? stageImageData(data.image) : null)
+}))
 router.post('/photos', auth, requireAdmin, (req, res, next) => {
   uploadBatch(req, res, error => {
     if (error) return res.status(400).json({ success: false, error: `每批最多上传 ${maxPhotosPerBatch} 张定装照，每张不超过 8 MB` })

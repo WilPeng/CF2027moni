@@ -5,7 +5,7 @@
         <span>{{ keyword }}</span>
       </div>
       <div class="card-face card-front" :aria-hidden="!flipped">
-        <img v-if="photo" :src="photo" alt="">
+        <img v-if="photo" :src="photo" decoding="async" alt="">
         <strong>{{ name }}</strong>
       </div>
     </div>

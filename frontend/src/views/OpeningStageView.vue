@@ -19,7 +19,7 @@
 
     <div v-else class="stage-layout">
       <div class="stage-main">
-        <details class="keyword-deck" open>
+        <details class="keyword-deck" open @toggle="updateMatrixVisibility">
           <summary class="section-top deck-summary">
             <h2 id="keyword-deck-title">关键词卡阵</h2>
             <span>{{ stage.cards?.length ?? 0 }} 张卡 · {{ stage.ranking?.length ?? 0 }} 人已完成</span>
@@ -32,13 +32,13 @@
             <output for="keyword-card-zoom" aria-hidden="true">{{ matrixZoom }}%</output>
           </div>
           <div class="matrix" aria-labelledby="keyword-deck-title" :style="{ '--matrix-card-width': `${matrixCardWidth}px` }">
-            <component :is="admin ? 'button' : 'div'" v-for="card in stage.cards" :key="card.id" class="matrix-item"
+            <component :is="admin ? 'button' : 'div'" v-for="card in stage.cards" :key="card.id" v-photo-card="card.id" class="matrix-item"
               :class="{ selected: selectedId === card.id || isOnStage(card.id), used: card.used }"
               :type="admin ? 'button' : undefined"
               :aria-pressed="admin && !card.used ? selectedId === card.id : undefined"
               :disabled="admin ? busy || stage.phase !== 'select' || card.used : undefined"
               @click="selectCard(card)">
-              <OpeningStageCard :keyword="card.keyword" :name="card.name" :photo="images[card.id]" :flipped="isFlipped(card)" />
+              <OpeningStageCard :keyword="card.keyword" :name="card.name" :photo="images.get(card.id)" :flipped="isFlipped(card)" />
             </component>
           </div>
         </details>
@@ -52,7 +52,7 @@
             <div class="duelist">
               <Transition name="take-stage">
                 <OpeningStageCard v-if="left" :key="left.id" :keyword="left.keyword" :name="left.name"
-                  :photo="images[left.id]" :flipped="isFlipped(left)" />
+                  :photo="images.get(left.id)" :flipped="isFlipped(left)" />
                 <div v-else class="slot-placeholder">关键词选手</div>
               </Transition>
               <div v-if="showVotes && match" class="duelist-score">
@@ -69,7 +69,7 @@
                 </div>
               </div>
               <OpeningStageCard v-else-if="right" :keyword="right.keyword" :name="right.name"
-                :photo="images[right.id]" :flipped="isFlipped(right)" />
+                :photo="images.get(right.id)" :flipped="isFlipped(right)" />
               <div v-else class="slot-placeholder">随机对手</div>
               <div v-if="showVotes && match" class="duelist-score">
                 <VoteRevealDigits :key="match.left + '-opponent'" v-bind="voteProps(1)" />
@@ -140,12 +140,13 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import OpeningStageSetup from '../components/admin/OpeningStageSetup.vue'
 import OpeningStageCard from '../components/common/OpeningStageCard.vue'
 import VoteRevealDigits from '../components/common/VoteRevealDigits.vue'
+import { useOpeningStagePhotos } from '../composables/useOpeningStagePhotos'
 import { useSfRefresh } from '../composables/useSfRefresh'
 import { useRevealRefresh } from '../composables/useRevealRefresh'
 import { useSfRealtimeStore } from '../stores/sfRealtimeStore'
 import { closeInitialAttributes } from '../services/api'
 import {
-  getOpeningPhoto, getOpeningStage, runOpeningAction, uploadOpeningPhotos,
+  getOpeningStage, runOpeningAction, uploadOpeningPhotos,
   type OpeningAction, type OpeningCard, type OpeningStage
 } from '../services/openingStageService'
 import { revealReelDuration, teamVotePositions } from '../utils/voteRevealTiming'
@@ -166,7 +167,7 @@ const highlightDraft = ref<number | string>(1)
 const sessionDialogOpen = ref(false)
 const sessionDraft = ref({ currentTitle: '', nextTitle: '' })
 const outcomeLabels = { win: '胜利', loss: '失利', tie: '平局' }
-const images = ref<Record<string, string>>({})
+const { images, vPhotoCard, updateMatrixVisibility } = useOpeningStagePhotos(() => stage.value)
 const clock = ref(Date.now())
 const clockOffset = ref(0)
 const flipDuration = 850
@@ -177,7 +178,6 @@ let requestId = 0
 let frame = 0
 let offlinePoll = 0
 let refreshPending = false
-const pendingPhotos = new Set<string>()
 
 function accept(data: OpeningStage) {
   if (data.serverNow !== undefined) clockOffset.value = Date.now() - data.serverNow
@@ -188,10 +188,7 @@ function accept(data: OpeningStage) {
     highlightDraft.value = data.highlightCount ?? 1
   }
   stage.value = data
-  if (data.status === 'draft') {
-    images.value = {}
-    rankingTab.value = 'overall'
-  }
+  if (data.status === 'draft') rankingTab.value = 'overall'
 }
 
 async function load(clearError = true) {
@@ -354,16 +351,6 @@ function animate() {
 
 watch(animationActive, active => {
   if (active && !frame) frame = window.requestAnimationFrame(animate)
-})
-
-watch(() => stage.value?.cards, cards => {
-  for (const card of cards ?? []) {
-    if (!card.name || images.value[card.id] || pendingPhotos.has(card.id)) continue
-    pendingPhotos.add(card.id)
-    void getOpeningPhoto(card.id).then(data => {
-      if (data && cardMap.value.has(card.id)) images.value[card.id] = data.image
-    }).catch(() => {}).finally(() => pendingPhotos.delete(card.id))
-  }
 })
 
 function voteProps(side: number) {

@@ -135,7 +135,9 @@ function buildHeaders(token: string | null, formData = false): Record<string, st
   return headers
 }
 
-export async function doRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+export function doRequest(path: string, options: RequestInit, responseType: 'blob'): Promise<Blob | null>
+export function doRequest<T>(path: string, options?: RequestInit): Promise<T>
+export async function doRequest<T>(path: string, options: RequestInit = {}, responseType?: 'blob'): Promise<T | Blob | null> {
   const token = getToken()
   const url = `${getApiBase()}${path}`
   const res = await fetch(url, {
@@ -148,6 +150,7 @@ export async function doRequest<T>(path: string, options: RequestInit = {}): Pro
   if (res.status === 401 && token && token === getToken() && !token.startsWith('mock-token-')) {
     window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
   }
+  if (responseType === 'blob' && res.ok && res.headers.get('Content-Type')?.startsWith('image/')) return res.blob()
   const text = await res.text()
   let json: any = {}
   try {
@@ -161,6 +164,14 @@ export async function doRequest<T>(path: string, options: RequestInit = {}): Pro
     ;(err as any).status = res.status
     ;(err as any).code = json?.code
     throw err
+  }
+  if (responseType === 'blob') {
+    if (json.data === null) return null
+    // Support clients that reach the previous version of the photo endpoint.
+    if (/^data:image\/(?:jpeg|png|webp);base64,/.test(json.data?.image ?? '')) {
+      return (await fetch(json.data.image, { signal: options.signal })).blob()
+    }
+    throw new Error('服务器返回了无效图片')
   }
   return json.data !== undefined ? json.data : json
 }

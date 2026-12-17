@@ -1,7 +1,7 @@
 const { randomInt, randomUUID } = require('node:crypto')
 const { getCollection } = require('../config/db')
 const { drawOpeningStageScore, isPreseason, serializePreseasonMutation } = require('./initialAttributes')
-const { stageImageData } = require('./teamStagePhotos')
+const { stageImageType } = require('./teamStagePhotos')
 
 const FLIP_MS = 850
 const DRAW_MS = 2800
@@ -112,6 +112,10 @@ function keywordInitialOrder(keyword) {
   return alphabet.length
 }
 
+function revealedInMatch(match, id) {
+  return (match?.left === id && !!match.leftAt) || (match?.right === id && !!match.rightAt)
+}
+
 function publicStage(stage, now = Date.now()) {
   const state = phase(stage, now)
   if (state === 'draft') return { status: 'draft' }
@@ -133,7 +137,7 @@ function publicStage(stage, now = Date.now()) {
   const orderedCards = players.map(card => ({ card, initial: keywordInitialOrder(card.keyword) }))
   orderedCards.sort((a, b) => a.initial - b.initial || keywordCollator.compare(a.card.keyword, b.card.keyword))
   const cards = orderedCards.map(({ card: { cardId: id, keyword, name } }) => {
-    const revealed = used.has(id) || (match?.left === id && !!match.leftAt) || (match?.right === id && !!match.rightAt)
+    const revealed = used.has(id) || revealedInMatch(match, id)
     return {
       id, keyword, ...(revealed ? { name } : {}),
       used: used.has(id) || (match?.left === id) || (match?.right === id && state !== 'stopping')
@@ -358,13 +362,18 @@ async function getOpeningPhoto(seasonId, id, admin) {
   if (!stage?.players) {
     if (admin) key = stage?.photoRefs.find(row => row.playerId === id)?.id
   } else {
-    const revealed = publicStage(stage).cards.find(card => card.id === id)?.name
-    if (revealed) key = stage.players.find(player => player.cardId === id)?.photoId
+    const revealed = revealedInMatch(stage.match, id) || stage.history.some(pair => pair.left === id || pair.right === id)
+    if (revealed) {
+      const card = stage.players.find(player => player.cardId === id)
+      if (card?.name) key = card.photoId
+    }
   }
   if (!key) return null
   const saved = await photos().findOne({ _id: key, seasonId })
   if (!saved) return null
-  return stageImageData(Buffer.isBuffer(saved.image) ? saved.image : Buffer.from(saved.image.value()))
+  const image = Buffer.isBuffer(saved.image) ? saved.image : Buffer.from(saved.image.value())
+  const mime = stageImageType(image)
+  return mime ? { image, mime } : null
 }
 
 module.exports = {
