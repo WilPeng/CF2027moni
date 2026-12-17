@@ -44,6 +44,7 @@ export interface RecruitmentTeam {
   id: string
   name: string
   capacity: number
+  locked: boolean
   captain: Person | null
   members: Person[]
   challengeSeat: Person | null

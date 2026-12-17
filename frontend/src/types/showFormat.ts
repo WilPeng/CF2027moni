@@ -277,6 +277,8 @@ export interface ScoredStage extends ScheduledStage {
     maxCharmPerf: number
     teamWeight: number
     globalMaxCharmPerf: number
+    maxCharmShare?: number
+    boostPercent?: number
   } | null
   visibility?: ScoreVisibility
   film?: StageFilm | null

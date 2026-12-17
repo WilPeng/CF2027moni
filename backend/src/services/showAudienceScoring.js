@@ -2,6 +2,7 @@ const { createHash } = require('node:crypto')
 const { showGameKey } = require('./showStageGameConfig')
 
 const SHOW_JUDGE_COUNT = 1000
+const DEFAULT_VOTE_TUNING = Object.freeze({ maxCharmShare: 50, boostPercent: 0 })
 const AUDIENCE_MODES = ['approval', 'choice', 'stage_choice']
 const DEFAULT_TEAM_RATING_WEIGHTS = { S: 1, A: 0.9, B: 0.8, C: 0.7, D: 0.6 }
 const ATTRIBUTE_NAMES = ['vocal', 'dance', 'charm']
@@ -12,9 +13,11 @@ function clamp(value, lower, upper) {
   return Math.max(lower, Math.min(upper, value))
 }
 
-function approvalProbability(team, globalMaxCharmPerf, totalAudience = SHOW_JUDGE_COUNT) {
-  const denominator = 2 * Math.max(1, globalMaxCharmPerf)
-  const baseRate = ((team.avgCharmPerf || 0) + (team.maxCharmPerf || 0)) / denominator * (team.teamWeight ?? 1)
+function approvalProbability(team, globalMaxCharmPerf, totalAudience = SHOW_JUDGE_COUNT, tuning = DEFAULT_VOTE_TUNING) {
+  const { maxCharmShare, boostPercent } = tuning
+  const weightedCharm = ((team.avgCharmPerf || 0) * (100 - maxCharmShare) +
+    (team.maxCharmPerf || 0) * maxCharmShare) / 100
+  const baseRate = weightedCharm / Math.max(1, globalMaxCharmPerf) * (team.teamWeight ?? 1) * (1 + boostPercent / 100)
   return clamp(clamp(baseRate, 0.05, 0.95) + (team.eventVotes || 0) / totalAudience, 0.05, 0.95)
 }
 
@@ -99,14 +102,15 @@ function approvalBallot(show, context, group, stages) {
   const teamWeights = context.season?.ratingWeights?.team ?? DEFAULT_TEAM_RATING_WEIGHTS
   const votes = []
   const approvalDetails = new Map()
+  const tuning = (show.kind === 'team_show' && context.teamVoteTuning) || DEFAULT_VOTE_TUNING
   const columns = stages.map(stage => {
     const charm = stage.members.map(member => member.audienceInputs.effectiveCharm)
     const details = {
       avgCharmPerf: mean(charm), maxCharmPerf: Math.max(...charm), teamWeight: teamWeights[stage.teamRating] ?? 1,
-      globalMaxCharmPerf: maxCharm
+      globalMaxCharmPerf: maxCharm, ...tuning
     }
     approvalDetails.set(stage.id, details)
-    const probability = approvalProbability(details, maxCharm)
+    const probability = approvalProbability(details, maxCharm, SHOW_JUDGE_COUNT, tuning)
     const rand = seededRandom([context.ballotSeed ?? context.seed, show.kind, group, stage.id, 'approval'])
     const seats = Buffer.alloc(Math.ceil(SHOW_JUDGE_COUNT / 8))
     let count = 0
@@ -220,5 +224,6 @@ function voteForStages(show, context, group, stages, rankBy, stageId) {
 }
 
 module.exports = {
-  SHOW_JUDGE_COUNT, AUDIENCE_MODES, approvalProbability, readGame, contestantInputs, voteForStages, showAbstainRange
+  SHOW_JUDGE_COUNT, DEFAULT_VOTE_TUNING, AUDIENCE_MODES, approvalProbability, readGame, contestantInputs, voteForStages,
+  showAbstainRange, seededRandom
 }

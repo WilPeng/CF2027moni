@@ -79,7 +79,7 @@ function recruitmentView(round, roster, state, actor, released, ranks) {
     canDrawCard: phase === 'collect' && draws < (state?.cardLimit || 1) && card.length > draws * 3,
     myCard: phase === 'collect' ? card.slice(0, draws * 3).filter(playerId => players.has(playerId)).map(person) : [],
     teams: teams.map(team => ({
-      id: team.id, name: team.name, capacity: team.maxMembers,
+      id: team.id, name: team.name, capacity: team.maxMembers, locked: Boolean(team.locked),
       captain: team.captainId ? person(team.captainId) : null,
       members: members.filter(member => member.teamId === team.id).map(member => person(member.playerId)),
       challengeSeat: state?.seats[team.id] ? person(state.seats[team.id]) : null,
@@ -119,6 +119,7 @@ function saveChoice(round, roster, state, id, body) {
   requireRule(players.has(id), '当前选手无法参与本轮组队。', 403)
   const captainTeam = teams.find(team => team.captainId === id)
   const team = teams.find(item => item.id === teamId)
+  requireRule(!team?.locked, '队伍已锁定，无法加入。', 403)
   const unassigned = player => players.has(player) && !members.some(member => member.playerId === player)
   const reply = () => {
     state.responses[id] = true
@@ -244,6 +245,7 @@ async function updateRecruitment(round, roster, state, actor, body) {
     if (membership && membership.teamId === teamId) return
     requireRule(!membership, '你已经在队伍中。')
     const team = teams.find(item => item.id === teamId)
+    requireRule(!team?.locked, '队伍已锁定，无法加入。', 403)
     requireRule(team && remaining(team, members) > 0, '该队暂时没有空位。')
     await saveRosterChanges(round, state, roster, [{ teamId, playerId: id }], true)
     return

@@ -89,6 +89,8 @@ export interface TeamPerformanceResult {
   maxCharmPerf?: number
   globalMaxCharmPerf?: number
   teamRatingWeight?: number
+  maxCharmShare?: number
+  boostPercent?: number
   rank: number
   status: 'pending' | 'calculated' | 'confirmed' | string
   teamScore: number              // 团队综合得分

@@ -74,6 +74,7 @@ function prepareRecruitment({ mode, teams, members, players, ranks, requestedSea
         `请检查${team.name}的队长是否在其他队伍或已淘汰。`)
       captains.add(team.captainId)
       if (!currentTeam) {
+        requireRule(!team.locked, `请先解锁${team.name}并将队长加入队伍。`)
         additions.push({ teamId: team.id, playerId: team.captainId })
         roster.set(team.captainId, team.id)
         sizes.set(team.id, sizes.get(team.id) + 1)
@@ -93,14 +94,14 @@ function prepareRecruitment({ mode, teams, members, players, ranks, requestedSea
     for (const seat of requestedSeats) {
       const { teamId, playerId } = seat || {}
       const team = teams.find(item => item.id === teamId)
-      requireRule(team && !Object.hasOwn(seats, teamId) && sizes.get(teamId) === team.maxMembers
+      requireRule(team && !team.locked && !Object.hasOwn(seats, teamId) && sizes.get(teamId) === team.maxMembers
         && roster.get(playerId) === teamId && !captains.has(playerId) && ranks[playerId],
-      '每支满员队伍只能指定一名有排名的非队长成员作为守席选手。', 400)
+      '每支未锁定的满员队伍只能指定一名有排名的非队长成员作为守席选手。', 400)
       seats[teamId] = playerId
     }
   }
   if (mode === 'card_recruitment') {
-    for (const team of teams.filter(team => sizes.get(team.id) < team.maxMembers)) {
+    for (const team of teams.filter(team => !team.locked && sizes.get(team.id) < team.maxMembers)) {
       cards[team.id] = sample(unassigned, 3 * cardLimit)
     }
   }
@@ -113,6 +114,7 @@ function resolveRecruitment(state, teams, members, activeIds) {
   const counts = new Map(teams.map(team => [team.id, members.filter(member => member.teamId === team.id).length]))
   const results = []
   for (const team of teams) {
+    if (team.locked) continue
     const vacancies = team.maxMembers - counts.get(team.id)
     if (state.mode === 'blind_door') {
       if (!activeIds.has(team.captainId)) continue

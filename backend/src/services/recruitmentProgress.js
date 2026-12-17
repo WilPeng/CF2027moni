@@ -1,4 +1,5 @@
 function remaining(team, members) {
+  if (team.locked) return 0
   return team.maxMembers - members.filter(member => member.teamId === team.id).length
 }
 

@@ -240,7 +240,8 @@
               </li>
             </ul>
             <p v-else>队伍等待组建。</p>
-            <t-popconfirm v-if="!admin && state.phase === 'free' && !state.myTeamId && team.members.length < team.capacity"
+            <p v-if="team.locked">队伍已锁定</p>
+            <t-popconfirm v-else-if="!admin && state.phase === 'free' && !state.myTeamId && team.members.length < team.capacity"
               :content="`确认加入${team.name}？`" @confirm="send({ action: 'join', teamId: team.id })">
               <t-button theme="primary" variant="outline" :disabled="!state.canAct || saving">加入队伍</t-button>
             </t-popconfirm>
@@ -321,7 +322,7 @@ const tabs = computed<{ key: Tab; label: string }[]>(() => [
   { key: 'teams', label: '队伍阵容' }, { key: 'history', label: '历轮结果' },
   ...(!props.admin && state.value?.chatAvailable ? [{ key: 'inbox' as const, label: '招募私聊' }] : [])
 ])
-const vacancies = computed(() => state.value?.teams.reduce((sum, team) => sum + Math.max(0, team.capacity - team.members.length), 0) || 0)
+const vacancies = computed(() => state.value?.teams.reduce((sum, team) => team.locked ? sum : sum + Math.max(0, team.capacity - team.members.length), 0) || 0)
 const progressLabel = { pending: '未提交', progress: '进行中', submitted: '已提交', passed: '已放弃' }
 const pending = (status: string) => status === 'pending' || status === 'progress'
 const pendingCount = computed(() => state.value?.progress?.filter(row => pending(row.status)).length || 0)
@@ -330,7 +331,7 @@ const shownProgress = computed(() => state.value?.progress?.filter(row => !pendi
 const followUp = computed(() => state.value?.phase === 'review' || state.value?.phase === 'free')
 const configuring = computed(() => state.value?.phase === 'setup' || (followUp.value && configureNext.value))
 const captainTeam = computed(() => state.value?.teams.find(team => team.id === state.value?.captainTeamId))
-const challengeTeams = computed(() => state.value?.teams.filter(team => team.members.length === team.capacity && team.seatCandidates.length) || [])
+const challengeTeams = computed(() => state.value?.teams.filter(team => !team.locked && team.members.length === team.capacity && team.seatCandidates.length) || [])
 const challenges = computed(() => challengeTeams.value.flatMap(team => {
   const playerId = seats.value[team.id]
   return playerId && team.seatCandidates.some(person => person.id === playerId) ? [{ teamId: team.id, playerId }] : []
@@ -354,9 +355,9 @@ const playerSelection = computed(() => {
   if (view.mode === 'seat_challenge') return { title: '选择挑战席',
     hint: view.myRank ? `上一公你排名第 ${view.myRank} 名。每回合可以挑战一位排名低于自己的守席选手。` : '你没有上一公的个人喜爱度排名。',
     submit: '提交挑战', pass: '本回合不挑战',
-    teams: view.teams.filter(team => view.myRank && team.challengeRank && view.myRank < team.challengeRank) }
+    teams: view.teams.filter(team => !team.locked && view.myRank && team.challengeRank && view.myRank < team.challengeRank) }
   return { title: '敲哪扇门？', hint: '暗选一位队长，只有互选才会入队。', submit: '提交敲门意向', pass: '本回合不敲门',
-    teams: view.teams.filter(team => team.captain && team.members.length < team.capacity) }
+    teams: view.teams.filter(team => !team.locked && team.captain && team.members.length < team.capacity) }
 })
 
 function teamName(id: string) {

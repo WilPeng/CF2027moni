@@ -4,6 +4,7 @@
       <template #current>
         <div class="team-header">
           <p v-if="selectionLocked" class="subtitle" role="status">本轮已投掷公演骰子，队伍和歌曲已锁定。</p>
+          <p v-else-if="myTeam?.locked" class="subtitle" role="status">你的队伍已锁定，管理员解锁后才能换队。</p>
           <p v-else class="subtitle">选择一首你想演唱的歌曲，选到同一首歌的选手会自动组成一队</p>
         </div>
 
@@ -68,10 +69,10 @@
                   theme="primary"
                   size="small"
                   :loading="selectingSongId === opt.songId"
-                  :disabled="selectionLocked || opt.memberCount >= opt.maxMembers"
+                  :disabled="selectionLocked || myTeam?.locked || opt.locked || opt.memberCount >= opt.maxMembers"
                   @click="handleSelectSong(opt)"
                 >
-                  选这首
+                  {{ opt.locked ? '队伍已锁定' : '选这首' }}
                 </t-button>
                 <t-tag v-else-if="myTeam && songOptions.find(o => o.teamId === myTeam?.id)?.songId === opt.songId" theme="success" variant="light">已选</t-tag>
                 <t-tag v-else theme="default" variant="light">满员</t-tag>

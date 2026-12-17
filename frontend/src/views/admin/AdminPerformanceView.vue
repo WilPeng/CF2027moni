@@ -10,10 +10,12 @@
     </header>
     <div class="page-tabs">
       <RoundSections v-model="activeTab" :sections="visibleWorkAreas" label="公演工作区" />
-      <ShowOverallBoard v-if="activeTab !== 'format' && formatState?.liveStandings" :key="currentRoundIdComputed"
+      <ShowOverallBoard v-if="activeTab !== 'format' && activeTab !== 'vote-tuning' && formatState?.liveStandings" :key="currentRoundIdComputed"
         :columns="formatState.standingsColumns" :standings="formatState.liveStandings.standings" :scored="formatState.liveStandings.scored"
         :published="formatState.published" />
       <AdminRehearsalFilms v-if="activeTab === 'rehearsal-films'" :round-id="currentRoundIdComputed" />
+      <AdminVoteTuning v-if="activeTab === 'vote-tuning' && voteTuning" :key="currentRoundIdComputed"
+        :round-id="currentRoundIdComputed" :preview="voteTuning" @saved="updateVoteTuning" />
       <template v-if="activeTab === 'format'">
         <AdminShowFormat v-if="formatState" :state="formatState" :round-id="currentRoundIdComputed"
           :round-number="currentRoundNumber" :can-settle="canRunPerformance" :can-run-pre-show="canRunPreShow"
@@ -245,11 +247,13 @@
                   <div class="calc-line">全体发挥后最高魅力 = {{ round2(activeTeam.globalMaxCharmPerf) }}</div>
                   <div class="calc-line">团队评级权重（{{ activeTeam.teamRating }}）= {{ activeTeam.teamRatingWeight }}</div>
                   <div class="calc-line team">
-                    得票率 = ({{ round2(activeTeam.avgCharmPerf) }} + {{ round2(activeTeam.maxCharmPerf) }})
-                    ÷ (2 × {{ round2(activeTeam.globalMaxCharmPerf) }})
+                    加权得票率 = ({{ round2(activeTeam.avgCharmPerf) }} × {{ 100 - (activeTeam.maxCharmShare ?? 50) }}%
+                    + {{ round2(activeTeam.maxCharmPerf) }} × {{ activeTeam.maxCharmShare ?? 50 }}%)
+                    ÷ {{ round2(activeTeam.globalMaxCharmPerf) }}
                     × {{ activeTeam.teamRatingWeight ?? 1 }}
-                    = {{ yesRatePct(activeTeam) }}%
+                    × {{ (1 + (activeTeam.boostPercent ?? 0) / 100).toFixed(2) }}
                   </div>
+                  <div class="calc-line">计入投票概率范围后的得票率 = {{ yesRatePct(activeTeam) }}%</div>
                 </div>
               </div>
 
@@ -446,6 +450,7 @@ import { useRevealRefresh } from '../../composables/useRevealRefresh'
 import ShowOverallBoard from '../../components/common/ShowOverallBoard.vue'
 import AudienceVoteView from './AudienceVoteView.vue'
 import AdminShowFormat from '../../components/admin/AdminShowFormat.vue'
+import AdminVoteTuning from '../../components/admin/AdminVoteTuning.vue'
 import AdminRehearsalFilms from '../../components/admin/AdminRehearsalFilms.vue'
 import RehearsalStagePhoto from '../../components/common/RehearsalStagePhoto.vue'
 import AdminRehearsalScenes from '../../components/admin/AdminRehearsalScenes.vue'
@@ -453,6 +458,7 @@ import { getAdminRehearsalPreview } from '../../services/adminRehearsalFilmServi
 import type { AdminRehearsalFilm } from '../../services/adminRehearsalFilmService'
 import { getAdminShowFormat, runShowFormatAction } from '../../services/showFormatService'
 import type { AdminShowFormatState } from '../../types/showFormat'
+import { getVoteTuning, type VoteTuningPreview } from '../../services/voteTuningService'
 
 const router = useRouter()
 const route = useRoute()
@@ -466,6 +472,7 @@ const workAreas = [
   { key: 'rehearsal-films', label: '赛前小片' },
   { key: 'ratings', label: '个人评级检查' },
   { key: 'rules', label: '团秀记分策略' },
+  { key: 'vote-tuning', label: '得票率试算' },
   { key: 'settlement', label: '队伍总览' },
   { key: 'team-votes', label: '团队得票揭晓' },
   { key: 'audience-vote', label: '喜爱度票数' },
@@ -481,16 +488,19 @@ watch(() => route.query.tab, tab => {
   }
 })
 const formatState = ref<AdminShowFormatState | null>(null)
+const voteTuning = ref<VoteTuningPreview | null>(null)
 const formatError = ref('')
 const customFormat = computed(() => Boolean(formatState.value?.shows))
-const visibleWorkAreas = computed(() => customFormat.value
-  ? workAreas.filter(area => ['format', 'rehearsal-films', 'rules', 'audience-vote', 'elimination'].includes(area.key))
-  : workAreas)
+const visibleWorkAreas = computed(() => workAreas.filter(area => {
+  if (area.key === 'vote-tuning') return Boolean(voteTuning.value)
+  return !customFormat.value || ['format', 'rehearsal-films', 'rules', 'audience-vote', 'elimination'].includes(area.key)
+}))
 
 function updateFormatState(state: AdminShowFormatState) {
   formatState.value = state
   activeTab.value = 'format'
   if (!state.result) audienceVoteReleased.value = false
+  void refreshVoteTuning()
 }
 
 // ==================== 轮次 ====================
@@ -526,6 +536,43 @@ const generationMode = ref<PerformanceGenerationMode>('random')
 const startingPerformance = ref(false)
 const canRunPerformance = computed(() => seasonStore.currentRoundNumber === currentRoundNumber.value && seasonStore.currentStage === 'performance')
 const canRunPreShow = computed(() => seasonStore.currentRoundNumber === currentRoundNumber.value && seasonStore.currentStage === 'concurrent')
+
+let voteTuningRequest = 0
+function updateVoteTuning(preview: VoteTuningPreview) {
+  ++voteTuningRequest
+  voteTuning.value = preview
+}
+
+async function refreshVoteTuning() {
+  const request = ++voteTuningRequest
+  const roundId = currentRoundIdComputed.value
+  if (!canRunPerformance.value) {
+    voteTuning.value = null
+    return
+  }
+  try {
+    const preview = await getVoteTuning(roundId)
+    if (request !== voteTuningRequest || roundId !== currentRoundIdComputed.value) return
+    const wasAvailable = Boolean(voteTuning.value)
+    voteTuning.value = preview
+    if (preview && !wasAvailable && route.query.tab === 'vote-tuning') activeTab.value = 'vote-tuning'
+  } catch (error) {
+    console.warn('读取得票率试算失败', error)
+  }
+}
+
+watch([currentRoundIdComputed, canRunPerformance], () => {
+  voteTuning.value = null
+  void refreshVoteTuning()
+})
+watch(voteTuning, preview => {
+  if (!preview && activeTab.value === 'vote-tuning') activeTab.value = customFormat.value ? 'format' : 'ratings'
+})
+watch(() => route.query.tab, tab => {
+  if (tab === 'vote-tuning' && voteTuning.value) activeTab.value = tab
+})
+useSfRefresh(refreshVoteTuning, /\/(?:teams|songs|players|season)(?:\/|\?|$)|\/performance\/(?:roll-rating(?:-admin)?|player-status|admin-generate(?:-all)?|player-generate|generation-mode|show-format|vote-tuning|team-rating-rules|rating-mechanisms|calculate|restart)(?:\/|\?|$)/)
+
 async function handleStartPerformance() {
   if (!canRunPerformance.value || performanceStarted.value !== false || startingPerformance.value) return
   startingPerformance.value = true
@@ -875,6 +922,7 @@ async function handleCalculate() {
         })
         performanceStore.teamPerformanceResults = (result.teamResults || []) as any
         performanceStore.playerPerformanceResults = (result.playerResults || []) as any
+        void refreshVoteTuning()
         await refreshTeamMatrixVisibility()
         activeTab.value = 'settlement'
         MessagePlugin.success('公演结算完成')
@@ -1125,6 +1173,7 @@ onMounted(async () => {
   resultsReady.value = true
   if (format?.shows && activeTab.value === 'ratings') activeTab.value = 'format'
   else if (loadedResults.length > 0 && activeTab.value === 'ratings') activeTab.value = 'settlement'
+  void refreshVoteTuning()
   const { getAudienceFinalRanking } = await import('../../services/api')
   const published = await getAudienceFinalRanking(roundId).catch(() => null)
   audienceVoteReleased.value = !!published?.released

@@ -170,6 +170,69 @@ async function login(request, code) {
   return result.json.token
 }
 
+test('an admin team lock prevents leaving, joining and moving through earlier offers', async t => {
+  resetFixtures()
+  const roundId = 'team-lock-round'
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'concurrent' })
+  data.Round.push({ id: roundId, seasonId: 'season', index: 1, groupingMode: 'free', songPoolIds: ['first', 'second'], teamReleased: true })
+  data.User.push(
+    { id: 'captain', name: '队长', role: 'captain', loginCode: 'fixture-captain' },
+    { id: 'outsider', name: '待入队选手', role: 'player', loginCode: 'fixture-outsider' }
+  )
+  data.RoundTeam.push(
+    { id: 'a', roundId, index: 1, name: '甲队', captainId: 'player', maxMembers: 3 },
+    { id: 'b', roundId, index: 2, name: '乙队', captainId: 'captain', maxMembers: 3 }
+  )
+  data.Song.push({ id: 'first', name: '第一首' }, { id: 'second', name: '第二首' })
+  data.RoundTeamMember.push({ id: 'member-a', roundId: 'round_1', teamId: 'a', playerId: 'player' })
+  data.TeamInvite.push(
+    { id: 'invite-in', roundId, teamId: 'a', targetPlayerId: 'outsider', status: 'pending' },
+    { id: 'invite-out', roundId, teamId: 'b', targetPlayerId: 'player', status: 'pending' }
+  )
+  data.TeamApplication.push(
+    { id: 'apply-in', roundId, teamId: 'a', playerId: 'outsider', status: 'pending' },
+    { id: 'apply-out', roundId, teamId: 'b', playerId: 'player', status: 'pending' }
+  )
+
+  const request = launch(t)
+  const [admin, player, captain, outsider] = await Promise.all(
+    ['fixture-admin', 'fixture-player', 'fixture-captain', 'fixture-outsider'].map(code => login(request, code))
+  )
+  const post = (path, token, body = {}) => request(`/teams/${path}`, { method: 'POST', token, body })
+  assert.equal((await post('a/lock', admin)).status, 200)
+  const teams = await request('/teams/free/list?roundId=round-1', { token: player })
+  assert.equal(teams.json.data.teams.find(team => team.id === 'a').locked, true)
+  const roster = await request('/teams?roundId=round-1', { token: player })
+  assert.equal(roster.json.data.find(team => team.id === 'a').members[0].playerId, 'player')
+  const songs = await request('/teams/song-options?roundId=round-1', { token: player })
+  assert.equal(songs.json.data.options.find(option => option.teamId === 'a').locked, true)
+
+  for (const [path, token, body] of [
+    ['free/leave', player, { roundId: 'round-1' }],
+    ['free/join', outsider, { roundId, teamId: 'a' }],
+    ['select-song', outsider, { roundId, songId: 'first' }],
+    ['select-song', player, { roundId, songId: 'second' }],
+    ['invites/invite-in/accept', outsider],
+    ['invites/invite-out/accept', player],
+    ['a/applications/outsider/accept', player],
+    ['b/applications/player/accept', captain],
+    ['a/invite', player, { playerId: 'outsider' }]
+  ]) {
+    const result = await post(path, token, body)
+    assert.equal(result.status, 403, path)
+    assert.equal(result.json.code, 'TEAM_LOCKED', path)
+  }
+  assert.deepEqual(data.RoundTeamMember.map(member => member.id), ['member-a'])
+  assert.equal(data.RoundTeam.find(team => team.id === 'a').captainId, 'player')
+  assert.equal(data.TeamInvite.length, 2)
+  assert.equal(data.TeamApplication.length, 2)
+
+  assert.equal((await post('a/unlock', admin)).status, 200)
+  assert.equal((await post('free/leave', player, { roundId })).status, 200)
+  assert.equal((await post('invites/invite-in/accept', outsider)).status, 200)
+  assert.deepEqual(data.RoundTeamMember.map(member => [member.playerId, member.teamId]), [['outsider', 'a']])
+})
+
 test('a saved performance roll locks the player’s team and song for that round', async t => {
   resetFixtures()
   const roundId = 'performance-one'
@@ -2106,6 +2169,69 @@ test('PK elimination steps lock a ballot for each selected rank and resolve tied
   }
 })
 
+test('vote tuning opens after the last rating and is used in each team settlement path', async t => {
+  const { approvalProbability } = require('../src/services/showAudienceScoring')
+  for (const path of ['legacy', 'settle-show', 'settle']) {
+    await t.test(path, async t => {
+      resetFixtures()
+      const roundId = 'vote-tuning-round'
+      const season = { id: 'season', currentRound: 1, totalRounds: 2, currentStage: 'preparation' }
+      data.Season.push(season)
+      data.Round.push({ id: roundId, seasonId: season.id, index: 1, teamCount: 1,
+        teamRatingRules: { default: [{ combine: 'all', teamRating: 'C', conditions: [] }] } })
+      data.User.find(user => user.id === 'player').attributes = { charm: 120, vocal: 100, dance: 100 }
+      data.User.push({ id: 'member', name: '队员', role: 'player', attributes: { charm: 60, vocal: 70, dance: 70 } })
+      data.RoundTeam.push({ id: 'a', name: '一团', index: 1, roundId })
+      data.RoundTeamMember.push({ roundId, teamId: 'a', playerId: 'player' }, { roundId, teamId: 'a', playerId: 'member' })
+      data.Song.push({ id: 'song', name: '团秀曲目', difficulty: 4, mainAttribute: 'vocal', risk: 10 })
+      data.TeamSong.push({ roundId, teamId: 'a', songId: 'song' })
+
+      const request = launch(t)
+      const admin = await login(request, 'fixture-admin')
+      const player = await login(request, 'fixture-player')
+      const tuningPath = '/performance/vote-tuning'
+      const formatPath = '/performance/show-format'
+      const readTuning = (token = admin) => request(tuningPath + '?roundId=' + roundId, { token })
+      const write = (route, body, method = 'POST') => request(route, { token: admin, method, body: { roundId, ...body } })
+      const draft = { maxCharmShare: 80, boostPercent: 20 }
+      if (path !== 'legacy') {
+        const shows = ['team_show', 'x_show', 'pk_show', 'pre_show', 'captain_show'].map(kind => ({
+          kind, enabled: kind === 'team_show', includeScore: true, scoreSource: 'approval', winnerBonus: 0,
+          tieAward: 'all', entries: []
+        }))
+        assert.equal((await write(formatPath, { revision: 0, shows }, 'PUT')).status, 200)
+      }
+
+      assert.equal((await write('/season/set', { round: 1, stage: 'performance' })).status, 200)
+      assert.equal((await readTuning(player)).status, 403)
+      assert.equal((await write('/performance/roll-rating-admin', { playerId: 'player' })).status, 200)
+      assert.equal((await readTuning()).json.data, null)
+      assert.equal((await write(tuningPath, draft, 'PUT')).status, 409)
+      assert.equal((await write('/performance/roll-rating-admin', { playerId: 'member' })).status, 200)
+      const initial = (await readTuning()).json.data
+      assert.deepEqual(initial.tuning, { maxCharmShare: 50, boostPercent: 0 })
+      assert.equal((await write(tuningPath, { ...draft, boostPercent: 51 }, 'PUT')).status, 400)
+      assert.equal((await write(tuningPath, draft, 'PUT')).status, 200)
+      const preview = (await readTuning()).json.data
+      assert.deepEqual(preview.tuning, draft)
+      const [team] = preview.teams
+      const expected = approvalProbability(team, team.globalMaxCharmPerf, preview.totalAudience, draft)
+      assert.ok(expected > approvalProbability(team, team.globalMaxCharmPerf))
+
+      const result = path === 'legacy'
+        ? await write('/performance/calculate', {})
+        : await write(formatPath + '/' + path, { revision: 1, kind: 'team_show' })
+      assert.equal(result.status, 200, result.json.error)
+      const settledRate = path === 'legacy'
+        ? result.json.data.teamResults[0].audienceYesRate
+        : (result.json.data.result?.shows ?? result.json.data.stageResults)[0].stages[0].voteProbability
+      assert.equal(settledRate, expected)
+      assert.equal((await readTuning()).json.data, null)
+      assert.equal((await write(tuningPath, draft, 'PUT')).status, 409)
+    })
+  }
+})
+
 test('a restarted multi-show round can save new team rating rules and uses them on its next settlement', async t => {
   resetFixtures()
   const roundId = 'round-19-fixture'
@@ -2689,6 +2815,21 @@ test('admins can restore a previous roster, team up former captains, and appoint
   assert.equal(data.RoundTeamMember.filter(member => member.teamId === 'old-team').length, 2)
   data.Season[0].currentStage = 'performance'
   assert.equal((await submit({ teamId: 'team-c', sourceTeamId: 'old-team' })).status, 409)
+})
+
+test('recruitment keeps locked teams out of joining and automatic fill', async t => {
+  const { request, post, view, admin, third, roundId } = await recruitmentFixture(t, 'blind_door', [3, 5])
+  data.RoundTeamMember.push({ id: 'captain-a', roundId, teamId: 'a', playerId: 'player' })
+  assert.equal((await request('/teams/a/lock', { method: 'POST', token: admin, body: {} })).status, 200)
+  assert.equal((await post(admin, { action: 'start' })).status, 200)
+  assert.equal((await view(third)).teams.find(team => team.id === 'a').locked, true)
+  assert.equal((await post(third, { action: 'pick', teamId: 'a' })).status, 403)
+  assert.equal((await post(admin, { action: 'advance', phase: 'collect' })).status, 200)
+  assert.equal((await post(admin, { action: 'open-free' })).status, 200)
+  assert.equal((await post(third, { action: 'join', teamId: 'a' })).status, 403)
+  assert.equal((await post(third, { action: 'join', teamId: 'b' })).status, 200)
+  assert.equal((await post(admin, { action: 'finish', autoFill: true })).status, 200)
+  assert.deepEqual(data.RoundTeamMember.filter(member => member.teamId === 'a').map(member => member.playerId), ['player'])
 })
 
 test('blind recruitment tracks choices for admins and supports additional rounds and private recruitment', async t => {

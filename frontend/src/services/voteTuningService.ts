@@ -1,0 +1,35 @@
+import { doRequest } from './api'
+
+export interface VoteTuning {
+  maxCharmShare: number
+  boostPercent: number
+}
+
+export interface VoteTuningTeam {
+  teamId: string
+  teamName: string
+  teamRating: string
+  avgCharmPerf: number
+  maxCharmPerf: number
+  globalMaxCharmPerf: number
+  teamWeight: number
+  eventVotes: number
+}
+
+export interface VoteTuningPreview {
+  tuning: VoteTuning
+  teams: VoteTuningTeam[]
+  totalAudience: number
+}
+
+const route = '/performance/vote-tuning'
+
+export function getVoteTuning(roundId: string) {
+  return doRequest<VoteTuningPreview | null>(route + '?roundId=' + encodeURIComponent(roundId))
+}
+
+export function saveVoteTuning(roundId: string, tuning: VoteTuning) {
+  return doRequest<VoteTuningPreview>(route, {
+    method: 'PUT', body: JSON.stringify({ roundId, ...tuning })
+  })
+}

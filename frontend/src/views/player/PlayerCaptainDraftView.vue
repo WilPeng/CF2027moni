@@ -16,6 +16,9 @@
         <template v-if="draft.status === 'completed'">
           ✅ 选秀已结束，队伍组建完成
         </template>
+        <template v-else-if="currentTeam?.locked">
+          「{{ currentTeam.name }}」已锁定，管理员解锁后才能继续选人。
+        </template>
         <template v-else-if="isMyTurn">
           🎯 轮到你选人（{{ currentTeamName }}）
         </template>
@@ -28,7 +31,7 @@
       
 
       <!-- 队伍面板 -->
-      <div class="round-desk"><section class="round-panel"><div v-if="draft.status === 'active' && isMyTurn" class="available-section">
+      <div class="round-desk"><section class="round-panel"><div v-if="canPick" class="available-section">
         <div class="section-title">可选选手（{{ draft.available.length }}）</div>
         <div class="player-grid">
           <button
@@ -43,7 +46,7 @@
           </button>
           <div v-if="draft.available.length === 0" class="empty">没有可选选手</div>
         </div>
-      </div><p v-if="!isMyTurn || draft.status !== 'active'">当前没有待你确认的选人操作。</p></section><aside class="round-panel"><div class="section-title" style="margin-top: 18px">队伍（蛇形顺序）</div>
+      </div><p v-else>当前没有待你确认的选人操作。</p></section><aside class="round-panel"><div class="section-title" style="margin-top: 18px">队伍（蛇形顺序）</div>
       <div class="teams-grid">
         <div
           v-for="t in draft.teams"
@@ -97,12 +100,10 @@ const myTeamId = computed(() => {
   return t?.id || null
 })
 const isMyTurn = computed(() => draft.value?.status === 'active' && draft.value?.currentTeamId && draft.value.currentTeamId === myTeamId.value)
-const currentTeamName = computed(() => (draft.value?.teams || []).find((t: any) => t.id === draft.value?.currentTeamId)?.name || '')
-const currentCaptain = computed(() => {
-  const teamId = draft.value?.currentTeamId
-  if (!teamId) return null
-  return (draft.value?.teams || []).find((t: any) => t.id === teamId)?.members?.find((m: any) => m.isCaptain) || null
-})
+const currentTeam = computed(() => (draft.value?.teams || []).find((t: any) => t.id === draft.value?.currentTeamId))
+const canPick = computed(() => isMyTurn.value && !currentTeam.value?.locked)
+const currentTeamName = computed(() => currentTeam.value?.name || '')
+const currentCaptain = computed(() => currentTeam.value?.members?.find((m: any) => m.isCaptain) || null)
 
 async function load() {
   try {
@@ -114,7 +115,7 @@ async function load() {
 }
 
 async function handlePick(p: any) {
-  if (busy.value) return
+  if (busy.value || !canPick.value) return
   const ok = window.confirm(`确定选择「${p.name}」加入你的队伍吗？`)
   if (!ok) return
   busy.value = true

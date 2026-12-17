@@ -42,6 +42,17 @@ async function assertPerformanceSelectionOpen(round, playerId, res) {
   return false
 }
 
+function assertTeamRosterUnlocked(team, res) {
+  if (!team?.locked) return true
+  res.status(403).json({ success: false, error: '队伍已锁定，无法修改成员', code: 'TEAM_LOCKED' })
+  return false
+}
+
+async function findLockedMemberTeam(members) {
+  if (!members.length) return null
+  return RoundTeam.findOne({ id: { $in: members.map(member => member.teamId) }, locked: true })
+}
+
 // ===== 工具: 已淘汰选手不得参与组队/选歌等环节 =====
 async function assertActivePlayer(req, res) {
   const u = await User.findOne({ id: req.user?.userId })
@@ -151,9 +162,7 @@ router.get('/', auth, async (req, res) => {
     if (!roundId) return res.status(400).json({ success: false, error: 'roundId 必填', code: 'MISSING_ROUND_ID' })
     const round = await getRound(roundId)
     if (!round) return res.status(400).json({ success: false, error: '轮次不存在', code: 'ROUND_NOT_FOUND' })
-    const rId = round.id
-
-    const filter = roundId !== rId ? { $or: [{ roundId: rId }, { roundId: roundId }] } : { roundId: rId }
+    const filter = { roundId: { $in: roundIds(round) } }
 
     let teams = await RoundTeam.find(filter)
     teams = teams.sort((a, b) => (a.index || 0) - (b.index || 0))
@@ -676,6 +685,7 @@ router.get('/free/list', auth, async (req, res) => {
     }
     const list = teams.sort((a, b) => (a.index || 0) - (b.index || 0)).map(t => ({
       id: t.id, name: t.name, index: t.index, maxMembers: t.maxMembers, captainId: t.captainId,
+      locked: Boolean(t.locked),
       memberCount: (byTeam[t.id] || []).length,
       members: (byTeam[t.id] || []).map(m => formatMember(userMap[m.playerId]))
     }))
@@ -699,6 +709,7 @@ router.post('/free/join', auth, async (req, res) => {
     if (!team) return res.status(404).json({ success: false, error: '队伍不存在', code: 'TEAM_NOT_FOUND' })
     const round = await getRound(team.roundId || roundId)
     if (!(await assertPerformanceSelectionOpen(round, pid, res))) return
+    if (!assertTeamRosterUnlocked(team, res)) return
     const teamRoundId = team.roundId || round?.id || roundId || null
     const existing = await RoundTeamMember.findOne({
       roundId: { $in: round ? [...new Set([...roundIds(round), teamRoundId])] : [teamRoundId] }, playerId: pid
@@ -736,8 +747,12 @@ router.post('/free/leave', auth, async (req, res) => {
     const ids = round ? roundIds(round) : []
     if (roundId && !ids.includes(roundId)) ids.push(roundId)
     const scope = { roundId: { $in: ids } }
+    const membership = { ...scope, playerId: pid }
     const teams = await RoundTeam.find({ ...scope, captainId: pid })
-    await RoundTeamMember.deleteMany({ ...scope, playerId: pid })
+    if (!assertTeamRosterUnlocked(teams.find(team => team.locked), res)) return
+    const members = await RoundTeamMember.find(membership)
+    if (!assertTeamRosterUnlocked(await findLockedMemberTeam(members), res)) return
+    await RoundTeamMember.deleteMany(membership)
     for (const team of teams) {
       const others = await RoundTeamMember.find({ ...scope, teamId: team.id })
       team.captainId = others.length ? others[0].playerId : null
@@ -820,10 +835,11 @@ function playerPower(p) {
 }
 
 async function buildDraftState(draft) {
-  const roundIds = [...new Set([draft.roundId, draft.roundIndex != null ? `round-${draft.roundIndex}` : null].filter(Boolean))]
-  const teams = await RoundTeam.find({ roundId: { $in: roundIds } })
+  const ids = draft.roundIndex != null ? roundIds({ id: draft.roundId, index: draft.roundIndex }) : [draft.roundId]
+  const scope = { roundId: { $in: ids } }
+  const teams = await RoundTeam.find(scope)
   teams.sort((a, b) => (a.index || 0) - (b.index || 0))
-  const members = await RoundTeamMember.find({ roundId: { $in: roundIds } })
+  const members = await RoundTeamMember.find(scope)
   const users = await User.find({})
   const userMap = {}
   for (const u of users) userMap[u.id] = u
@@ -845,7 +861,7 @@ async function buildDraftState(draft) {
   const teamsView = teams.map(t => {
     const capId = draft.captains[t.id] || t.captainId || null
     return {
-      id: t.id, name: t.name, index: t.index, maxMembers: t.maxMembers, captainId: capId,
+      id: t.id, name: t.name, index: t.index, maxMembers: t.maxMembers, captainId: capId, locked: Boolean(t.locked),
       members: (byTeam[t.id] || []).map(m => {
         const u = userMap[m.playerId]
         return { playerId: m.playerId, playerName: u?.name || m.playerId, avatar: u?.avatar || null, isCaptain: capId === m.playerId }
@@ -1012,6 +1028,12 @@ router.post('/draft/pick', auth, async (req, res) => {
       return res.status(400).json({ success: false, error: '该选手已被选中', code: 'PLAYER_PICKED' })
     }
     if (!isAdmin && !(await assertPerformanceSelectionOpen(round, playerId, res))) return
+    const team = await RoundTeam.findOne({ id: current.teamId })
+    if (!assertTeamRosterUnlocked(team, res)) return
+    const membership = await RoundTeamMember.find({
+      roundId: { $in: round ? roundIds(round) : [draft.roundId] }, playerId
+    })
+    if (!assertTeamRosterUnlocked(await findLockedMemberTeam(membership), res)) return
 
     const member = new RoundTeamMember({
       id: generateId(), roundId: draft.roundId, roundIndex: round ? round.index : draft.roundIndex,
@@ -1025,7 +1047,6 @@ router.post('/draft/pick', auth, async (req, res) => {
     draft.updatedAt = new Date().toISOString()
     await draft.save()
 
-    const team = await RoundTeam.findOne({ id: current.teamId })
     try {
       await logAction(actorId, req.user.name || actorId, req.user.role, ACTION_TYPES.TEAM_EDIT, 'team', current.teamId,
         `${isAdmin ? '管理员' : '队长'}选中 ${user.name} 加入 ${team ? team.name : current.teamId}`)
@@ -1434,7 +1455,11 @@ router.get('/unassigned/:roundId', auth, async (req, res) => {
 })
 
 // ===== 工具: 将选手加入队伍（复用 addMember 逻辑） =====
-async function addMemberToTeam(team, playerId) {
+async function addMemberToTeam(team, playerId, round, res) {
+  if (!assertTeamRosterUnlocked(team, res)) return false
+  const membership = { roundId: { $in: [...new Set([team.roundId, ...(round ? roundIds(round) : [])])] }, playerId }
+  const previous = await RoundTeamMember.find(membership)
+  if (!assertTeamRosterUnlocked(await findLockedMemberTeam(previous), res)) return false
   const currentCount = (await RoundTeamMember.find({ teamId: team.id })).length
   if (currentCount >= team.maxMembers) {
     throw Object.assign(new Error('队伍已满'), { code: 'TEAM_FULL' })
@@ -1442,13 +1467,13 @@ async function addMemberToTeam(team, playerId) {
   const existing = await RoundTeamMember.findOne({ teamId: team.id, playerId })
   if (existing) throw Object.assign(new Error('用户已在队伍中'), { code: 'ALREADY_IN_TEAM' })
   // 从其他队伍移除
-  await RoundTeamMember.deleteMany({ roundId: team.roundId, playerId })
+  await RoundTeamMember.deleteMany(membership)
   const m = new RoundTeamMember({
     id: generateId(), roundId: team.roundId, roundIndex: team.roundIndex,
     teamId: team.id, playerId, createdAt: new Date().toISOString()
   })
   await m.save()
-  return m
+  return true
 }
 
 // ===== 工具: 校验当前用户是否为该队伍的队长 =====
@@ -1475,6 +1500,7 @@ router.post('/:teamId/invite', auth, async (req, res) => {
     // 仅队长可操作
     try { await assertIsCaptain(team, req.user.userId) }
     catch (e) { return res.status(403).json({ success: false, error: '仅队长可邀请', code: 'FORBIDDEN' }) }
+    if (!assertTeamRosterUnlocked(team, res)) return
 
     // targetPlayer 校验
     const target = await User.findOne({ id: playerId })
@@ -1566,7 +1592,7 @@ router.post('/:teamId/applications/:playerId/accept', auth, async (req, res) => 
     if (!(await assertPerformanceSelectionOpen(round, playerId, res))) return
 
     // 加入队伍
-    await addMemberToTeam(team, playerId)
+    if (!(await addMemberToTeam(team, playerId, round, res))) return
 
     // 删除该选手此轮的所有申请记录
     await TeamApplication.deleteMany({ playerId, roundId: app.roundId })
@@ -1622,7 +1648,7 @@ router.post('/invites/:inviteId/accept', auth, async (req, res) => {
     }
     if (!(await assertPerformanceSelectionOpen(round, req.user.userId, res))) return
 
-    await addMemberToTeam(team, req.user.userId)
+    if (!(await addMemberToTeam(team, req.user.userId, round, res))) return
 
     // 删除该邀请记录
     await TeamInvite.deleteMany({ id: invite.id })
@@ -1756,7 +1782,7 @@ async function buildSongTeamMapping(rId, roundId) {
     roundSongs = await RoundSong.find({ roundId: { $in: [round.id, frontRoundId] } })
   }
 
-  const teams = await findTeamsForRound(rId, roundId)
+  const teams = await RoundTeam.find({ roundId: { $in: round ? roundIds(round) : [rId, roundId] } })
   teams.sort((a, b) => (a.index || 0) - (b.index || 0))
   // 歌曲按 pool 顺序排列；不足则用 RoundSong 补充
   const orderedSongIds = [...songPoolIds]
@@ -1816,7 +1842,7 @@ router.get('/song-options', auth, async (req, res) => {
     const releasedIds = new Set(roundSongs.filter(rs => rs.released).map(rs => rs.songId))
 
     // 队伍容量统计
-    const members = await RoundTeamMember.find({ roundId: { $in: [rId, frontRoundId] } })
+    const members = await RoundTeamMember.find({ roundId: { $in: roundIds(round) } })
     const countByTeam = {}
     for (const m of members) countByTeam[m.teamId] = (countByTeam[m.teamId] || 0) + 1
 
@@ -1838,6 +1864,7 @@ router.get('/song-options', auth, async (req, res) => {
         teamName: team ? team.name : `第${i + 1}团`,
         memberCount: team ? (countByTeam[team.id] || 0) : 0,
         maxMembers: team ? team.maxMembers : 0,
+        locked: Boolean(team?.locked),
         released: releasedIds.has(songId) || round.songReleased || round.teamReleased
       }
     })
@@ -1863,7 +1890,7 @@ router.post('/select-song', auth, async (req, res) => {
     if (!(await assertPerformanceSelectionOpen(round, pid, res))) return
     const rId = round.id
     const frontRoundId = `round-${round.index}`
-    const roundFilter = { $in: [rId, frontRoundId] }
+    const roundFilter = { $in: roundIds(round) }
 
     // 释放校验（自由组建模式与自由加入一致，不额外受选歌释放限制）
     const roundDoc = await Round.findOne({ id: rId })
@@ -1887,7 +1914,8 @@ router.post('/select-song', auth, async (req, res) => {
     }
 
     // 移除该选手本轮的旧组队记录（如果有）
-    const existing = await RoundTeamMember.find({ roundId: roundFilter, playerId: pid })
+    const existing = members.filter(member => member.playerId === pid)
+    if (!assertTeamRosterUnlocked(await findLockedMemberTeam(existing), res)) return
     for (const e of existing) await RoundTeamMember.deleteOne({ id: e.id })
     // 清理旧申请/邀请
     await TeamApplication.deleteMany({ playerId: pid, roundId: { $in: [rId, frontRoundId] } })

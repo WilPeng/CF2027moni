@@ -2,13 +2,14 @@
   <div class="free-team-page work-view" data-layout="play" data-view="PlayerFreeTeamView">
     <div class="page-header">
       <h1>自由组建</h1>
-      <p>第{{ currentRound }}公演 · 选择歌曲加入对应队伍（满员即锁定，首位加入者自动成为队长）</p>
+      <p>第{{ currentRound }}公演 · 选择歌曲加入对应队伍，首位加入者自动成为队长</p>
     </div>
 
     <div v-if="myTeamId" class="my-team-banner">
-      你已加入：<strong>{{ myTeamName }}</strong>
+      你已加入：<strong>{{ myTeam?.name }}</strong>
     </div>
     <p v-if="selectionLocked" role="status">本轮已投掷公演骰子，队伍和歌曲已锁定。</p>
+    <p v-else-if="myTeam?.locked" role="status">你的队伍已锁定，管理员解锁后才能退出。</p>
 
     <div class="round-list-control"><t-input v-model="teamSearch" class="round-search" clearable placeholder="搜索队伍或歌曲" aria-label="搜索队伍或歌曲" /><t-checkbox v-model="availableOnly">只看有空位</t-checkbox></div>
     <!-- 按歌曲选择（管理员已为每首歌指定队伍） -->
@@ -45,7 +46,8 @@
             <span v-if="membersOf(opt.teamId).length === 0" class="empty">暂无成员</span>
           </div>
           <div class="tc-actions">
-            <t-button v-if="opt.teamId === myTeamId" theme="danger" variant="outline" :disabled="selectionLocked" :loading="busy" @click="handleLeave">退出队伍</t-button>
+            <t-button v-if="opt.locked" theme="default" disabled>队伍已锁定</t-button>
+            <t-button v-else-if="opt.teamId === myTeamId" theme="danger" variant="outline" :disabled="selectionLocked" :loading="busy" @click="handleLeave">退出队伍</t-button>
             <t-button
               v-else-if="!myTeamId && opt.teamId && opt.memberCount < opt.maxMembers"
               theme="primary"
@@ -85,7 +87,8 @@
           <span v-if="t.members.length === 0" class="empty">暂无成员</span>
         </div>
         <div class="tc-actions">
-          <t-button v-if="t.id === myTeamId" theme="danger" variant="outline" :disabled="selectionLocked" :loading="busy" @click="handleLeave">退出队伍</t-button>
+          <t-button v-if="t.locked" theme="default" disabled>队伍已锁定</t-button>
+          <t-button v-else-if="t.id === myTeamId" theme="danger" variant="outline" :disabled="selectionLocked" :loading="busy" @click="handleLeave">退出队伍</t-button>
           <t-button
             v-else-if="songOptions.length === 0 && !myTeamId && t.memberCount < t.maxMembers"
             theme="primary"
@@ -126,10 +129,15 @@ const busy = ref(false)
 const teamSearch = ref('')
 const availableOnly = ref(false)
 const matchTeam = (name: string) => name.toLocaleLowerCase().includes(teamSearch.value.trim().toLocaleLowerCase())
-const visibleSongOptions = computed(() => songOptions.value.filter(option => (matchTeam(option.songName) || matchTeam(option.teamName || '')) && (!availableOnly.value || option.memberCount < option.maxMembers || option.teamId === myTeamId.value)))
-const visibleTeamOptions = computed(() => teams.value.filter(team => matchTeam(team.name) && (!availableOnly.value || team.memberCount < team.maxMembers || team.id === myTeamId.value)))
+const visibleSongOptions = computed(() => songOptions.value.filter(option =>
+  (matchTeam(option.songName) || matchTeam(option.teamName || '')) &&
+  (!availableOnly.value || (!option.locked && option.memberCount < option.maxMembers) || option.teamId === myTeamId.value)
+))
+const visibleTeamOptions = computed(() => teams.value.filter(team =>
+  matchTeam(team.name) && (!availableOnly.value || (!team.locked && team.memberCount < team.maxMembers) || team.id === myTeamId.value)
+))
 
-const myTeamName = computed(() => teams.value.find(t => t.id === myTeamId.value)?.name || '')
+const myTeam = computed(() => teams.value.find(t => t.id === myTeamId.value))
 
 function membersOf(teamId: string | null) {
   if (!teamId) return []

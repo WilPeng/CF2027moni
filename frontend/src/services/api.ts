@@ -1200,6 +1200,7 @@ export interface SongGroupOption {
   teamName: string
   memberCount: number
   maxMembers: number
+  locked: boolean
   released: boolean
 }
 

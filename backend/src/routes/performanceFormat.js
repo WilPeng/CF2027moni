@@ -12,6 +12,7 @@ const User = require('../models/User')
 const TeamPerformance = require('../models/TeamPerformance')
 const PlayerPerformance = require('../models/PlayerPerformance')
 const PerformanceValue = require('../models/PerformanceValue')
+const PerformanceRoundState = require('../models/PerformanceRoundState')
 const AudienceVoteFinalRanking = require('../models/AudienceVoteFinalRanking')
 const AudienceVoteSession = require('../models/AudienceVoteSession')
 const AudienceMember = require('../models/AudienceMember')
@@ -343,11 +344,12 @@ function playerState(format, context, playerId) {
 }
 
 async function loadScoringContext(round, format, context) {
-  const [gameContributions, records, currentRound, performanceValues] = await Promise.all([
+  const [gameContributions, records, currentRound, performanceValues, performanceState] = await Promise.all([
     loadShowGameContributions(round, format.shows),
     loadShowFilmContext(round),
     Round.findOne({ id: round.id }),
-    PerformanceValue.find({ roundId: { $in: roundIds(round) } })
+    PerformanceValue.find({ roundId: { $in: roundIds(round) } }),
+    PerformanceRoundState.findOne({ roundId: { $in: roundIds(round) } })
   ])
   const teamShowRatings = new Map(performanceValues.filter(value => value.rating).map(value => [
     value.playerId, { rating: value.rating, roll: value.ratingRoll, snapshot: value.ratingSnapshot }
@@ -355,11 +357,27 @@ async function loadScoringContext(round, format, context) {
   return {
     scoring: {
       ...context, seed: format.seed, ballotSeed: format.ballotSeed, gameContributions, teamShowRatings,
+      teamVoteTuning: performanceState?.teamVoteTuning,
       teamRatingRules: showTeamRatingRules(currentRound ?? round, context.season, format),
       ...(format.ruleInputs && { season: { ...context.season, ratingWeights: format.ruleInputs.ratingWeights } })
     },
     films: { ...context, roundId: round.id, records }
   }
+}
+
+async function previewTeamShowVotes(round, format) {
+  const show = format.shows.find(show => show.kind === 'team_show' && show.enabled && show.scoreSource === 'approval')
+  if (!show || settledShows(format).some(result => result.kind === show.kind)) return null
+  const context = await loadContext(round)
+  const entries = showEntries(show, context)
+  if (!entries.length) return null
+  const { scoring } = await loadScoringContext(round, format, context)
+  if (entries.some(entry => entry.playerIds.some(id => !scoring.teamShowRatings.has(id)))) return null
+  const result = calculateShow(show, scoring)
+  return result.stages.map(stage => ({
+    teamId: stage.teamId, teamName: stage.teamName, teamRating: stage.teamRating,
+    ...stage.approvalBreakdown, eventVotes: 0
+  }))
 }
 
 function settleShowSafety(show, format, context) {
@@ -953,4 +971,4 @@ function createPerformanceFormatRouter(resolveRound) {
   return router
 }
 
-module.exports = { createPerformanceFormatRouter, restartShowFormat, loadContext }
+module.exports = { createPerformanceFormatRouter, restartShowFormat, loadContext, previewTeamShowVotes }

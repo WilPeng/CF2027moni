@@ -26,6 +26,7 @@
             <t-tag v-if="!songReleased" theme="default" variant="light" size="small">未开放</t-tag>
           </div>
           <p v-if="selectionLocked" class="subtitle" role="status">本轮已投掷公演骰子，队伍和歌曲已锁定。</p>
+          <p v-else-if="myTeam?.locked" class="subtitle" role="status">你的队伍已锁定，管理员解锁后才能换队。</p>
           <p v-else class="subtitle" style="margin: -8px 0 16px">选择一首你想演唱的歌曲，选到同一首歌的选手会自动组成一队</p>
 
           <!-- 我已选歌曲 -->
@@ -69,10 +70,10 @@
                 theme="primary"
                 size="small"
                 :loading="selectingSongId === opt.songId"
-                :disabled="selectionLocked || opt.memberCount >= opt.maxMembers"
+                :disabled="selectionLocked || myTeam?.locked || opt.locked || opt.memberCount >= opt.maxMembers"
                 @click="handleSelectSong(opt)"
               >
-                选这首
+                {{ opt.locked ? '队伍已锁定' : '选这首' }}
               </t-button>
               <t-tag v-else-if="myTeam && songOptions.find(o => o.teamId === myTeam?.id)?.songId === opt.songId" theme="success" variant="light">已选</t-tag>
               <t-tag v-else theme="default" variant="light">满员</t-tag>
@@ -133,6 +134,7 @@
             <div class="team-card-modern">
               <div class="team-card-header">
                 <span class="team-name-large">{{ myTeam.name }}</span>
+                <t-tag v-if="myTeam.locked" theme="danger" variant="light">已锁定</t-tag>
                 <span class="team-capacity">{{ myTeam.members?.length || 0 }} / {{ myTeam.maxMembers }} 人</span>
               </div>
               <div class="member-chips">
@@ -154,7 +156,7 @@
                 <div class="app-avatar">{{ getAvatarIcon(getPlayerName(app)) }}</div>
                 <span class="app-name">{{ getPlayerName(app) }}</span>
                 <t-space>
-                  <t-button theme="success" size="small" :disabled="!isTeamReleased" @click="handleAcceptApplication(app)">同意</t-button>
+                  <t-button theme="success" size="small" :disabled="!isTeamReleased || myTeam.locked" @click="handleAcceptApplication(app)">同意</t-button>
                   <t-button theme="default" size="small" :disabled="!isTeamReleased" @click="handleRejectApplication(app)">拒绝</t-button>
                 </t-space>
               </div>
@@ -197,7 +199,7 @@
             <div class="team-card-modern">
               <div class="team-card-header">
                 <span class="team-name-large">{{ myTeam.name }}</span>
-                <t-tag :theme="myTeam.locked ? 'danger' : 'success'" variant="light">{{ myTeam.locked ? '已满员' : '招募中' }}</t-tag>
+                <t-tag :theme="myTeam.locked ? 'danger' : 'success'" variant="light">{{ myTeam.locked ? '已锁定' : '招募中' }}</t-tag>
               </div>
               <div class="member-chips">
                 <div v-for="member in myTeam.members" :key="member.playerId" class="member-chip" :class="{ 'chip-captain': member.playerId === myTeam.captainId }">
@@ -215,7 +217,7 @@
             <div v-for="invite in pendingInvites" :key="invite.id" class="invite-card">
               <span class="invite-text">{{ invite.captainName }} 邀请你加入「{{ invite.teamName }}」</span>
               <t-space>
-                <t-button theme="success" size="small" :disabled="!isTeamReleased" @click="handleAcceptInvite(invite)">接受</t-button>
+                <t-button theme="success" size="small" :disabled="!isTeamReleased || myTeam?.locked || lockedTeamIds.has(invite.teamId)" @click="handleAcceptInvite(invite)">{{ lockedTeamIds.has(invite.teamId) ? '队伍已锁定' : '接受' }}</t-button>
                 <t-button theme="default" size="small" :disabled="!isTeamReleased" @click="handleRejectInvite(invite)">拒绝</t-button>
               </t-space>
             </div>
@@ -363,6 +365,7 @@ const myTeam = computed(() => {
 
 // 所有队伍
 const allTeams = computed(() => teamStore.teams)
+const lockedTeamIds = computed(() => new Set(allTeams.value.filter(team => team.locked).map(team => team.id)))
 
 // 未入队选手（按姓名首字母排序）
 const unassignedPlayers = computed(() => {

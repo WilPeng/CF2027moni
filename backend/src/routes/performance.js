@@ -20,8 +20,8 @@ const { readStagePhotoCast } = require('../services/stagePhotoRoster')
 const { getStageImage } = require('../services/teamStagePhotos')
 const { calcTeamRating, DEFAULT_TEAM_RATING_RULES, normalizeTeamRatingRules } = require('../services/teamRating')
 const { RATING_TEXTS, computeRatingFaces, rollPlayerRating, calcPlayerScore } = require('../services/playerPerformanceScoring')
-const { approvalProbability } = require('../services/showAudienceScoring')
-const { createPerformanceFormatRouter, restartShowFormat } = require('./performanceFormat')
+const { approvalProbability, DEFAULT_VOTE_TUNING, SHOW_JUDGE_COUNT, seededRandom } = require('../services/showAudienceScoring')
+const { createPerformanceFormatRouter, restartShowFormat, previewTeamShowVotes } = require('./performanceFormat')
 const { generateAudienceVoteForRound, clearAudienceVote, randomChineseName, randomGender, randomAge, randomOccupation, teamMatrixVisible } = require('../services/audienceVoteService')
 const PerformanceValue = require('../models/PerformanceValue')
 const TrainingStatus = require('../models/TrainingStatus')
@@ -283,7 +283,8 @@ function calcTeamScore(memberScores, teamName) {
 }
 
 /** 基于真实大众评审成员，模拟 1000 人对所有舞台的 yes/no 投票 */
-async function simulateAudienceVotesForTeams(roundId, teamsData, totalAudience = 1000, globalMaxCharmPerf = 1) {
+async function simulateAudienceVotesForTeams(roundId, teamsData, globalMaxCharmPerf, tuning) {
+  const totalAudience = SHOW_JUDGE_COUNT
   // 2. 生成 1000 位大众评审成员
   const members = []
   for (let i = 1; i <= totalAudience; i++) {
@@ -304,8 +305,7 @@ async function simulateAudienceVotesForTeams(roundId, teamsData, totalAudience =
   // 3. 逐队逐人模拟 yes/no
   const results = []
   for (const team of teamsData) {
-    // 3.5 团队得票概率 = (队内发挥后charm均值 + 队内发挥后最高charm) / (2×全体最高发挥后charm) × 团队评级权重
-    const yesRate = approvalProbability(team, globalMaxCharmPerf, totalAudience)
+    const yesRate = approvalProbability(team, globalMaxCharmPerf, totalAudience, tuning)
 
     const teamVotes = []
     let finalVotes = 0
@@ -330,6 +330,309 @@ async function simulateAudienceVotesForTeams(roundId, teamsData, totalAudience =
   return results
 }
 
+function scoringError(code, message, status = 409) {
+  return Object.assign(new Error(message), { status, code })
+}
+
+async function scoreLegacyPerformance(round, seasonCfg, { silent = false } = {}) {
+  const teamRatingRules = round.teamRatingRules ?? seasonCfg?.teamRatingRules
+  const roundIdFilter = buildRoundFilter(round)
+  // 1. 队伍
+  const teams = await RoundTeam.find(roundIdFilter)
+  if (teams.length === 0) throw scoringError('NO_TEAMS', '该轮没有队伍，请先设置队伍', 400)
+
+  // 2. 歌曲分配
+  const teamSongs = await TeamSong.find(roundIdFilter)
+  const allSongs = await Song.find({})
+  const songMap = {}
+  for (const s of allSongs) songMap[s.id] = s
+  const teamSongMap = {}
+  for (const ts of teamSongs) teamSongMap[ts.teamId] = ts
+
+  // 3. 成员
+  const members = await RoundTeamMember.find(roundIdFilter)
+  const membersByTeam = {}
+  for (const m of members) {
+    if (!membersByTeam[m.teamId]) membersByTeam[m.teamId] = []
+    membersByTeam[m.teamId].push(m)
+  }
+
+  // 4. 选手信息
+  const users = await User.find({})
+  const userMap = {}
+  for (const u of users) userMap[u.id] = u
+
+  // 5. 已生成的发挥值
+  const performanceValues = await PerformanceValue.find(roundIdFilter)
+  const perfValueMap = {}
+  const ratingMap = {}
+  for (const pv of performanceValues) {
+    perfValueMap[pv.playerId] = pv.performanceValue
+    if (pv.rating) ratingMap[pv.playerId] = { rating: pv.rating, roll: pv.ratingRoll, snapshot: pv.ratingSnapshot }
+  }
+
+  const perfState = await PerformanceRoundState.findOne(roundIdFilter)
+  const mode = perfState?.generationMode || 'random'
+  const missingSongs = teams.filter(team => !songMap[teamSongMap[team.id]?.songId])
+  if (missingSongs.length) {
+    throw scoringError('MISSING_TEAM_SONGS', `请为以下队伍分配歌曲：${missingSongs.map(team => team.name).join('、')}`)
+  }
+  const activeMembers = members.filter(member => userMap[member.playerId] && userMap[member.playerId].status !== 'eliminated')
+  const activeTeams = new Set(activeMembers.map(member => member.teamId))
+  const emptyTeams = teams.filter(team => !activeTeams.has(team.id))
+  if (emptyTeams.length) {
+    throw scoringError('MISSING_TEAM_PLAYERS', `以下队伍没有可结算的选手：${emptyTeams.map(team => team.name).join('、')}`)
+  }
+  const missingRatings = [...new Set(activeMembers.map(member => member.playerId))].filter(id => !ratingMap[id]?.rating)
+  if (missingRatings.length) {
+    const names = missingRatings.slice(0, 8).map(id => userMap[id].name).join('、')
+    throw scoringError('MISSING_PLAYER_RATINGS',
+      `还有 ${missingRatings.length} 位参演选手未完成个人评级：${names}${missingRatings.length > 8 ? '等' : ''}`)
+  }
+  const submittedScores = activeMembers.map(member => perfValueMap[member.playerId]).filter(hasPerformanceValue)
+  const fallback = fallbackPerformanceRange(submittedScores, mode)
+
+  const teamResults = []
+  const allPlayerResults = []
+
+  for (const team of teams) {
+    const ts = teamSongMap[team.id]
+    const song = ts ? songMap[ts.songId] : null
+
+    const teamMembers = (membersByTeam[team.id] || []).filter(m => {
+      const u = userMap[m.playerId]
+      return u && u.status !== 'eliminated'
+    })
+
+    // 计算每位成员的个人分
+    const memberResults = []
+    const memberScores = []
+    for (const m of teamMembers) {
+      const u = userMap[m.playerId]
+      const savedValue = perfValueMap[m.playerId]
+      // Keep the fallback reproducible between a preview and the formal settlement.
+      const perfValue = hasPerformanceValue(savedValue) ? savedValue : fallback.min +
+        Math.floor(seededRandom([round.id, m.playerId, 'legacy-performance-fallback'])() * (fallback.max - fallback.min + 1))
+      const { playerScore, stageRating, stageRatingText, attributeScore, difficultyFactor, performanceBonus, ratingFaces, ratingRoll, ratingMainAttr, ratingBaseMet, ratingSteps, ratingExcess, ratingDeficit, ratingDeficitSteps, ratingMainBase, ratingDifficulty, ratingRisk } =
+        calcPlayerScore(u, song, perfValue, ratingMap[m.playerId], { silent })
+
+      memberResults.push({
+        playerId: u.id,
+        playerName: u.name,
+        teamId: team.id,
+        teamName: team.name,
+        performanceValue: perfValue,
+        playerScore,
+        stageRating,
+        stageRatingText,
+        attributeScore,
+        difficultyFactor,
+        performanceBonus,
+        ratingFaces,
+        ratingRoll,
+        ratingMainAttr,
+        ratingBaseMet,
+        ratingSteps,
+        ratingExcess,
+        ratingDeficit,
+        ratingDeficitSteps,
+        ratingMainBase,
+        ratingDifficulty,
+        ratingRisk
+      })
+      memberScores.push(playerScore)
+    }
+
+    // 计算团队分（平均分，用于展示）+ 团队评级（3.4 规则判定）
+    const teamScore = memberResults.length ? Math.round(memberScores.reduce((s, v) => s + v, 0) / memberScores.length) : 0
+    const memberRatings = memberResults.map(m => m.stageRating)
+    const ratingCtx = {
+      memberRatings,
+      teamScore,
+      avgCharm: Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.charm || 0), 0) / Math.max(1, memberResults.length)),
+      avgVocal: Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.vocal || 0), 0) / Math.max(1, memberResults.length)),
+      avgDance: Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.dance || 0), 0) / Math.max(1, memberResults.length)),
+      avgPerformance: Math.round(memberResults.reduce((s, m) => s + (m.performanceValue || 0), 0) / Math.max(1, memberResults.length))
+    }
+    const teamRatingResult = calcTeamRating(ratingCtx, teamRatingRules)
+
+    // 团队平均魅力（用于最终票数加成）
+    const teamCharm = Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.charm || 0), 0) / memberResults.length)
+
+    // 舞台事件：3.7 取消不可见随机抽取，默认无事件（如需请在管理端显式配置）
+    let eventVotes = 0
+    let eventId = null
+    let eventName = ''
+    let eventDescription = ''
+
+    // 歌曲权重
+    const vw = song.vocalWeight || 3
+    const dw = song.danceWeight || 3
+    const cw = song.charmWeight || 3
+
+    // 团队平均属性（teamCharm 已在上面算出，此处复用）
+    const teamVocal = Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.vocal || 0), 0) / memberResults.length)
+    const teamDance = Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.dance || 0), 0) / memberResults.length)
+
+    // 归一化歌曲权重
+    const totalW = vw + dw + cw
+    const normVW = totalW > 0 ? +(vw / totalW).toFixed(2) : 0.34
+    const normDW = totalW > 0 ? +(dw / totalW).toFixed(2) : 0.33
+    const normCW = totalW > 0 ? +(cw / totalW).toFixed(2) : 0.33
+
+    teamResults.push({
+      teamId: team.id,
+      teamName: team.name,
+      songId: song.id,
+      songName: song.name,
+      memberCount: teamMembers.length,
+      baseVotes: 0,
+      attributeVotes: 0,
+      performanceVotes: 0,
+      compatibilityVotes: 0,
+      eventVotes,
+      finalVotes: 0,
+      finalScore: 0, // 兼容旧字段
+      audienceYesRate: 0,
+      rank: 0,
+      status: 'calculated',
+      teamScore,
+      ...teamRatingResult,
+      songWeights: { vocal: normVW, dance: normDW, charm: normCW },
+      teamAttributes: { vocal: teamVocal, dance: teamDance, charm: teamCharm },
+      songVocalWeight: vw,
+      songDanceWeight: dw,
+      songCharmWeight: cw,
+      memberPerformances: memberResults.map(mr => ({
+        playerId: mr.playerId,
+        playerName: mr.playerName,
+        performanceValue: mr.performanceValue,
+        playerScore: mr.playerScore,
+        stageRating: mr.stageRating,
+        stageRatingText: mr.stageRatingText,
+        attributeScore: mr.attributeScore,
+        difficultyFactor: mr.difficultyFactor,
+        performanceBonus: mr.performanceBonus,
+        ratingFaces: mr.ratingFaces || null,
+        ratingRoll: mr.ratingRoll ?? null,
+        ratingMainAttr: mr.ratingMainAttr || null,
+        ratingBaseMet: mr.ratingBaseMet ?? null,
+        ratingSteps: mr.ratingSteps ?? 0,
+        ratingExcess: mr.ratingExcess ?? 0,
+        ratingDeficit: mr.ratingDeficit ?? 0,
+        ratingDeficitSteps: mr.ratingDeficitSteps ?? 0,
+        ratingMainBase: mr.ratingMainBase ?? 0,
+        ratingDifficulty: mr.ratingDifficulty ?? 0,
+        ratingRisk: mr.ratingRisk ?? 0
+      })),
+      memberCount: teamMembers.length,
+      eventId,
+      eventName,
+      eventDescription
+    })
+
+    // 队内排名
+    memberResults.sort((a, b) => b.playerScore - a.playerScore)
+    for (let i = 0; i < memberResults.length; i++) memberResults[i].rankInTeam = i + 1
+
+    allPlayerResults.push(...memberResults)
+  }
+
+  // 用每种玩法的成绩方向计算排名。
+  const lowerBetter = timeModes.includes(mode)
+  const bonusCfg = (seasonCfg && seasonCfg.performanceBonus) || { p1: 0.2, p2: 0.1, p3: 0, p4: -0.1, p5: -0.2 }
+  const ranked = allPlayerResults
+    .map(r => ({ playerId: r.playerId, pv: r.performanceValue ?? 0 }))
+    .sort((a, b) => lowerBetter ? a.pv - b.pv : b.pv - a.pv)
+  const rankedTotal = ranked.length || 1
+  const charmAfterPerf = {}
+  ranked.forEach((r, i) => {
+    const pct = i / rankedTotal
+    let bonus = bonusCfg.p3 ?? 0
+    if (pct < 0.2) bonus = bonusCfg.p1 ?? 0.2
+    else if (pct < 0.4) bonus = bonusCfg.p2 ?? 0.1
+    else if (pct < 0.6) bonus = bonusCfg.p3 ?? 0
+    else if (pct < 0.8) bonus = bonusCfg.p4 ?? -0.1
+    else bonus = bonusCfg.p5 ?? -0.2
+    const charm = userMap[r.playerId]?.attributes?.charm || 0
+    charmAfterPerf[r.playerId] = Math.max(0, charm * (1 + bonus))
+  })
+  const globalMaxCharmPerf = Math.max(1, ...Object.values(charmAfterPerf).map(v => Number(v) || 0))
+
+  // 生成 1000 位大众评审成员，并逐队逐人模拟 yes/no 投票
+  const teamsData = teamResults.map(tr => {
+    const memberIds = (tr.memberPerformances || []).map(mp => mp.playerId)
+    const vals = memberIds.map(id => charmAfterPerf[id] || 0)
+    const avg = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : 0
+    const max = vals.length ? Math.max(...vals) : 0
+    return {
+      teamId: tr.teamId,
+      teamName: tr.teamName,
+      teamRating: tr.teamRating,
+      avgCharmPerf: avg,
+      maxCharmPerf: max,
+      teamWeight: ratingWeight(tr.teamRating, seasonCfg, 'team'),
+      eventVotes: tr.eventVotes || 0
+    }
+  })
+  return { teamResults, allPlayerResults, teamsData, globalMaxCharmPerf, perfState }
+}
+
+async function getVoteTuningPreview(round, season, format) {
+  if (season?.currentRound !== round.index || season.currentStage !== 'performance') return null
+  if (format) return previewTeamShowVotes(round, format)
+  if (await teamShowSettled(round)) return null
+  try {
+    const { teamsData, globalMaxCharmPerf } = await scoreLegacyPerformance(round, season, { silent: true })
+    return teamsData.map(team => ({ ...team, globalMaxCharmPerf }))
+  } catch (error) {
+    if (error.status) return null
+    throw error
+  }
+}
+
+async function voteTuningEndpoint(req, res) {
+  try {
+    const round = await resolveRound(req)
+    if (!round) throw scoringError('NO_ROUND', '轮次不存在', 404)
+    const saving = req.method === 'PUT'
+    const { maxCharmShare, boostPercent } = req.body ?? {}
+    if (saving && (!Number.isInteger(maxCharmShare) || maxCharmShare < 0 || maxCharmShare > 100 ||
+      !Number.isInteger(boostPercent) || boostPercent < 0 || boostPercent > 50)) {
+      throw scoringError('INVALID_VOTE_TUNING', '最高魅力占比须为 0–100%，放大幅度须为 0–50%', 400)
+    }
+
+    return await withRoundMutation(round, async () => {
+      const [season, format, savedState] = await Promise.all([
+        Season.findOne({ id: round.seasonId }), findShowFormat(round), PerformanceRoundState.findOne(buildRoundFilter(round))
+      ])
+      const teams = await getVoteTuningPreview(round, season, format)
+      if (!teams?.length) {
+        if (saving) throw scoringError('VOTE_TUNING_UNAVAILABLE', '参演选手须完成个人掷骰，且团秀尚未结算')
+        return res.set('Cache-Control', 'no-store').json({ success: true, data: null })
+      }
+
+      const tuning = saving ? { maxCharmShare, boostPercent } : savedState?.teamVoteTuning ?? DEFAULT_VOTE_TUNING
+      if (saving) {
+        const state = savedState ?? new PerformanceRoundState({ id: generateId(), roundId: round.id, roundIndex: round.index })
+        state.teamVoteTuning = tuning
+        await state.save()
+      }
+      return res.set('Cache-Control', 'no-store').json({
+        success: true, data: { tuning, teams, totalAudience: SHOW_JUDGE_COUNT }
+      })
+    })
+  } catch (error) {
+    if (!error.status) console.error('Vote tuning error:', error)
+    return res.status(error.status ?? 500).json({
+      success: false, error: error.status ? error.message : '读取或保存得票率试算失败', code: error.code
+    })
+  }
+}
+
+router.get('/vote-tuning', auth, requireAdmin, voteTuningEndpoint)
+router.put('/vote-tuning', auth, requireAdmin, voteTuningEndpoint)
+
 // ====================== POST /api/performance/calculate - 公演结算（新评级体系） ======================
 
 router.post('/calculate', auth, requireAdmin, async (req, res) => {
@@ -342,262 +645,19 @@ router.post('/calculate', auth, requireAdmin, async (req, res) => {
     return await withRoundMutation(round, async () => {
       if (await findShowFormat(round)) return showFormatActive(res)
       const seasonCfg = await getCurrentSeason(req.gameId) || await getCurrentSeason()
-      const roundConfig = await Round.findOne({ id: round.id })
-      const teamRatingRules = roundConfig?.teamRatingRules ?? seasonCfg?.teamRatingRules
-
       const roundIdFilter = { roundId: { $in: roundIds(round) } }
       if (await resultsReleased(round) || await AudienceVoteSession.findOne({ ...roundIdFilter, reveal: { $exists: true } })) {
         return res.status(409).json({ success: false, error: '喜爱度已开始揭晓，请先重置本轮公演', code: 'AUDIENCE_LOCKED' })
       }
-      // 1. 队伍
-      const teams = await RoundTeam.find(roundIdFilter)
-      if (teams.length === 0) return res.status(400).json({ success: false, error: '该轮没有队伍，请先设置队伍', code: 'NO_TEAMS' })
-
-      // 2. 歌曲分配
-      const teamSongs = await TeamSong.find(roundIdFilter)
-      const allSongs = await Song.find({})
-      const songMap = {}
-      for (const s of allSongs) songMap[s.id] = s
-      const teamSongMap = {}
-      for (const ts of teamSongs) teamSongMap[ts.teamId] = ts
-
-      // 3. 成员
-      const members = await RoundTeamMember.find(roundIdFilter)
-      const membersByTeam = {}
-      for (const m of members) {
-        if (!membersByTeam[m.teamId]) membersByTeam[m.teamId] = []
-        membersByTeam[m.teamId].push(m)
-      }
-
-      // 4. 选手信息
-      const users = await User.find({})
-      const userMap = {}
-      for (const u of users) userMap[u.id] = u
-
-      // 5. 已生成的发挥值
-      const performanceValues = await PerformanceValue.find(roundIdFilter)
-      const perfValueMap = {}
-      const ratingMap = {}
-      for (const pv of performanceValues) {
-        perfValueMap[pv.playerId] = pv.performanceValue
-        if (pv.rating) ratingMap[pv.playerId] = { rating: pv.rating, roll: pv.ratingRoll, snapshot: pv.ratingSnapshot }
-      }
-
-      const perfState = await PerformanceRoundState.findOne(roundIdFilter)
-      const mode = perfState?.generationMode || 'random'
-      const missingSongs = teams.filter(team => !songMap[teamSongMap[team.id]?.songId])
-      if (missingSongs.length) {
-        return res.status(409).json({
-          success: false, code: 'MISSING_TEAM_SONGS',
-          error: `请为以下队伍分配歌曲：${missingSongs.map(team => team.name).join('、')}`
-        })
-      }
-      const activeMembers = members.filter(member => userMap[member.playerId] && userMap[member.playerId].status !== 'eliminated')
-      const activeTeams = new Set(activeMembers.map(member => member.teamId))
-      const emptyTeams = teams.filter(team => !activeTeams.has(team.id))
-      if (emptyTeams.length) {
-        return res.status(409).json({
-          success: false, code: 'MISSING_TEAM_PLAYERS',
-          error: `以下队伍没有可结算的选手：${emptyTeams.map(team => team.name).join('、')}`
-        })
-      }
-      const missingRatings = [...new Set(activeMembers.map(member => member.playerId))].filter(id => !ratingMap[id]?.rating)
-      if (missingRatings.length) {
-        const names = missingRatings.slice(0, 8).map(id => userMap[id].name).join('、')
-        return res.status(409).json({
-          success: false, code: 'MISSING_PLAYER_RATINGS',
-          error: `还有 ${missingRatings.length} 位参演选手未完成个人评级：${names}${missingRatings.length > 8 ? '等' : ''}`
-        })
-      }
-      const submittedScores = activeMembers.map(member => perfValueMap[member.playerId]).filter(hasPerformanceValue)
-      const fallback = fallbackPerformanceRange(submittedScores, mode)
-
-      const teamResults = []
-      const allPlayerResults = []
-
-      for (const team of teams) {
-        const ts = teamSongMap[team.id]
-        const song = ts ? songMap[ts.songId] : null
-
-        const teamMembers = (membersByTeam[team.id] || []).filter(m => {
-          const u = userMap[m.playerId]
-          return u && u.status !== 'eliminated'
-        })
-
-        // 计算每位成员的个人分
-        const memberResults = []
-        const memberScores = []
-        for (const m of teamMembers) {
-          const u = userMap[m.playerId]
-          const savedValue = perfValueMap[m.playerId]
-          const perfValue = hasPerformanceValue(savedValue) ? savedValue : randomInt(fallback.min, fallback.max)
-          const { playerScore, stageRating, stageRatingText, attributeScore, difficultyFactor, performanceBonus, ratingFaces, ratingRoll, ratingMainAttr, ratingBaseMet, ratingSteps, ratingExcess, ratingDeficit, ratingDeficitSteps, ratingMainBase, ratingDifficulty, ratingRisk } =
-            calcPlayerScore(u, song, perfValue, ratingMap[m.playerId])
-
-          memberResults.push({
-            playerId: u.id,
-            playerName: u.name,
-            teamId: team.id,
-            teamName: team.name,
-            performanceValue: perfValue,
-            playerScore,
-            stageRating,
-            stageRatingText,
-            attributeScore,
-            difficultyFactor,
-            performanceBonus,
-            ratingFaces,
-            ratingRoll,
-            ratingMainAttr,
-            ratingBaseMet,
-            ratingSteps,
-            ratingExcess,
-            ratingDeficit,
-            ratingDeficitSteps,
-            ratingMainBase,
-            ratingDifficulty,
-            ratingRisk
-          })
-          memberScores.push(playerScore)
-        }
-
-        // 计算团队分（平均分，用于展示）+ 团队评级（3.4 规则判定）
-        const teamScore = memberResults.length ? Math.round(memberScores.reduce((s, v) => s + v, 0) / memberScores.length) : 0
-        const memberRatings = memberResults.map(m => m.stageRating)
-        const ratingCtx = {
-          memberRatings,
-          teamScore,
-          avgCharm: Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.charm || 0), 0) / Math.max(1, memberResults.length)),
-          avgVocal: Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.vocal || 0), 0) / Math.max(1, memberResults.length)),
-          avgDance: Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.dance || 0), 0) / Math.max(1, memberResults.length)),
-          avgPerformance: Math.round(memberResults.reduce((s, m) => s + (m.performanceValue || 0), 0) / Math.max(1, memberResults.length))
-        }
-        const teamRatingResult = calcTeamRating(ratingCtx, teamRatingRules)
-
-        // 团队平均魅力（用于最终票数加成）
-        const teamCharm = Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.charm || 0), 0) / memberResults.length)
-
-        // 舞台事件：3.7 取消不可见随机抽取，默认无事件（如需请在管理端显式配置）
-        let eventVotes = 0
-        let eventId = null
-        let eventName = ''
-        let eventDescription = ''
-
-        // 歌曲权重
-        const vw = song.vocalWeight || 3
-        const dw = song.danceWeight || 3
-        const cw = song.charmWeight || 3
-
-        // 团队平均属性（teamCharm 已在上面算出，此处复用）
-        const teamVocal = Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.vocal || 0), 0) / memberResults.length)
-        const teamDance = Math.round(memberResults.reduce((s, m) => s + (userMap[m.playerId]?.attributes?.dance || 0), 0) / memberResults.length)
-
-        // 归一化歌曲权重
-        const totalW = vw + dw + cw
-        const normVW = totalW > 0 ? +(vw / totalW).toFixed(2) : 0.34
-        const normDW = totalW > 0 ? +(dw / totalW).toFixed(2) : 0.33
-        const normCW = totalW > 0 ? +(cw / totalW).toFixed(2) : 0.33
-
-        teamResults.push({
-          teamId: team.id,
-          teamName: team.name,
-          songId: song.id,
-          songName: song.name,
-          memberCount: teamMembers.length,
-          baseVotes: 0,
-          attributeVotes: 0,
-          performanceVotes: 0,
-          compatibilityVotes: 0,
-          eventVotes,
-          finalVotes: 0,
-          finalScore: 0, // 兼容旧字段
-          audienceYesRate: 0,
-          rank: 0,
-          status: 'calculated',
-          teamScore,
-          ...teamRatingResult,
-          songWeights: { vocal: normVW, dance: normDW, charm: normCW },
-          teamAttributes: { vocal: teamVocal, dance: teamDance, charm: teamCharm },
-          songVocalWeight: vw,
-          songDanceWeight: dw,
-          songCharmWeight: cw,
-          memberPerformances: memberResults.map(mr => ({
-            playerId: mr.playerId,
-            playerName: mr.playerName,
-            performanceValue: mr.performanceValue,
-            playerScore: mr.playerScore,
-            stageRating: mr.stageRating,
-            stageRatingText: mr.stageRatingText,
-            attributeScore: mr.attributeScore,
-            difficultyFactor: mr.difficultyFactor,
-            performanceBonus: mr.performanceBonus,
-            ratingFaces: mr.ratingFaces || null,
-            ratingRoll: mr.ratingRoll ?? null,
-            ratingMainAttr: mr.ratingMainAttr || null,
-            ratingBaseMet: mr.ratingBaseMet ?? null,
-            ratingSteps: mr.ratingSteps ?? 0,
-            ratingExcess: mr.ratingExcess ?? 0,
-            ratingDeficit: mr.ratingDeficit ?? 0,
-            ratingDeficitSteps: mr.ratingDeficitSteps ?? 0,
-            ratingMainBase: mr.ratingMainBase ?? 0,
-            ratingDifficulty: mr.ratingDifficulty ?? 0,
-            ratingRisk: mr.ratingRisk ?? 0
-          })),
-          memberCount: teamMembers.length,
-          eventId,
-          eventName,
-          eventDescription
-        })
-
-        // 队内排名
-        memberResults.sort((a, b) => b.playerScore - a.playerScore)
-        for (let i = 0; i < memberResults.length; i++) memberResults[i].rankInTeam = i + 1
-
-        allPlayerResults.push(...memberResults)
-      }
-
-      // 用每种玩法的成绩方向计算排名。
-      const lowerBetter = timeModes.includes(mode)
-      const bonusCfg = (seasonCfg && seasonCfg.performanceBonus) || { p1: 0.2, p2: 0.1, p3: 0, p4: -0.1, p5: -0.2 }
-      const ranked = allPlayerResults
-        .map(r => ({ playerId: r.playerId, pv: r.performanceValue ?? 0 }))
-        .sort((a, b) => lowerBetter ? a.pv - b.pv : b.pv - a.pv)
-      const rankedTotal = ranked.length || 1
-      const charmAfterPerf = {}
-      ranked.forEach((r, i) => {
-        const pct = i / rankedTotal
-        let bonus = bonusCfg.p3 ?? 0
-        if (pct < 0.2) bonus = bonusCfg.p1 ?? 0.2
-        else if (pct < 0.4) bonus = bonusCfg.p2 ?? 0.1
-        else if (pct < 0.6) bonus = bonusCfg.p3 ?? 0
-        else if (pct < 0.8) bonus = bonusCfg.p4 ?? -0.1
-        else bonus = bonusCfg.p5 ?? -0.2
-        const charm = userMap[r.playerId]?.attributes?.charm || 0
-        charmAfterPerf[r.playerId] = Math.max(0, charm * (1 + bonus))
-      })
-      const globalMaxCharmPerf = Math.max(1, ...Object.values(charmAfterPerf).map(v => Number(v) || 0))
-
-      // 生成 1000 位大众评审成员，并逐队逐人模拟 yes/no 投票
-      const teamsData = teamResults.map(tr => {
-        const memberIds = (tr.memberPerformances || []).map(mp => mp.playerId)
-        const vals = memberIds.map(id => charmAfterPerf[id] || 0)
-        const avg = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : 0
-        const max = vals.length ? Math.max(...vals) : 0
-        return {
-          teamId: tr.teamId,
-          teamName: tr.teamName,
-          avgCharmPerf: avg,
-          maxCharmPerf: max,
-          teamWeight: ratingWeight(tr.teamRating, seasonCfg, 'team'),
-          eventVotes: tr.eventVotes || 0
-        }
-      })
+      const { teamResults, allPlayerResults, teamsData, globalMaxCharmPerf, perfState } =
+        await scoreLegacyPerformance(round, seasonCfg)
+      const tuning = perfState?.teamVoteTuning ?? DEFAULT_VOTE_TUNING
       const { savedTeams, savedPlayers, audienceVoteResult } =
         await replaceRoundData(round, settlementCollections, async filter => {
           await TeamPerformance.deleteMany(filter)
           await PlayerPerformance.deleteMany(filter)
           await clearAudienceVote(roundIds(round), true)
-          const audienceVoteResults = await simulateAudienceVotesForTeams(dbRoundId, teamsData, 1000, globalMaxCharmPerf)
+          const audienceVoteResults = await simulateAudienceVotesForTeams(dbRoundId, teamsData, globalMaxCharmPerf, tuning)
           const resultMap = {}
           for (const r of audienceVoteResults) resultMap[r.teamId] = r
           for (const tr of teamResults) {
@@ -662,6 +722,7 @@ router.post('/calculate', auth, requireAdmin, async (req, res) => {
               maxCharmPerf: tr.maxCharmPerf,
               teamRatingWeight: tr.teamRatingWeight,
               globalMaxCharmPerf: tr.globalMaxCharmPerf,
+              ...tuning,
               eventVotes: tr.eventVotes,
               songVocalWeight: tr.songVocalWeight,
               songDanceWeight: tr.songDanceWeight,
@@ -749,6 +810,8 @@ router.post('/calculate', auth, requireAdmin, async (req, res) => {
           maxCharmPerf: o.maxCharmPerf ?? 0,
           teamRatingWeight: o.teamRatingWeight ?? 1,
           globalMaxCharmPerf: o.globalMaxCharmPerf ?? 0,
+          maxCharmShare: o.maxCharmShare,
+          boostPercent: o.boostPercent,
           audienceYesRate: o.audienceYesRate ?? 0,
           songWeights: o.songWeights || { vocal: 0.34, dance: 0.33, charm: 0.33 },
           teamAttributes: o.teamAttributes || { vocal: 0, dance: 0, charm: 0 },
@@ -805,6 +868,7 @@ router.post('/calculate', auth, requireAdmin, async (req, res) => {
       })
     })
   } catch (e) {
+    if (e.status) return res.status(e.status).json({ success: false, error: e.message, code: e.code })
     console.error('Calculate performance error:', e)
     res.status(500).json({ success: false, error: '公演结算失败', code: 'SERVER_ERROR' })
   }
