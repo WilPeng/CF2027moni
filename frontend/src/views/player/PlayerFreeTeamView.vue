@@ -8,6 +8,7 @@
     <div v-if="myTeamId" class="my-team-banner">
       你已加入：<strong>{{ myTeamName }}</strong>
     </div>
+    <p v-if="selectionLocked" role="status">本轮已投掷公演骰子，队伍和歌曲已锁定。</p>
 
     <div class="round-list-control"><t-input v-model="teamSearch" class="round-search" clearable placeholder="搜索队伍或歌曲" aria-label="搜索队伍或歌曲" /><t-checkbox v-model="availableOnly">只看有空位</t-checkbox></div>
     <!-- 按歌曲选择（管理员已为每首歌指定队伍） -->
@@ -44,10 +45,11 @@
             <span v-if="membersOf(opt.teamId).length === 0" class="empty">暂无成员</span>
           </div>
           <div class="tc-actions">
-            <t-button v-if="opt.teamId === myTeamId" theme="danger" variant="outline" :loading="busy" @click="handleLeave">退出队伍</t-button>
+            <t-button v-if="opt.teamId === myTeamId" theme="danger" variant="outline" :disabled="selectionLocked" :loading="busy" @click="handleLeave">退出队伍</t-button>
             <t-button
               v-else-if="!myTeamId && opt.teamId && opt.memberCount < opt.maxMembers"
               theme="primary"
+              :disabled="selectionLocked"
               :loading="busy"
               @click="handleJoinSong(opt.songId)"
             >选择此歌</t-button>
@@ -83,10 +85,11 @@
           <span v-if="t.members.length === 0" class="empty">暂无成员</span>
         </div>
         <div class="tc-actions">
-          <t-button v-if="t.id === myTeamId" theme="danger" variant="outline" :loading="busy" @click="handleLeave">退出队伍</t-button>
+          <t-button v-if="t.id === myTeamId" theme="danger" variant="outline" :disabled="selectionLocked" :loading="busy" @click="handleLeave">退出队伍</t-button>
           <t-button
             v-else-if="songOptions.length === 0 && !myTeamId && t.memberCount < t.maxMembers"
             theme="primary"
+            :disabled="selectionLocked"
             :loading="busy"
             @click="handleJoin(t.id)"
           >加入</t-button>
@@ -118,6 +121,7 @@ const roundId = computed(() => `round-${currentRound.value}`)
 const teams = ref<any[]>([])
 const songOptions = ref<SongGroupOption[]>([])
 const myTeamId = ref<string | null>(null)
+const selectionLocked = ref(false)
 const busy = ref(false)
 const teamSearch = ref('')
 const availableOnly = ref(false)
@@ -145,6 +149,7 @@ async function load() {
     ])
     teams.value = res?.teams || []
     myTeamId.value = res?.myTeamId || null
+    selectionLocked.value = !!res?.selectionLocked
     songOptions.value = (songRes?.options || []).filter((o: SongGroupOption) => o.teamId)
   } catch (e: any) {
     console.error(e)
@@ -190,7 +195,7 @@ async function handleLeave() {
   }
 }
 
-useSfRefresh(() => { load() }, '/teams')
+useSfRefresh(load, '/teams|/performance/roll-rating|/performance/restart')
 onMounted(load)
 </script>
 

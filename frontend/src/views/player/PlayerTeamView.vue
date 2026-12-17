@@ -25,7 +25,8 @@
             <span>选择歌曲 · 同歌自动成组</span>
             <t-tag v-if="!songReleased" theme="default" variant="light" size="small">未开放</t-tag>
           </div>
-          <p class="subtitle" style="margin: -8px 0 16px">选择一首你想演唱的歌曲，选到同一首歌的选手会自动组成一队</p>
+          <p v-if="selectionLocked" class="subtitle" role="status">本轮已投掷公演骰子，队伍和歌曲已锁定。</p>
+          <p v-else class="subtitle" style="margin: -8px 0 16px">选择一首你想演唱的歌曲，选到同一首歌的选手会自动组成一队</p>
 
           <!-- 我已选歌曲 -->
           <div v-if="myTeam" class="section-card">
@@ -68,7 +69,7 @@
                 theme="primary"
                 size="small"
                 :loading="selectingSongId === opt.songId"
-                :disabled="opt.memberCount >= opt.maxMembers"
+                :disabled="selectionLocked || opt.memberCount >= opt.maxMembers"
                 @click="handleSelectSong(opt)"
               >
                 选这首
@@ -333,6 +334,7 @@ const groupingMode = ref<GroupingMode>('captain')
 
 // ===== 按歌分组模式 =====
 const songOptions = ref<SongGroupOption[]>([])
+const selectionLocked = ref(false)
 const songReleased = ref(false)
 const selectingSongId = ref<string | null>(null)
 
@@ -577,6 +579,7 @@ async function loadSongOptions() {
     const res = await getSongGroupOptions(`round-${currentRound.value}`)
     songOptions.value = res.options || []
     songReleased.value = !!res.songReleased
+    selectionLocked.value = res.selectionLocked
   } catch (e) {
     songOptions.value = []
   }
@@ -654,7 +657,7 @@ useSfRefresh(() => {
   loadApplications()
   loadInvites()
   if (groupingMode.value === 'song') void loadSongOptions()
-}, '/teams|/songs|/concurrent')
+}, '/teams|/songs|/concurrent|/performance/roll-rating|/performance/restart')
 
 onMounted(async () => {
   await Promise.all([

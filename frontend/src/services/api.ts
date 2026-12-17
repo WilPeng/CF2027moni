@@ -1208,13 +1208,14 @@ export interface SongGroupOptionsResponse {
   roundIndex: number
   groupingMode: string
   songReleased: boolean
+  selectionLocked: boolean
   options: SongGroupOption[]
 }
 
 export async function getSongGroupOptions(roundId: string): Promise<SongGroupOptionsResponse> {
   return safeCall(
     () => doRequest<SongGroupOptionsResponse>(`/teams/song-options?roundId=${roundId}`),
-    async () => ({ roundId, roundIndex: 1, groupingMode: 'captain', songReleased: false, options: [] }),
+    async () => ({ roundId, roundIndex: 1, groupingMode: 'captain', songReleased: false, selectionLocked: false, options: [] }),
     'getSongGroupOptions'
   )
 }

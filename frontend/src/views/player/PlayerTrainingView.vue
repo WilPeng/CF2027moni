@@ -180,10 +180,13 @@
           <div class="dice-hint">{{ rolling ? '骰子投掷中…' : (settling ? '点数已定…' : '最终点数') }}</div>
         </div>
         <template v-if="ratingInfo">
-          <div v-if="ratingInfo.rating" class="rating-result">
-            <span class="rr-badge" :class="'r-' + ratingInfo.rating">{{ ratingInfo.rating }}</span>
-            <span>{{ ratingText(ratingInfo.rating) }} · 掷出点数 {{ ratingInfo.roll ?? '—' }}</span>
-          </div>
+          <template v-if="ratingInfo.rating">
+            <div class="rating-result">
+              <span class="rr-badge" :class="'r-' + ratingInfo.rating">{{ ratingInfo.rating }}</span>
+              <span>{{ ratingText(ratingInfo.rating) }} · 掷出点数 {{ ratingInfo.roll ?? '—' }}</span>
+            </div>
+            <div class="rating-info-line">本轮队伍和歌曲已锁定。</div>
+          </template>
           <template v-else-if="!rolling && !settling">
             <div v-if="!ratingInfo.hasSong" class="rating-warn">你的队伍尚未选择歌曲，无法投掷公演骰子</div>
             <template v-else>
@@ -196,6 +199,7 @@
                 <div class="face-row"><span class="fr-name">C 翻车</span><span class="fr-range">{{ faceRangeText('c') }}</span></div>
                 <div class="face-row"><span class="fr-name">D 超级翻车</span><span class="fr-range">{{ faceRangeText('d') }}</span></div>
               </div>
+              <div class="rating-info-line">掷骰后，本轮队伍和歌曲将锁定。</div>
               <t-button theme="primary" size="large" @click="handleRollRating">🎲 点击投掷公演骰子</t-button>
             </template>
           </template>

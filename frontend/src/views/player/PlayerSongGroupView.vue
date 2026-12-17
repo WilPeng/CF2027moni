@@ -3,7 +3,8 @@
     <StageStatusView :round="currentRound" stage="teaming" title="按歌分组">
       <template #current>
         <div class="team-header">
-          <p class="subtitle">选择一首你想演唱的歌曲，选到同一首歌的选手会自动组成一队</p>
+          <p v-if="selectionLocked" class="subtitle" role="status">本轮已投掷公演骰子，队伍和歌曲已锁定。</p>
+          <p v-else class="subtitle">选择一首你想演唱的歌曲，选到同一首歌的选手会自动组成一队</p>
         </div>
 
         <!-- 未开放提示 -->
@@ -67,7 +68,7 @@
                   theme="primary"
                   size="small"
                   :loading="selectingSongId === opt.songId"
-                  :disabled="opt.memberCount >= opt.maxMembers"
+                  :disabled="selectionLocked || opt.memberCount >= opt.maxMembers"
                   @click="handleSelectSong(opt)"
                 >
                   选这首
@@ -115,6 +116,7 @@ const currentRound = computed(() => parseInt(route.params.round as string) || 1)
 
 const releaseStatus = ref<ConcurrentReleaseStatusResponse | null>(null)
 const songReleased = ref(false)
+const selectionLocked = ref(false)
 const songOptions = ref<SongGroupOption[]>([])
 const songSearch = ref('')
 const visibleOptions = computed(() => songOptions.value.filter(option => option.songName.toLocaleLowerCase().includes(songSearch.value.trim().toLocaleLowerCase())))
@@ -166,6 +168,7 @@ async function loadSongOptions() {
     const res = await getSongGroupOptions(`round-${currentRound.value}`)
     songOptions.value = res.options || []
     songReleased.value = !!res.songReleased
+    selectionLocked.value = res.selectionLocked
   } catch (e) {
     songOptions.value = []
   }
@@ -199,7 +202,7 @@ useSfRefresh(() => {
   loadReleaseStatus()
   loadSongOptions()
   loadAll()
-}, '/teams|/songs|/concurrent')
+}, '/teams|/songs|/concurrent|/performance/roll-rating|/performance/restart')
 
 onMounted(async () => {
   await Promise.all([

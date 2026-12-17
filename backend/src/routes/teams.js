@@ -5,6 +5,7 @@ const { getCollection } = require('../config/db')
 const { planTeamSetup } = require('../services/teamSetupService')
 const { loadPreviousTeamRoster, planRosterImport } = require('../services/previousTeamRoster')
 const { roundIds } = require('../services/performanceMutation')
+const { RATING_TEXTS } = require('../services/playerPerformanceScoring')
 const RoundTeam = require('../models/RoundTeam')
 const RoundTeamMember = require('../models/RoundTeamMember')
 const RoundCaptain = require('../models/RoundCaptain')
@@ -24,6 +25,22 @@ const { GROUPING_MODES } = require('../services/recruitment')
 const { createRecruitmentRouter, guardRecruitmentRosterWrite } = require('./recruitment')
 
 const router = express.Router()
+
+async function hasRolledPerformanceRating(round, playerId) {
+  if (!round) return false
+  const rating = await getCollection('PerformanceValue').findOne({
+    roundId: { $in: roundIds(round) }, playerId, rating: { $in: Object.keys(RATING_TEXTS) }
+  }, { projection: { _id: 1 } })
+  return Boolean(rating)
+}
+
+async function assertPerformanceSelectionOpen(round, playerId, res) {
+  if (!(await hasRolledPerformanceRating(round, playerId))) return true
+  res.status(409).json({
+    success: false, error: '本轮已投掷公演骰子，不能换队或换歌', code: 'PERFORMANCE_SELECTION_LOCKED'
+  })
+  return false
+}
 
 // ===== 工具: 已淘汰选手不得参与组队/选歌等环节 =====
 async function assertActivePlayer(req, res) {
@@ -45,11 +62,15 @@ async function assertPlayerNotEliminated(playerId, res) {
 
 // ===== 工具: 获取指定 roundId 对应的 Round（兼容 round-1 / round_1 / 纯数字 / roundIndex 字段错误） =====
 async function getRound(roundId) {
+  if (roundId != null && typeof roundId !== 'string' && !Number.isInteger(roundId)) return null
   if (roundId) {
     const r = await Round.findOne({ id: roundId })
-    if (r) return r
+    if (r) {
+      r.index ??= r.roundIndex
+      return r
+    }
     // 尝试匹配 "round-1" 或 "round_1" 格式
-    const match = roundId.match(/^round[_-](\d+)$/)
+    const match = String(roundId).match(/^round[_-](\d+)$/)
     let idx = match ? parseInt(match[1]) : null
     // 如果正则不匹配，尝试解析为纯数字（如 "1"）
     if (idx === null) {
@@ -80,17 +101,24 @@ router.use('/:teamId/stage-photo', auth, requireAdmin, createStagePhotoRouter(ge
 router.use('/chat', createTeamChatRouter(getRound))
 router.use('/recruitment', createRecruitmentRouter(getRound))
 
-const rosterWrites = /^\/(?:setup|admin\/(?:manual-assign|random-assign|previous-lineup)|auto-form|free\/(?:join|leave)|draft\/(?:start|pick|reset)|select-song|preference|(?:match|assign)-preferences|invites\/[^/]+\/(?:accept|reject)|[^/]+\/(?:captain|members\/(?:add|remove)|lock|unlock|invite|apply|applications\/[^/]+\/(?:accept|reject)))\/?$/
+const rosterWrites = /^\/(?:setup|admin\/(?:manual-assign|random-assign|previous-lineup)|auto-form|free\/(?:join|leave)|draft\/(?:start|pick|reset)|select-song|preference|(?:match|assign)-preferences|invites\/[^/]+\/(?:accept|reject)|[^/]+\/(?:captain|members\/(?:add|remove)|lock|unlock|invite|apply|applications\/[^/]+\/(?:accept|reject)))\/?$/i
 
+// 按实际队伍所属轮次锁定名单写入，与公演掷骰串行执行。
 const checkRosterWrite = guardRecruitmentRosterWrite(async req => {
   const [, first, second] = req.path.split('/')
+  const resource = first.toLowerCase()
+  const action = second?.toLowerCase()
   let linkedRound
-  if (first === 'invites') linkedRound = (await TeamInvite.findOne({ id: second }))?.roundId
-  else if (first !== 'setup' && (req.method !== 'POST' || ['captain', 'members', 'lock', 'unlock', 'invite', 'apply', 'applications'].includes(second))) {
-    linkedRound = (await RoundTeam.findOne({ id: first }))?.roundId
+  if (resource === 'invites') {
+    const invite = await TeamInvite.findOne({ id: decodeURIComponent(second) })
+    if (invite) linkedRound = (await RoundTeam.findOne({ id: invite.teamId }))?.roundId || invite.roundId
+  } else if (resource === 'free' && action === 'join') {
+    if (typeof req.body?.teamId === 'string') linkedRound = (await RoundTeam.findOne({ id: req.body.teamId }))?.roundId
+  } else if (resource !== 'setup' && (req.method !== 'POST' || ['captain', 'members', 'lock', 'unlock', 'invite', 'apply', 'applications'].includes(action))) {
+    linkedRound = (await RoundTeam.findOne({ id: decodeURIComponent(first) }))?.roundId
   }
-  const reference = linkedRound || req.body?.roundId || req.query.roundId
-  return reference == null || typeof reference === 'string' ? getRound(reference) : null
+  const reference = linkedRound || req.body?.roundId || (resource === 'free' ? undefined : req.query.roundId)
+  return getRound(reference)
 })
 
 router.use((req, res, next) => {
@@ -629,16 +657,16 @@ router.get('/free/list', auth, async (req, res) => {
     const round = await getRound(req.query.roundId)
     const rId = round ? round.id : (req.query.roundId || null)
     if (!rId) return res.status(400).json({ success: false, error: '未找到轮次', code: 'NO_ROUND' })
-    const frontRoundId = round ? `round-${round.index}` : rId
-    const roundIds = [...new Set([rId, frontRoundId, req.query.roundId].filter(Boolean))]
-    const [teams, members, users] = await Promise.all([
-      RoundTeam.find({ roundId: { $in: roundIds } }),
-      RoundTeamMember.find({ roundId: { $in: roundIds } }),
-      User.find({})
+    const scope = { roundId: { $in: [...new Set([...(round ? roundIds(round) : [rId]), req.query.roundId].filter(Boolean))] } }
+    const myId = req.user.userId
+    const [teams, members, users, selectionLocked] = await Promise.all([
+      RoundTeam.find(scope),
+      RoundTeamMember.find(scope),
+      User.find({}),
+      hasRolledPerformanceRating(round, myId)
     ])
     const userMap = {}
     for (const u of users) userMap[u.id] = u
-    const myId = req.user.userId
     let myTeamId = null
     const byTeam = {}
     for (const m of members) {
@@ -651,7 +679,7 @@ router.get('/free/list', auth, async (req, res) => {
       memberCount: (byTeam[t.id] || []).length,
       members: (byTeam[t.id] || []).map(m => formatMember(userMap[m.playerId]))
     }))
-    res.json({ success: true, data: { roundId: rId, myTeamId, teams: list } })
+    res.json({ success: true, data: { roundId: rId, myTeamId, selectionLocked, teams: list } })
   } catch (e) {
     console.error('free list error:', e)
     res.status(500).json({ success: false, error: '获取队伍失败', code: 'SERVER_ERROR' })
@@ -667,16 +695,13 @@ router.post('/free/join', auth, async (req, res) => {
     if (!actor || actor.status === 'eliminated') {
       return res.status(403).json({ success: false, error: '该选手已被淘汰，无法组队', code: 'ELIMINATED' })
     }
-    const round = await getRound(roundId)
-    const rId = round ? round.id : (roundId || null)
     const team = await RoundTeam.findOne({ id: teamId })
     if (!team) return res.status(404).json({ success: false, error: '队伍不存在', code: 'TEAM_NOT_FOUND' })
-    const teamRoundId = team.roundId || rId
+    const round = await getRound(team.roundId || roundId)
+    if (!(await assertPerformanceSelectionOpen(round, pid, res))) return
+    const teamRoundId = team.roundId || round?.id || roundId || null
     const existing = await RoundTeamMember.findOne({
-      $or: [
-        { roundId: teamRoundId, playerId: pid },
-        { roundId: rId, playerId: pid }
-      ]
+      roundId: { $in: round ? [...new Set([...roundIds(round), teamRoundId])] : [teamRoundId] }, playerId: pid
     })
     if (existing) return res.status(409).json({ success: false, error: '你已加入队伍', code: 'ALREADY_IN_TEAM' })
     const cnt = await RoundTeamMember.countDocuments({ teamId: team.id })
@@ -707,13 +732,14 @@ router.post('/free/leave', auth, async (req, res) => {
     const { roundId } = req.body || {}
     const pid = req.user.userId
     const round = await getRound(roundId)
-    const rId = round ? round.id : (roundId || null)
-    const frontRoundId = round ? `round-${round.index}` : rId
-    const roundIds = [...new Set([rId, frontRoundId, roundId].filter(Boolean))]
-    const teams = await RoundTeam.find({ roundId: { $in: roundIds }, captainId: pid })
-    await RoundTeamMember.deleteMany({ roundId: { $in: roundIds }, playerId: pid })
+    if (!(await assertPerformanceSelectionOpen(round, pid, res))) return
+    const ids = round ? roundIds(round) : []
+    if (roundId && !ids.includes(roundId)) ids.push(roundId)
+    const scope = { roundId: { $in: ids } }
+    const teams = await RoundTeam.find({ ...scope, captainId: pid })
+    await RoundTeamMember.deleteMany({ ...scope, playerId: pid })
     for (const team of teams) {
-      const others = await RoundTeamMember.find({ roundId: { $in: roundIds }, teamId: team.id })
+      const others = await RoundTeamMember.find({ ...scope, teamId: team.id })
       team.captainId = others.length ? others[0].playerId : null
       await team.save()
     }
@@ -985,6 +1011,7 @@ router.post('/draft/pick', auth, async (req, res) => {
     if (pickedIds.has(playerId) || captainIds.has(playerId)) {
       return res.status(400).json({ success: false, error: '该选手已被选中', code: 'PLAYER_PICKED' })
     }
+    if (!isAdmin && !(await assertPerformanceSelectionOpen(round, playerId, res))) return
 
     const member = new RoundTeamMember({
       id: generateId(), roundId: draft.roundId, roundIndex: round ? round.index : draft.roundIndex,
@@ -1527,7 +1554,7 @@ router.post('/:teamId/applications/:playerId/accept', auth, async (req, res) => 
     try { await assertIsCaptain(team, req.user.userId) }
     catch (e) { return res.status(403).json({ success: false, error: '仅队长可操作', code: 'FORBIDDEN' }) }
 
-    const round = await Round.findOne({ $or: [{ id: team.roundId }, { index: typeof team.roundId === 'string' && team.roundId.match(/\d+/) ? parseInt(team.roundId.match(/\d+/)[0]) : null }] })
+    const round = await getRound(team.roundId || roundId)
     if (round && !round.teamReleased) {
       return res.status(403).json({ success: false, error: '组队尚未开放', code: 'TEAM_NOT_RELEASED' })
     }
@@ -1536,6 +1563,7 @@ router.post('/:teamId/applications/:playerId/accept', auth, async (req, res) => 
     const app = await TeamApplication.findOne({ teamId: team.id, playerId, status: 'pending' })
     if (!app) return res.status(404).json({ success: false, error: '未找到待处理的申请', code: 'APPLICATION_NOT_FOUND' })
     if (!(await assertPlayerNotEliminated(playerId, res))) return
+    if (!(await assertPerformanceSelectionOpen(round, playerId, res))) return
 
     // 加入队伍
     await addMemberToTeam(team, playerId)
@@ -1588,10 +1616,11 @@ router.post('/invites/:inviteId/accept', auth, async (req, res) => {
     const team = await RoundTeam.findOne({ id: invite.teamId })
     if (!team) return res.status(404).json({ success: false, error: '队伍不存在', code: 'NOT_FOUND' })
 
-    const round = await Round.findOne({ $or: [{ id: team.roundId }, { index: typeof team.roundId === 'string' && team.roundId.match(/\d+/) ? parseInt(team.roundId.match(/\d+/)[0]) : null }] })
+    const round = await getRound(team.roundId || invite.roundId)
     if (round && !round.teamReleased) {
       return res.status(403).json({ success: false, error: '组队尚未开放', code: 'TEAM_NOT_RELEASED' })
     }
+    if (!(await assertPerformanceSelectionOpen(round, req.user.userId, res))) return
 
     await addMemberToTeam(team, req.user.userId)
 
@@ -1813,7 +1842,8 @@ router.get('/song-options', auth, async (req, res) => {
       }
     })
 
-    res.json({ success: true, data: { roundId: round.id, roundIndex: round.index, groupingMode: round.groupingMode || 'captain', songReleased: round.songReleased || round.teamReleased, options } })
+    const selectionLocked = await hasRolledPerformanceRating(round, req.user.userId)
+    res.json({ success: true, data: { roundId: round.id, roundIndex: round.index, groupingMode: round.groupingMode || 'captain', songReleased: round.songReleased || round.teamReleased, selectionLocked, options } })
   } catch (e) {
     console.error('Get song options error:', e)
     res.status(500).json({ success: false, error: '获取歌曲选项失败', code: 'SERVER_ERROR' })
@@ -1829,6 +1859,8 @@ router.post('/select-song', auth, async (req, res) => {
 
     const round = await getRound(roundId)
     if (!round) return res.status(400).json({ success: false, error: '轮次不存在', code: 'ROUND_NOT_FOUND' })
+    const pid = req.user.userId
+    if (!(await assertPerformanceSelectionOpen(round, pid, res))) return
     const rId = round.id
     const frontRoundId = `round-${round.index}`
     const roundFilter = { $in: [rId, frontRoundId] }
@@ -1854,7 +1886,6 @@ router.post('/select-song', auth, async (req, res) => {
       return res.status(409).json({ success: false, error: '该歌曲队伍已满员', code: 'TEAM_FULL' })
     }
 
-    const pid = req.user.userId
     // 移除该选手本轮的旧组队记录（如果有）
     const existing = await RoundTeamMember.find({ roundId: roundFilter, playerId: pid })
     for (const e of existing) await RoundTeamMember.deleteOne({ id: e.id })

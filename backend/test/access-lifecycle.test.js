@@ -170,6 +170,81 @@ async function login(request, code) {
   return result.json.token
 }
 
+test('a saved performance roll locks the player’s team and song for that round', async t => {
+  resetFixtures()
+  const roundId = 'performance-one'
+  const nextRoundId = 'performance-two'
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'concurrent' })
+  data.Round.push(
+    { id: roundId, seasonId: 'season', index: 1, groupingMode: 'free', songPoolIds: ['first', 'second'], teamReleased: true },
+    { id: nextRoundId, seasonId: 'season', index: 2, groupingMode: 'free' }
+  )
+  data.User.push({ id: 'captain', name: '队长', role: 'captain', loginCode: 'fixture-captain' })
+  data.RoundTeam.push(
+    { id: 'a', roundId, index: 1, name: '甲队', maxMembers: 3 },
+    { id: 'b', roundId, index: 2, name: '乙队', captainId: 'captain', maxMembers: 3 },
+    { id: 'c', roundId: nextRoundId, index: 1, name: '丙队', maxMembers: 3 }
+  )
+  data.Song.push({ id: 'first', name: '第一首' }, { id: 'second', name: '第二首' })
+  data.RoundTeamMember.push({ id: 'captain-b', roundId, teamId: 'b', playerId: 'captain' })
+  data.TrainingStatus.push({ id: 'training', roundId, playerId: 'player', finished: true })
+  data.PerformanceValue.push({ id: 'draw', roundId: 'round_1', playerId: 'player', performanceValue: 5 })
+
+  const request = launch(t)
+  const player = await login(request, 'fixture-player')
+  const captain = await login(request, 'fixture-captain')
+  const post = (path, body, token = player) => request(path, { method: 'POST', token, body })
+  const readLock = async (path, token = player) => {
+    const response = await request(path, { token })
+    assert.equal(response.status, 200, response.json.error)
+    return response.json.data.selectionLocked
+  }
+  const teams = '/teams/free/list?roundId=round_1'
+  const songs = '/teams/song-options?roundId=round-1'
+  assert.equal((await post('/performance/roll-rating', { roundId })).json.code, 'NO_TEAM')
+  assert.equal(await readLock(teams), false)
+  assert.equal(await readLock(songs), false)
+  assert.equal((await post('/teams/select-song', { roundId, songId: 'first' })).status, 200)
+  const roll = await post('/performance/roll-rating', { roundId })
+  assert.equal(roll.status, 200, roll.json.error)
+  assert.equal(await readLock(teams), true)
+  assert.equal(await readLock(songs), true)
+  assert.equal(await readLock(songs, captain), false)
+
+  data.TeamInvite.push({ id: 'invite', roundId, teamId: 'b', targetPlayerId: 'player', status: 'pending' })
+  data.TeamApplication.push({ id: 'application', roundId, teamId: 'b', playerId: 'player', status: 'pending' })
+  for (const [path, body, token] of [
+    ['/teams/free/leave', { roundId: 1 }],
+    ['/teams/free/join', { roundId: nextRoundId, teamId: 'b' }],
+    ['/teams/select-song', { roundId: 'round_1', songId: 'second' }],
+    ['/teams/invites/invite/accept', {}],
+    ['/teams/b/applications/player/accept', { roundId }, captain]
+  ]) {
+    const rejected = await post(path, body, token)
+    assert.equal(rejected.status, 409, path)
+    assert.equal(rejected.json.code, 'PERFORMANCE_SELECTION_LOCKED', path)
+  }
+  assert.deepEqual(data.RoundTeamMember.filter(member => member.playerId === 'player').map(member => member.teamId), ['a'])
+  assert.deepEqual(data.TeamSong.map(song => song.songId), ['first'])
+  assert.equal((await post('/performance/roll-rating', { roundId })).json.data.roll, roll.json.data.roll)
+  assert.equal((await post('/teams/free/join', { roundId: nextRoundId, teamId: 'c' })).status, 200)
+  assert.equal((await post('/teams/free/leave', { roundId: nextRoundId })).status, 200)
+
+  assert.equal((await post('/teams/free/join', { roundId: nextRoundId, teamId: 'c' })).status, 200)
+  data.TrainingStatus.push({ id: 'next-training', roundId: nextRoundId, playerId: 'player', finished: true })
+  data.TeamSong.push({ id: 'next-song', roundId: nextRoundId, teamId: 'c', songId: 'second' })
+  const [nextRoll, leave] = await Promise.all([
+    post('/performance/roll-rating', { roundId: nextRoundId }),
+    post('/teams/free/leave', { roundId: 'round_2' })
+  ])
+  if (nextRoll.status === 200) {
+    assert.equal(leave.json.code, 'PERFORMANCE_SELECTION_LOCKED')
+  } else {
+    assert.equal(nextRoll.json.code, 'NO_TEAM')
+    assert.equal(leave.status, 200)
+  }
+})
+
 test('preseason draws require every reroll and settle unfinished players at kickoff', async t => {
   resetFixtures()
   const base = { vocal: 3, dance: 55, charm: 98 }
