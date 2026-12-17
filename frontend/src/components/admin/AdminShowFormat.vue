@@ -4,12 +4,12 @@
       <div class="round-panel-head">
         <div>
           <h2>第 {{ roundNumber }} 公{{ planMode ? '赛制' : '结算与揭晓' }}</h2>
-          <p>{{ planMode ? '确定秀型、舞台数量、计分和安全资格。离开预先准备后锁定秀型、计分和排名安全规则。' : '按秀查看舞台、录入成绩和揭晓。' }}</p>
+          <p>{{ planMode ? '确定秀型、舞台数量、计分和安全资格。离开预先准备后，PK 场次和名额随赛制锁定。' : '按秀查看舞台、录入成绩和揭晓。' }}</p>
         </div>
         <div class="round-toolbar">
           <t-tag v-if="state.rulesLocked" variant="light">计分规则已锁定</t-tag>
           <t-button v-if="planMode && state.shows && !state.rulesLocked && !state.locked" variant="text" :disabled="busy" @click="restoreLegacy">使用原有团秀流程</t-button>
-          <t-button v-if="(canSaveChanges || canSaveLineupPlans) && (planMode || dirty)" theme="primary" :loading="pending === 'save'"
+          <t-button v-if="(canSaveChanges || canSaveLineupPlans) && (planMode || showDirty)" theme="primary" :loading="pending === 'save'"
             :disabled="busy"
             @click="save">{{ saveLabel }}</t-button>
           <t-button v-if="!planMode && !isPkSection && state.shows && !state.result" variant="outline"
@@ -19,9 +19,7 @@
       <p v-if="!state.shows && state.locked" class="round-inline-note">本轮已按原有团秀流程结算。</p>
       <p v-else-if="!state.shows" class="round-inline-note">{{ planMode ? '保存赛制后，本轮将使用下方设置。' : '本轮当前使用原有团秀流程。' }}</p>
       <div v-if="planMode && state.shows && state.rulesLocked" class="round-toolbar">
-        <p class="round-inline-note">秀型、计分和排名安全规则已锁定。{{ state.lineupPlansEditable ? '未分配的舞台仍可调整选歌与派人策略。' : '' }}</p>
-        <router-link v-if="state.matchupsEditable" class="round-inline-link"
-          :to="{ name: 'AdminRoundTeam', params: { round: roundNumber }, query: { tab: 'team-pk' } }">前往队伍管理设置 PK 对阵</router-link>
+        <p class="round-inline-note">秀型、计分和安全规则已锁定。{{ state.lineupPlansEditable ? '未分配的舞台仍可调整选歌与派人策略。' : '' }}</p>
       </div>
       <div v-if="!planMode && !isPkSection" class="round-toolbar">
         <router-link class="round-inline-link"
@@ -74,9 +72,26 @@
       <p v-if="invalidRankSafety" class="format-error" role="alert">{{ invalidRankSafety }}</p>
     </section>
 
-    <SafetyPkEditor v-if="planMode || (state.shows && isPkSection)"
-      v-model="matchups" :teams="state.teams" :sources="activeSources" :locked-sources="lockedMatchupSources"
-      :editable="canEditPk" :busy="busy" :error="invalidPk" />
+    <SafetyPkPlan v-if="planMode" id="pk-safety-plan" tabindex="-1"
+      v-model="matchupPlans" :sources="activeSources" :editable="canSaveChanges" :busy="busy" :error="invalidPkPlan">
+      <router-link v-if="state.matchupsEditable && savedMatchups.length" class="round-inline-link"
+        :to="{ name: 'AdminRoundTeam', params: { round: roundNumber }, query: { tab: 'team-pk' } }">前往指定 PK 对阵</router-link>
+    </SafetyPkPlan>
+
+    <template v-else-if="state.shows && isPkSection">
+      <SafetyPkEditor v-model="matchups" :teams="state.teams" :locked-sources="lockedMatchupSources"
+        :editable="canEditPk" :busy="busy" :dirty="pkDirty" :error="showDirty ? '请先保存舞台分，再保存 PK 对阵。' : invalidPk">
+        <template #actions>
+          <t-button v-if="canEditPk && matchups.length" theme="primary" :loading="pending === 'save-pk'"
+            :disabled="busy || showDirty || !pkDirty || Boolean(invalidPk)" @click="saveMatchups">保存对阵</t-button>
+        </template>
+        <template #plan-link>
+          <router-link class="round-inline-link"
+            :to="{ name: 'AdminRoundPreparation', params: { round: roundNumber }, query: { tab: 'format' }, hash: '#pk-safety-plan' }">查看公演赛制</router-link>
+        </template>
+      </SafetyPkEditor>
+      <ShowPkResults :matches="pkResults" />
+    </template>
 
     <template v-if="planMode || (state.shows && !isPkSection && !state.result && !state.locked)">
       <section v-for="show in planMode ? draft : draft.filter(show => show.enabled && show.kind === workSection)" :key="show.kind"
@@ -289,18 +304,29 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import ShowFormatResults from '../common/ShowFormatResults.vue'
 import ShowOverallBoard from '../common/ShowOverallBoard.vue'
 import ShowSafetySummary from '../common/ShowSafetySummary.vue'
+import ShowPkResults from '../common/ShowPkResults.vue'
 import RoundSections from '../common/RoundSections.vue'
 import SafetyPkEditor from './SafetyPkEditor.vue'
-import { defaultLineupStrategy, defaultShows, matchupError, safetySources, scoreSourceLabels, showGameOptions, showLabels } from '../../types/showFormat'
-import type { AdminShowFormatState, MatchupSafetyRule, RankSafetyRule, RevealPosition, SafetySource, ShowConfig, ShowEntry, ShowFormatResult, ShowKind, ShowMatrixVisibility } from '../../types/showFormat'
-import { deleteShowFormat, getAdminShowFormat, previewShowFormat, revealShowScore, revealTeamShowRating, runShowFormatAction, saveShowFormat, setShowMatrixVisibility } from '../../services/showFormatService'
+import SafetyPkPlan from './SafetyPkPlan.vue'
+import { defaultLineupStrategy, defaultShows, matchupError, matchupPlanError, safetySources, scoreSourceLabels, showGameOptions, showLabels } from '../../types/showFormat'
+import type { AdminShowFormatState, MatchupPlan, MatchupSafetyRule, RankSafetyRule, RevealPosition, SafetySource, ShowConfig, ShowEntry, ShowFormatResult, ShowKind, ShowMatrixVisibility } from '../../types/showFormat'
+import { deleteShowFormat, getAdminShowFormat, previewShowFormat, revealShowScore, revealTeamShowRating, runShowFormatAction, savePkAssignments, saveShowFormat, setShowMatrixVisibility } from '../../services/showFormatService'
 
 const props = defineProps<{ state: AdminShowFormatState; roundId: string; roundNumber: number; canSettle: boolean; canRunPreShow?: boolean; planMode?: boolean; teamCount?: number }>()
 const emit = defineEmits<{ update: [state: AdminShowFormatState] }>()
+const route = useRoute()
+watch(() => route.hash, async hash => {
+  if (!props.planMode || hash !== '#pk-safety-plan') return
+  await nextTick()
+  const section = document.getElementById('pk-safety-plan')
+  section?.focus({ preventScroll: true })
+  section?.scrollIntoView({ block: 'start' })
+}, { immediate: true })
 const planSectionIds: Partial<Record<ShowKind, string>> = { team_show: 'team-show-scoring', pk_show: 'pk-show-settings' }
 type AbstainRange = NonNullable<ShowConfig['abstainRange']>
 type DraftShow = ShowConfig & { rankBonuses: number[]; abstainRange: AbstainRange }
@@ -310,24 +336,29 @@ const workSection = ref<'overall' | ShowKind | 'pk-safety'>('overall')
 const isPkSection = computed(() => workSection.value === 'pk-safety')
 const workSections = computed(() => [{ key: 'overall' as const, label: '整轮结算' },
   ...draft.value.filter(show => show.enabled).map(show => ({ key: show.kind, label: showLabels[show.kind] })),
-  { key: 'pk-safety' as const, label: 'PK 安全资格' }
+  { key: 'pk-safety' as const, label: 'PK 对阵与结果' }
 ])
 const safetyRules = ref<RankSafetyRule[]>([])
 const matchups = ref<MatchupSafetyRule[]>([])
-const allSafetyRules = computed(() => [...safetyRules.value, ...matchups.value])
+const matchupPlans = ref<MatchupPlan[]>([])
 const savedMatchups = computed(() => props.state.safetyRules.filter(rule => rule.source === 'matchup'))
-const pkDirty = computed(() => JSON.stringify(matchups.value) !== JSON.stringify(savedMatchups.value))
-const saveLabel = computed(() => props.planMode ? (props.state.rulesLocked ? '保存选歌与派人策略' : '保存赛制') :
-  pkDirty.value ? '保存公演设置' : '保存舞台分')
+const savedPlans = computed<MatchupPlan[]>(() => savedMatchups.value.map((rule, previousIndex) => ({
+  previousIndex, compareBy: rule.compareBy, teamCount: rule.teamIds.length,
+  safeCount: rule.safeCount ?? 1, dangerCount: rule.dangerCount ?? 0
+})))
+const pkDirty = computed(() => !props.planMode && JSON.stringify(matchups.value) !== JSON.stringify(savedMatchups.value))
+const planDirty = computed(() => props.planMode && JSON.stringify(matchupPlans.value) !== JSON.stringify(savedPlans.value))
+const saveLabel = computed(() => props.planMode ? (props.state.rulesLocked ? '保存选歌与派人策略' : '保存赛制') : '保存舞台分')
 const original = ref('')
 const error = ref('')
 const pending = ref('')
 const previewResult = ref<ShowFormatResult | null>(null)
 const privateView = ref(false)
 const busy = computed(() => Boolean(pending.value))
-const dirty = computed(() => !props.state.shows ||
+const showDirty = computed(() => !props.state.shows ||
   (props.planMode && props.state.shows.some(show => show.enabled && show.kind !== 'team_show' && show.stageCount === undefined && canEditStageCount(show))) ||
-  JSON.stringify([draft.value, safetyRules.value]) !== original.value || pkDirty.value)
+  JSON.stringify([draft.value, safetyRules.value]) !== original.value)
+const dirty = computed(() => showDirty.value || pkDirty.value || planDirty.value)
 const invalidStageCount = computed(() => props.planMode && draft.value.some(show =>
   show.kind !== 'team_show' && show.enabled && canEditStageCount(show) && !validStageCount(stageCountFor(show))))
 const invalidLineup = computed(() => props.planMode ? draft.value.filter(show => show.enabled &&
@@ -340,13 +371,19 @@ const canEditPkParticipation = computed(() => !props.state.locked && props.state
 const canSaveLineupPlans = computed(() => props.planMode && draft.value.some(show => show.enabled && show.kind !== 'team_show' &&
   ((defaultLineupStrategy(show.kind) && canEditLineup(show.kind)) || (show.lineupStrategy?.type === 'team' && canEditXCastSize.value) ||
     (show.kind === 'pk_show' && canEditPkParticipation.value))))
-const canEditPk = computed(() => canSaveChanges.value && props.state.matchupsEditable)
+const canEditPk = computed(() => !props.planMode && canSaveChanges.value && props.state.matchupsEditable)
 const activeSources = computed(() => safetySources(draft.value))
 const lockedMatchupSources = computed<SafetySource[]>(() => props.state.result
   ? ['overall', ...props.state.result.shows.map(show => show.kind)]
   : props.state.stageResults.map(show => show.kind))
-const invalidPk = computed(() => canEditPk.value && (props.planMode || pkDirty.value)
-  ? matchupError(matchups.value, props.state.teams, activeSources.value, lockedMatchupSources.value) : '')
+const invalidPk = computed(() => canEditPk.value && pkDirty.value
+  ? matchupError(matchups.value, props.state.teams, lockedMatchupSources.value) : '')
+const invalidPkPlan = computed(() => props.planMode && canSaveChanges.value
+  ? matchupPlanError(matchupPlans.value, activeSources.value) : '')
+const pkResults = computed(() => [
+  ...(props.state.result?.matchupResults ?? []),
+  ...(props.state.result?.shows ?? props.state.stageResults).flatMap(show => show.matchupResults ?? [])
+].sort((a, b) => a.matchNumber - b.matchNumber))
 const unusedSources = computed(() => activeSources.value.filter(source => !safetyRules.value.some(rule => rule.source === source)))
 const invalidRankSafety = computed(() => {
   if (!props.planMode || !canSaveChanges.value) return ''
@@ -488,7 +525,11 @@ watch([() => props.roundId, () => props.state.revision, () => Boolean(props.stat
   }
   draft.value = shows
   safetyRules.value = state.safetyRules.filter(rule => rule.source !== 'matchup').map(rule => ({ ...rule }))
-  matchups.value = savedMatchups.value.map(rule => ({ ...rule, teamIds: [...rule.teamIds] }))
+  matchupPlans.value = savedPlans.value.map(plan => ({ ...plan }))
+  // Saving scores does not change the stored assignments or discard an open assignment draft.
+  if (pending.value !== 'save' || !pkDirty.value) {
+    matchups.value = savedMatchups.value.map(rule => ({ ...rule, teamIds: [...rule.teamIds] }))
+  }
   original.value = JSON.stringify([shows, safetyRules.value])
   previewResult.value = null
 }, { immediate: true })
@@ -558,7 +599,7 @@ async function perform(action: string, operation: () => Promise<void>) {
 }
 
 function save() {
-  const validation = invalidRankSafety.value || invalidPk.value || invalidLineup.value ||
+  const validation = invalidRankSafety.value || invalidPkPlan.value || invalidLineup.value ||
     (invalidAbstainRange.value ? '请检查弃权概率区间。' : '') ||
     (invalidStageCount.value ? '舞台数量须为 1 至 200 的整数。' : '')
   if (validation) {
@@ -582,11 +623,20 @@ function save() {
         }))
       }
     })
-    const rules = props.planMode || pkDirty.value ? allSafetyRules.value : undefined
-    const successMessage = props.planMode ? (props.state.rulesLocked ? '选歌与派人策略已保存' : '本轮赛制已保存') :
-      pkDirty.value ? '公演设置已保存' : '舞台安排已保存'
-    emit('update', await saveShowFormat(props.roundId, props.state.revision, shows, rules))
+    const rules = props.planMode && canSaveChanges.value ? safetyRules.value : undefined
+    const plans = props.planMode && canSaveChanges.value && planDirty.value ? matchupPlans.value : undefined
+    const successMessage = props.planMode ? (props.state.rulesLocked ? '选歌与派人策略已保存' : '本轮赛制已保存') : '舞台分已保存'
+    emit('update', await saveShowFormat(props.roundId, props.state.revision, shows, rules, plans))
+    await nextTick()
     MessagePlugin.success(successMessage)
+  })
+}
+
+function saveMatchups() {
+  if (!canEditPk.value || !pkDirty.value || showDirty.value || invalidPk.value) return
+  return perform('save-pk', async () => {
+    emit('update', await savePkAssignments(props.roundId, props.state.revision, matchups.value.map(rule => rule.teamIds)))
+    MessagePlugin.success('PK 对阵已保存')
   })
 }
 

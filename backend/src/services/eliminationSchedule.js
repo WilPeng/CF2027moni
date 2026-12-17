@@ -1,10 +1,15 @@
+function isValidBallotOutcome(method, outcome) {
+  return outcome === undefined || (method === 'ballot' && ['farewell', 'danger'].includes(outcome))
+}
+
 function normalizeEliminationSteps(input, teamCount) {
   if (!Array.isArray(input)) return null
   const validQuota = quota => Number.isSafeInteger(quota) && quota >= 1
   const steps = []
   for (const step of input) {
-    if (!step || !validQuota(step.quota)) return null
+    if (!step || !validQuota(step.quota) || !isValidBallotOutcome(step.method, step.outcome)) return null
     if (step.kind === 'overall') {
+      if (step.outcome !== undefined) return null
       steps.push({ kind: 'overall', quota: step.quota })
       continue
     }
@@ -13,7 +18,7 @@ function normalizeEliminationSteps(input, teamCount) {
         !step.positions.length || step.positions.some(position =>
           !Number.isInteger(position) || position < 1 || position > teamCount)) return null
     steps.push({ kind: 'teams', source: step.source, positions: [...new Set(step.positions)].sort((a, b) => a - b),
-      method: step.method, quota: step.quota })
+      method: step.method, quota: step.quota, ...(step.outcome === 'danger' && { outcome: step.outcome }) })
   }
   return steps
 }
@@ -46,4 +51,4 @@ function protectStageSurvivors(context, stages, cursor) {
     protectedIds.has(player.playerId) ? { ...player, eligible: false } : player) }
 }
 
-module.exports = { normalizeEliminationSteps, rankedTeamGroups, stageForRule, currentRules, protectStageSurvivors }
+module.exports = { isValidBallotOutcome, normalizeEliminationSteps, rankedTeamGroups, stageForRule, currentRules, protectStageSurvivors }

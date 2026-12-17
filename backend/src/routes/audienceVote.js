@@ -371,7 +371,7 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
 
 function validateManagedCast(players, previous, plan, context, ruleTeamId, stepIndex) {
   const used = new Set(previous.filter(stage => stage.managed).flatMap(stage => stage.players
-    .filter(player => stepIndex === undefined || stage.stepIndex === undefined || stage.stepIndex === stepIndex || player.outcome !== 'safe')
+    .filter(player => stepIndex === undefined || stage.stepIndex === undefined || stage.stepIndex === stepIndex || player.outcome === 'farewell')
     .map(player => player.playerId)))
   const reserved = new Set(currentRules(plan).filter(rule => rule.teamId !== ruleTeamId)
     .flatMap(rule => rule.members.map(member => member.playerId)))

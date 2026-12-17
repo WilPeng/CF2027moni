@@ -3,7 +3,7 @@
     <div class="round-panel-head">
       <div>
         <h2>淘汰步骤</h2>
-        <p>从上到下执行。每步确认淘汰后，下一步按剩余选手重新计算。已获安全的选手保留安全资格。</p>
+        <p>从上到下执行。每步确认结果后，下一步按剩余选手重新计算。已获安全的选手保留安全资格。</p>
       </div>
       <t-button v-if="config?.editable" theme="primary" :loading="saving" :disabled="!canSave" @click="save">保存淘汰步骤</t-button>
     </div>
@@ -24,7 +24,7 @@
           </div>
           <fieldset :disabled="saving || !config.editable">
             <div class="step-fields">
-              <label>{{ row.step.kind === 'teams' ? '每团淘汰名额' : '本步淘汰名额' }}
+              <label>{{ row.step.kind === 'teams' ? (row.step.method === 'ballot' && row.step.outcome === 'danger' ? '每团危险名额' : '每团淘汰名额') : '本步淘汰名额' }}
                 <input v-model.number="row.step.quota" type="number" min="1" step="1" />
               </label>
               <template v-if="row.step.kind === 'teams'">
@@ -35,11 +35,18 @@
                     <option value="overall">按公演总分倒数分档</option>
                   </select>
                 </label>
-                <label>团内淘汰方式
+                <label>团内评定方式
                   <select v-model="row.step.method">
-                    <option value="ballot">团内投票淘汰</option>
+                    <option value="ballot">团内投票</option>
                     <option value="popularity">团内个人喜爱度最低</option>
                     <option value="manual">管理员指定</option>
+                  </select>
+                </label>
+                <label v-if="row.step.method === 'ballot'">内投结果
+                  <select :value="row.step.outcome ?? 'farewell'"
+                    @change="row.step.outcome = ($event.target as HTMLSelectElement).value === 'danger' ? 'danger' : undefined">
+                    <option value="farewell">直接淘汰</option>
+                    <option value="danger">进入危险名单</option>
                   </select>
                 </label>
               </template>
@@ -80,8 +87,12 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 let key = 0
-const steps = computed(() => draft.value.map(row => row.step.kind === 'teams'
-  ? { ...row.step, positions: [...row.step.positions].sort((a, b) => a - b) } : row.step))
+const steps = computed(() => draft.value.map(({ step }) => {
+  if (step.kind === 'overall') return step
+  const { outcome, ...teamStep } = step
+  return { ...teamStep, positions: [...teamStep.positions].sort((a, b) => a - b),
+    ...(teamStep.method === 'ballot' && outcome === 'danger' && { outcome }) }
+}))
 const canSave = computed(() => config.value?.editable && JSON.stringify(steps.value) !== JSON.stringify(config.value.steps) &&
   steps.value.every(step => Number.isSafeInteger(step.quota) && step.quota >= 1 &&
     (step.kind === 'overall' || step.positions.length && step.positions.every(position => position <= (config.value?.teamCount ?? 0)))))

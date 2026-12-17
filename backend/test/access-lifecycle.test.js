@@ -1725,10 +1725,14 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   const rankSafety = [{ source: 'team_show', top: 1 }, { source: 'overall', top: 2 }]
   const pk = (compareBy, ...teamIds) => ({ source: 'matchup', compareBy, teamIds })
   const match = (...teamIds) => pk('team_show', ...teamIds)
-  const safetyRules = [...rankSafety, match('b', 'a'), match('', ''), match('', '', ''), pk('x_show', 'c', 'a'), pk('overall', '', '')]
-  for (const invalid of [match('a'), match('a', 'a', 'b'), match('other-round', 'e'), match('a', 'b'), pk('pk_show', 'a', 'b')]) {
-    assert.equal((await write('', { revision: 0, shows, safetyRules: [...safetyRules, invalid] }, 'PUT')).status, 400)
+  const plan = (compareBy, teamCount = 2, safeCount = 1, dangerCount = 1) => ({ compareBy, teamCount, safeCount, dangerCount })
+  const matchupPlans = [plan('team_show'), plan('team_show'), plan('team_show', 3, 1, 2), plan('x_show'), plan('overall')]
+  const assign = (revision, assignments) => write('/pk-matchups', { revision, assignments }, 'PUT')
+  for (const invalid of [plan('team_show', 1), plan('team_show', 2, 2, 1), plan('team_show', 2, -1, 2),
+    plan('team_show', 2, 0, 0), plan('pk_show'), { ...plan('team_show'), teamIds: ['a', 'b'] }]) {
+    assert.equal((await write('', { revision: 0, shows, matchupPlans: [...matchupPlans, invalid] }, 'PUT')).status, 400)
   }
+  assert.equal((await write('', { revision: 0, shows, safetyRules: [match('a', 'b')] }, 'PUT')).status, 400)
   const rankingShows = shows.map(show => show.kind === 'team_show' ? { ...show, enabled: false } : show)
   assert.equal((await write('', { revision: 0, shows: rankingShows, safetyRules: [match('a', 'b')] }, 'PUT')).status, 400)
   const noSafety = await write('', { revision: 0, shows: rankingShows }, 'PUT')
@@ -1739,13 +1743,17 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   }, 'PUT')
   assert.equal(rankOnly.status, 200, rankOnly.json.error)
   assert.equal(rankOnly.json.data.safetyRules.length, 2)
-  const planned = await write('', { revision: rankOnly.json.data.revision, shows, safetyRules }, 'PUT')
+  const planned = await write('', { revision: rankOnly.json.data.revision, shows, safetyRules: rankSafety, matchupPlans }, 'PUT')
   assert.equal(planned.status, 200, planned.json.error)
-  assert.deepEqual(planned.json.data.safetyRules, safetyRules)
+  const blankSeats = matchupPlans.map(({ teamCount }) => Array(teamCount).fill(''))
+  assert.deepEqual(planned.json.data.safetyRules, [...rankSafety, ...matchupPlans.map(({ compareBy, teamCount, safeCount, dangerCount }) =>
+    ({ source: 'matchup', compareBy, safeCount, dangerCount, teamIds: Array(teamCount).fill('') }))])
+  assert.equal(planned.json.data.matchupsEditable, false)
+  assert.equal((await assign(planned.json.data.revision, blankSeats)).status, 409)
   // A saved two-team rule from before the source picker still compares the team show.
   data.RoundShowFormat[0].safetyRules[2] = { source: 'team_show_pk', teamIds: ['b', 'a'] }
   const reloaded = await request(formatPath + '?roundId=' + roundId, { token: admin })
-  assert.deepEqual(reloaded.json.data.safetyRules, safetyRules)
+  assert.deepEqual(reloaded.json.data.safetyRules[2], match('b', 'a'))
   const plannedRevision = planned.json.data.revision
   const mechanismRules = { default: [{ combine: 'all', teamRating: 'A', conditions: [] }] }
   const mechanism = await authWrite('/performance/rating-mechanisms', { name: '本轮团秀机制', rules: mechanismRules })
@@ -1785,6 +1793,7 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   assert.equal((await write('', {
     revision: plannedRevision, shows, safetyRules: [{ source: 'overall', top: 5 }]
   }, 'PUT')).status, 409)
+  assert.equal((await write('', { revision: plannedRevision, shows, matchupPlans: [] }, 'PUT')).status, 409)
   assert.equal((await phase('preparation')).status, 200)
   assert.equal((await write('', {
     revision: plannedRevision, shows, safetyRules: [{ source: 'overall', top: 5 }]
@@ -1804,21 +1813,21 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   assert.equal((await phase('concurrent')).status, 200)
   const scored = await write('', { revision: plannedRevision, shows: ready }, 'PUT')
   assert.equal(scored.status, 200, scored.json.error)
-  const assigned = await write('', {
-    revision: scored.json.data.revision, shows: scored.json.data.shows,
-    safetyRules: [...rankSafety, match('b', 'a'), match('e', ''), match('d', 'e', 'f'), pk('x_show', 'c', 'a'), pk('overall', '', '')]
-  }, 'PUT')
+  const partialAssignments = [['b', 'a'], ['e', ''], ['d', 'e', 'f'], ['c', 'a'], ['', '']]
+  for (const invalid of [['e'], ['e', 'e'], ['unknown', 'e'], ['a', 'b']]) {
+    assert.equal((await assign(scored.json.data.revision, partialAssignments.map((ids, index) => index === 1 ? invalid : ids))).status, 400)
+  }
+  assert.equal((await assign(scored.json.data.revision, partialAssignments.slice(1))).status, 400)
+  const assigned = await assign(scored.json.data.revision, partialAssignments)
   assert.equal(assigned.status, 200, assigned.json.error)
   assert.equal(assigned.json.data.matchupsEditable, true)
+  assert.equal((await assign(scored.json.data.revision, partialAssignments)).status, 409)
   assert.equal((await phase('performance')).status, 200)
   const incomplete = await write('/settle-show', { revision: assigned.json.data.revision, kind: 'team_show' })
   assert.equal(incomplete.status, 409)
   assert.match(incomplete.json.error, /第 2 场（团秀）尚未选齐队伍/)
-  const confirmedRules = [...rankSafety, match('b', 'a'), match('e', 'f'), match('d', 'e', 'f'), pk('x_show', 'c', 'a')]
-  const savedMatches = await write('', {
-    revision: assigned.json.data.revision, shows: ready,
-    safetyRules: [...confirmedRules, pk('overall', '', '')]
-  }, 'PUT')
+  const confirmedAssignments = [['b', 'a'], ['e', 'f'], ['d', 'e', 'f'], ['c', 'a'], ['', '']]
+  const savedMatches = await assign(assigned.json.data.revision, confirmedAssignments)
   assert.equal(savedMatches.status, 200, savedMatches.json.error)
   const settleTeamShow = () => write('/settle-show', { revision: savedMatches.json.data.revision, kind: 'team_show' })
   const missingRoster = data.RoundTeamMember.find(member => member.teamId === 'f')
@@ -1837,17 +1846,20 @@ test('multi-team PKs settle and reveal with their selected score sources', async
     { source: 'team_show', rank: 1, group: '全场' },
     { source: 'team_show', opponents: [{ teamId: 'b', teamName: 'B 团' }] }
   ])
-  assert.deepEqual(settled.json.data.safeTeams[1].reasons, [{
-    source: 'team_show', opponents: [{ teamId: 'e', teamName: 'E 团' }, { teamId: 'f', teamName: 'F 团' }]
-  }])
-  assert.equal((await write('', { revision, shows: ready, safetyRules }, 'PUT')).status, 409)
+  assert.deepEqual(settled.json.data.safeTeams[1].reasons, [{ source: 'team_show', matchNumber: 3 }])
+  assert.deepEqual(settled.json.data.stageResults[0].matchupResults.map(result =>
+    result.teams.map(team => [team.teamId, team.outcome])), [
+    [['a', 'safe'], ['b', 'unassigned']],
+    [['e', 'tied'], ['f', 'tied']],
+    [['d', 'safe'], ['e', 'danger'], ['f', 'danger']]
+  ])
+  assert.equal((await assign(revision, partialAssignments)).status, 409)
   assert.deepEqual((await read()).safeTeams, [])
+  assert.deepEqual((await read()).matchupResults, [])
   const overallPending = await write('/settle', { revision })
   assert.equal(overallPending.status, 409)
   assert.match(overallPending.json.error, /公演总分.*尚未选齐队伍/)
-  const withOverall = await write('', {
-    revision, shows: ready, safetyRules: [...confirmedRules, pk('overall', 'b', 'a')]
-  }, 'PUT')
+  const withOverall = await assign(revision, [...confirmedAssignments.slice(0, -1), ['b', 'a']])
   assert.equal(withOverall.status, 200, withOverall.json.error)
   revision = withOverall.json.data.revision
   const ratingPath = '/reveal-rating'
@@ -1896,6 +1908,7 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   assert.equal((await write('/reopen', { revision })).status, 409)
   assert.equal((await write('/publish', { revision, kind: 'team_show' })).status, 200)
   assert.deepEqual((await read()).safeTeams.map(team => team.teamId), ['a', 'd'])
+  assert.deepEqual((await read()).matchupResults.map(match => match.matchNumber), [1, 2, 3])
   assert.equal((await readStage()).members.find(member => member.playerId === 'player').stageRating, null)
   const settledX = await write('/settle-show', { revision, kind: 'x_show' })
   assert.equal(settledX.status, 200, settledX.json.error)
@@ -1904,6 +1917,7 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   assert.deepEqual((await read()).safeTeams.map(team => team.teamId), ['a', 'd'])
   assert.equal((await write('/publish', { revision, kind: 'x_show' })).status, 200)
   assert.deepEqual((await read()).safeTeams.map(team => team.teamId), ['a', 'd', 'c'])
+  assert.equal((await read()).matchupResults.some(match => match.source === 'overall'), false)
   const settledAll = await write('/settle', { revision })
   assert.equal(settledAll.status, 200, settledAll.json.error)
   assert.equal(settledAll.json.data.matchupsEditable, false)
@@ -1915,7 +1929,9 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   assert.deepEqual(final.safeTeams.map(team => team.teamId), ['a', 'd', 'c', 'b'])
   assert.deepEqual(final.safeTeams.map(team => team.reasons[0].source), ['team_show', 'team_show', 'x_show', 'overall'])
   assert.ok(final.safeTeams.find(team => team.teamId === 'b').reasons.some(reason =>
-    reason.source === 'overall' && reason.opponents?.[0].teamId === 'a'))
+    reason.source === 'overall' && reason.matchNumber === 5))
+  assert.deepEqual(final.matchupResults.find(match => match.source === 'overall').teams.map(team => [team.teamId, team.outcome]),
+    [['b', 'safe'], ['a', 'danger']])
   assert.equal((await authWrite('/audience-vote/reveal', { roundId, action: 'open' })).status, 200)
   assert.equal((await authWrite('/audience-vote/release', { roundId })).status, 200)
   const getHistory = async () => (await request('/season/history?roundId=' + roundId, { token: player })).json.data

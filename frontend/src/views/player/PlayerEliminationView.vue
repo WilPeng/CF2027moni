@@ -4,6 +4,7 @@
     <section v-for="ballot in plan?.ballots ?? []" :key="ballotKey(ballot)" class="round-panel" aria-label="团内投票">
       <h2>{{ ballot.teamName }} · 团内投票</h2>
       <p v-if="ballot.stepIndex !== undefined">第 {{ ballot.stepIndex + 1 }} 步</p>
+      <p>本场内投结果为{{ ballot.outcome === 'danger' ? '进入危险名单，等待后续安排' : '直接淘汰' }}。</p>
       <p v-if="ballot.status === 'open'">可投给本团任何仍在赛的团员，也可投自己。截止前可以改票，未投票会默认投给自己。</p>
       <p v-else>本团内投已结束，结果将在舞台揭晓。</p>
       <p v-if="ballot.status === 'open' && ballot.candidates.some(member => member.protected)">投给已获安全资格的团员也会计票，其安全资格会保留。</p>

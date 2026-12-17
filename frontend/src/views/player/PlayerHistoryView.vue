@@ -48,6 +48,7 @@
         <template v-if="roundHistory.showFormat">
           <ShowOverallBoard v-if="roundHistory.showFormat.standings" :columns="roundHistory.showFormat.standingsColumns"
             :standings="roundHistory.showFormat.standings" :scored="roundHistory.showFormat.scored" :safe-teams="roundHistory.showFormat.safeTeams" published />
+          <ShowPkResults :matches="roundHistory.showFormat.matchupResults ?? []" />
           <ShowFormatResults :shows="roundHistory.showFormat.shows" :standings-columns="roundHistory.showFormat.standingsColumns"
             :safe-teams="roundHistory.showFormat.safeTeams" />
         </template>
@@ -114,6 +115,7 @@
 
 <script setup lang="ts">
 import ShowFormatResults from '../../components/common/ShowFormatResults.vue'
+import ShowPkResults from '../../components/common/ShowPkResults.vue'
 import ShowOverallBoard from '../../components/common/ShowOverallBoard.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useAuthStore } from '../../stores/authStore'

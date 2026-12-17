@@ -107,10 +107,11 @@ export interface DangerQueueEntry {
 export type EliminationPhase = 'arranging' | 'applying' | 'pk' | 'confirmed'
 export type EliminationMetric = 'team_show' | 'overall' | 'selected'
 export type EliminationMethod = 'popularity' | 'ballot' | 'manual'
+export type EliminationBallotOutcome = 'farewell' | 'danger'
 export interface EliminationMember { playerId: string; playerName: string }
 export interface EliminationResolution { fixed: string[]; tied: string[]; missing: number }
 export type EliminationStep =
-  | { kind: 'teams'; source: 'slots' | 'team_show' | 'overall'; positions: number[]; method: EliminationMethod; quota: number }
+  | { kind: 'teams'; source: 'slots' | 'team_show' | 'overall'; positions: number[]; method: EliminationMethod; quota: number; outcome?: EliminationBallotOutcome }
   | { kind: 'overall'; quota: number }
 
 export interface EliminationPreparation {
@@ -130,7 +131,7 @@ export interface EliminationSchedule {
     applying: boolean
     stageId: string | null
   }
-  completed: { eliminated: EliminationMember[]; stageIds: string[]; skipped?: boolean }[]
+  completed: { eliminated: EliminationMember[]; danger?: EliminationMember[]; stageIds: string[]; skipped?: boolean }[]
 }
 
 export interface EliminationRule {
@@ -139,6 +140,7 @@ export interface EliminationRule {
   metric: EliminationMetric | 'slots'
   stepIndex?: number
   method: EliminationMethod
+  outcome?: EliminationBallotOutcome
   quota: number
   members: EliminationMember[]
   order?: string[]
@@ -168,6 +170,7 @@ export interface PlayerEliminationPlan {
     teamName: string
     stepIndex?: number
     status: 'open' | 'closed'
+    outcome?: EliminationBallotOutcome
     candidates: (EliminationMember & { protected: boolean; performances: {
       stage: string; show?: string; rating: string | null; score: number | null
     }[] })[]
@@ -178,8 +181,8 @@ export interface PlayerEliminationPlan {
 
 export type EliminationPlanAction =
   | { action: 'start' | 'apply' | 'finish' }
-  | { action: 'saveRule'; teamId: string; metric: EliminationMetric; method: EliminationMethod; quota: number }
-  | { action: 'saveRules'; teamIds: string[]; metric: EliminationMetric; method: EliminationMethod; quota: number }
+  | { action: 'saveRule'; teamId: string; metric: EliminationMetric; method: EliminationMethod; quota: number; outcome?: EliminationBallotOutcome }
+  | { action: 'saveRules'; teamIds: string[]; metric: EliminationMetric; method: EliminationMethod; quota: number; outcome?: EliminationBallotOutcome }
   | { action: 'beginStep' | 'completeStep' | 'skipStep'; stepIndex: number }
   | { action: 'saveOrder'; teamId: string; stepIndex?: number; order: string[] }
   | { action: 'removeRule' | 'openVote' | 'closeVote'; teamId: string; stepIndex?: number }

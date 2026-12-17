@@ -118,6 +118,7 @@
         <ShowOverallBoard class="result-standings" :key="roundId" :columns="showFormat.standingsColumns" :standings="showFormat.liveStandings.standings"
           :scored="showFormat.liveStandings.scored" :published="showFormat.published" :safe-teams="showFormat.safeTeams" />
         <ShowSafetySummary v-if="showFormat.safeTeams.length" :teams="showFormat.safeTeams" />
+        <ShowPkResults :matches="showFormat.matchupResults ?? []" />
       </template>
       <ShowFormatResults v-else-if="activeShowResults.length" :shows="activeShowResults" :ranked-shows="showFormat.liveStandings.rankedShows"
         :live-standings="showFormat.liveStandings.standings" :standings-columns="showFormat.standingsColumns"
@@ -154,6 +155,7 @@ import ShowOverallBoard from '../../components/common/ShowOverallBoard.vue'
 import { useRevealRefresh } from '../../composables/useRevealRefresh'
 import { pkStageName } from '../../utils/pkShow'
 import ShowSafetySummary from '../../components/common/ShowSafetySummary.vue'
+import ShowPkResults from '../../components/common/ShowPkResults.vue'
 import ShowStageGame from '../../components/common/ShowStageGame.vue'
 import AudienceRevealBoard from '../../components/common/AudienceRevealBoard.vue'
 import AudienceStageBoard from '../../components/common/AudienceStageBoard.vue'

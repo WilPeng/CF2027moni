@@ -31,9 +31,17 @@
           <ol class="schedule-list">
             <li v-for="(step, index) in schedule.steps" :key="index" :aria-current="index === schedule.cursor ? 'step' : undefined">
               <span>{{ step.kind === 'overall' ? `全场个人喜爱度最低 · ${step.quota} 人` :
-                `${stepSourceLabels[step.source]} ${step.positions.join('、')} · 每团 ${step.quota} 人 · ${methods[step.method]}` }}</span>
-              <small v-if="schedule.completed[index]">{{ schedule.completed[index].skipped ? '已跳过' :
-                '已确认 · ' + schedule.completed[index].eliminated.map(player => player.playerName).join('、') }}</small>
+                `${stepSourceLabels[step.source]} ${step.positions.join('、')} · 每团 ${step.quota} 人 · ${methods[step.method]}${step.method === 'ballot' ? ' · ' + outcomeLabel(step.outcome) : ''}` }}</span>
+              <small v-if="schedule.completed[index]?.skipped">已跳过</small>
+              <small v-else-if="schedule.completed[index]">
+                已确认
+                <template v-if="schedule.completed[index].eliminated.length">
+                  · 淘汰 {{ schedule.completed[index].eliminated.map(player => player.playerName).join('、') }}
+                </template>
+                <template v-if="schedule.completed[index].danger?.length">
+                  · 危险 {{ schedule.completed[index].danger?.map(player => player.playerName).join('、') }}
+                </template>
+              </small>
               <small v-else-if="index === schedule.cursor">{{ schedule.active ? '进行中' : '待开始' }}</small>
             </li>
           </ol>
@@ -60,10 +68,10 @@
                 <t-button theme="primary" :disabled="busy || stageLive || overallSelection.length !== schedule.active.resolution.missing"
                   @click="openOverallStage">开启个人喜爱度淘汰舞台</t-button>
               </template>
-              <p v-else-if="!stepReady">完成本步所有舞台揭晓后，即可确认本步淘汰。</p>
+              <p v-else-if="!stepReady">完成本步所有舞台揭晓后，即可确认本步结果。</p>
               <t-popconfirm v-if="stepReady || schedule.active.applying"
-                content="写入本步淘汰名单并更新在赛名单？下一步将使用更新后的名单。" @confirm="runStep('completeStep')">
-                <t-button theme="primary" :loading="busy" :disabled="!canConfirmResults">确认本步淘汰</t-button>
+                content="确认本步舞台结果？暂别选手将淘汰，危险选手继续在赛。" @confirm="runStep('completeStep')">
+                <t-button theme="primary" :loading="busy" :disabled="!canConfirmResults">确认本步结果</t-button>
               </t-popconfirm>
               <p v-if="stepReady && !canConfirmResults">进入正式淘汰后可确认本步名单。</p>
             </template>
@@ -78,12 +86,18 @@
                 <option value="overall" :disabled="!plan.bottomTeams.overall.length">公演总分垫底</option>
               </select>
             </label>
-            <label>每团淘汰名额
+            <label>{{ method === 'ballot' && ballotOutcome === 'danger' ? '每团危险名额' : '每团淘汰名额' }}
               <input v-model.number="quota" type="number" min="1" step="1" :disabled="busy" required />
             </label>
-            <label>淘汰方式
+            <label>团内评定方式
               <select v-model="method" :disabled="busy" aria-describedby="ballot-help">
                 <option v-for="(label, value) in methods" :key="value" :value="value">{{ label }}</option>
+              </select>
+            </label>
+            <label v-if="method === 'ballot'">内投结果
+              <select v-model="ballotOutcome" :disabled="busy">
+                <option value="farewell">直接淘汰</option>
+                <option value="danger">进入危险名单</option>
               </select>
             </label>
             <fieldset class="rule-team-picker" :disabled="busy">
@@ -97,7 +111,7 @@
               为所选 {{ editingTeams.length }} 团保存规则
             </t-button>
           </form>
-          <p id="ballot-help">要让团员投票，请选择「团内投票淘汰」，保存后点「开启内投淘汰」。</p>
+          <p id="ballot-help">选择「团内投票」并保存后，可以为每个团开启内投。</p>
         </div>
         <p v-else-if="plan.phase !== 'arranging'">本轮舞台结果已确认，赛制和内投记录可在此查看。</p>
         <p v-else>进入本轮淘汰环节后可修改团内赛制。</p>
@@ -106,7 +120,10 @@
           <div class="rule-card-head">
             <div>
               <h3 tabindex="-1">{{ rule.teamName }}</h3>
-              <p><template v-if="rule.stepIndex !== undefined">第 {{ rule.stepIndex + 1 }} 步 · </template>锁定 {{ rule.quota }} 个淘汰名额 · {{ methods[rule.method] }}</p>
+              <p>
+                <template v-if="rule.stepIndex !== undefined">第 {{ rule.stepIndex + 1 }} 步 · </template>{{ methods[rule.method] }} ·
+                {{ rule.method === 'ballot' ? outcomeLabel(rule.outcome) : '淘汰' }} {{ rule.quota }} 人
+              </p>
             </div>
             <t-tag v-if="rule.stageId" theme="success" variant="light">已安排整团上台</t-tag>
             <t-tag v-else-if="rule.method === 'ballot'" variant="light"
@@ -132,7 +149,7 @@
           <template v-if="!rule.stageId && editable && plan.phase === 'arranging' && (!schedule || rule.stepIndex === schedule.cursor && !schedule.active?.applying)">
             <div class="rule-actions">
               <t-button v-if="rule.method === 'ballot' && rule.voteStatus === 'pending'" theme="primary" :disabled="busy"
-                data-open-vote @click="change({ action: 'openVote', teamId: rule.teamId, stepIndex: rule.stepIndex })">开启内投淘汰</t-button>
+                data-open-vote @click="change({ action: 'openVote', teamId: rule.teamId, stepIndex: rule.stepIndex })">开启内投</t-button>
               <template v-if="rule.voteStatus === 'open'">
                 <span>已投 {{ rule.submitted }} / {{ rule.voters.length }} 人，团员可在本轮「舞台与淘汰」投票。</span>
                 <t-popconfirm :content="`截止并计票？未投票的 ${rule.voters.length - rule.submitted} 位团员将默认投给自己。`"
@@ -149,7 +166,7 @@
             </div>
             <details>
               <summary>预排全团揭晓顺序</summary>
-              <p>默认先揭晓安全团员，再揭晓暂别团员。也可在上台前保存自定顺序。</p>
+              <p>默认先揭晓安全团员，再揭晓{{ rule.outcome === 'danger' ? '危险' : '暂别' }}团员。也可在上台前保存自定顺序。</p>
               <ol class="team-order">
                 <li v-for="(id, index) in orderDraft[ruleKey(rule)]" :key="id">
                   <span>{{ names(rule, [id]) }}</span>
@@ -167,9 +184,10 @@
               </div>
             </details>
             <template v-if="rule.resolution">
-              <p v-if="rule.resolution.fixed.length">按规则淘汰 · {{ names(rule, rule.resolution.fixed) }}</p>
+              <p v-if="rule.resolution.fixed.length">{{ rule.outcome === 'danger' ? '拟进入危险名单' : '按规则淘汰' }} · {{ names(rule, rule.resolution.fixed) }}</p>
               <fieldset v-if="rule.resolution.missing" :disabled="busy">
-                <legend>{{ rule.method === 'manual' ? '指定淘汰' : '喜爱度仍相同，裁定淘汰' }} {{ rule.resolution.missing }} 人</legend>
+                <legend>{{ rule.method === 'manual' ? '指定淘汰' :
+                  `喜爱度仍相同，裁定${rule.outcome === 'danger' ? '危险' : '淘汰'}` }} {{ rule.resolution.missing }} 人</legend>
                 <label v-for="id in rule.resolution.tied" :key="id">
                   <input v-model="selection[ruleKey(rule)]" type="checkbox" :value="id"
                     :disabled="!selection[ruleKey(rule)]?.includes(id) && selection[ruleKey(rule)]?.length >= rule.resolution.missing" />
@@ -269,7 +287,7 @@ import RoundSections from '../common/RoundSections.vue'
 import { getAudienceReveal, getAudienceVoteRanking } from '../../services/api'
 import { getEliminationPlan, runAudienceStage, updateEliminationPlan } from '../../services/audienceStageService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
-import type { EliminationMethod, EliminationMetric, EliminationPhase, EliminationPlan, EliminationPlanAction, EliminationRule } from '../../types/elimination'
+import type { EliminationBallotOutcome, EliminationMethod, EliminationMetric, EliminationPhase, EliminationPlan, EliminationPlanAction, EliminationRule } from '../../types/elimination'
 import type { AudienceRevealState, AudienceVoteRankingItem } from '../../types/performance'
 import { useRoute } from 'vue-router'
 
@@ -297,12 +315,14 @@ const busy = ref(false)
 const error = ref('')
 const metric = ref<EliminationMetric>('selected')
 const method = ref<EliminationMethod>('popularity')
+const ballotOutcome = ref<EliminationBallotOutcome>('farewell')
 const quota = ref(1)
 const editingTeams = ref<string[]>([])
 const overallSelection = ref<string[]>([])
 const selection = ref<Record<string, string[]>>({})
 const orderDraft = ref<Record<string, string[]>>({})
-const methods = { popularity: '个人喜爱度最低', ballot: '团内投票淘汰', manual: '管理员指定' }
+const methods = { popularity: '个人喜爱度最低', ballot: '团内投票', manual: '管理员指定' }
+const outcomeLabel = (outcome?: EliminationBallotOutcome) => outcome === 'danger' ? '进入危险名单' : '直接淘汰'
 const voteStatusLabels = { pending: '内投待开启', open: '内投进行中', closed: '内投已计票' }
 const stepSourceLabels = { slots: '队伍编号', team_show: '团秀倒数分档', overall: '公演总分倒数分档' }
 const route = useRoute()
@@ -435,6 +455,7 @@ function editRule(rule: EliminationRule) {
   metric.value = rule.metric === 'slots' ? 'selected' : rule.metric
   editingTeams.value = [rule.teamId]
   method.value = rule.method
+  ballotOutcome.value = rule.outcome ?? 'farewell'
   quota.value = rule.quota
   metricField.value?.focus()
 }
@@ -442,7 +463,8 @@ function editRule(rule: EliminationRule) {
 async function saveRule() {
   const teamIds = [...editingTeams.value]
   if (!teamIds.length || teamIds.some(teamLocked)) return
-  const saved = await change({ action: 'saveRules', teamIds, metric: metric.value, method: method.value, quota: quota.value })
+  const saved = await change({ action: 'saveRules', teamIds, metric: metric.value, method: method.value, quota: quota.value,
+    outcome: method.value === 'ballot' ? ballotOutcome.value : undefined })
   if (!saved) return
   await nextTick()
   const card = [...(workspaceRoot.value?.querySelectorAll<HTMLElement>('[data-team-rule]') ?? [])]
@@ -498,6 +520,7 @@ watch(() => props.roundId, async roundId => {
   rankings.value = []
   metric.value = 'selected'
   method.value = 'popularity'
+  ballotOutcome.value = 'farewell'
   editingTeams.value = []
   quota.value = 1
   loading.value = true

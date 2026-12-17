@@ -31,7 +31,7 @@ const { createShowGameRouter } = require('./showStageGame')
 const { loadShowGameContributions } = require('../services/showStageGame')
 const { loadShowFilmContext, addShowFilms } = require('../services/showStageFilm')
 const { SHOW_JUDGE_COUNT } = require('../services/showAudienceScoring')
-const { readSafetyRules, normalizeSafetyRules, snapshotSafety, snapshotMatchupSafety, snapshotShowSafety, showSafety } = require('../services/performanceSafety')
+const { readSafetyRules, applyMatchupPlans, normalizeSafetyRules, snapshotSafety, snapshotMatchupSafety, snapshotShowSafety, showSafety } = require('../services/performanceSafety')
 
 const collection = () => getCollection('RoundShowFormat')
 const outputCollections = [
@@ -225,9 +225,8 @@ function xShowCastSizeLock(show, format, context) {
 }
 
 function canEditMatchups(format, season, roundIndex) {
-  return !format?.result &&
-    (canEditShowRules(format, season, roundIndex) || (season?.currentRound === roundIndex &&
-      ['concurrent', 'teaming', 'song_select', 'performance'].includes(season.currentStage)))
+  return Boolean(format && !format.result && season?.currentRound === roundIndex &&
+    ['concurrent', 'teaming', 'song_select', 'training', 'performance_draw', 'performance'].includes(season.currentStage))
 }
 
 function stageLineup(entries) {
@@ -342,21 +341,20 @@ function settleShowSafety(show, format, context) {
   const rankings = rankRule && show.awardScope === 'stage'
     ? rankShowTeamsByGroup(show, config)
     : show.teamAwards ?? []
-  return { ...show, safeTeams: snapshotShowSafety(show, config, rankings, rules, context.teamsById) }
+  return { ...show, ...snapshotShowSafety(show, config, rankings, rules, context.teamsById) }
 }
 
 function settleSafety(result, format, context) {
   if (!format.safetyRules?.length) return result
   const rules = readSafetyRules(format.safetyRules)
   const safeTeams = snapshotSafety('overall', result.standings, rules, context.teamsById)
-  if (rules.some(rule => rule.source === 'matchup' && rule.compareBy === 'overall')) {
-    const scores = result.standings.map(row => ({ ...row, score: row.points }))
-    safeTeams.push(...snapshotMatchupSafety('overall', scores, rules, context.teamsById))
-  }
+  const scores = result.standings.map(row => ({ ...row, score: row.points }))
+  const matchups = snapshotMatchupSafety('overall', scores, rules, context.teamsById)
   return {
     ...result,
     shows: result.shows.map(show => settleShowSafety(show, format, context)),
-    safeTeams
+    safeTeams: [...safeTeams, ...matchups.safeTeams],
+    ...(matchups.matchupResults.length && { matchupResults: matchups.matchupResults })
   }
 }
 
@@ -650,33 +648,24 @@ function createPerformanceFormatRouter(resolveRound) {
       }
     }
     const previousSafety = readSafetyRules(format?.safetyRules)
-    const safetyRules = normalizeSafetyRules(req.body.safetyRules ?? previousSafety, shows)
     const isMatchup = rule => rule.source === 'matchup'
-    const pkRules = safetyRules.filter(isMatchup)
     const previousPkRules = previousSafety.filter(isMatchup)
-    const pkChanged = JSON.stringify(previousPkRules) !== JSON.stringify(pkRules)
-    const performing = context.season.currentRound === round.index && context.season.currentStage === 'performance'
-    if (!canEditShowRules(format, context.season, round.index) && (!previousShows ||
-        JSON.stringify(ruleSettings(previousShows)) !== JSON.stringify(ruleSettings(shows)) ||
-        JSON.stringify(previousSafety.filter(rule => !isMatchup(rule))) !==
-          JSON.stringify(safetyRules.filter(rule => !isMatchup(rule))))) {
-      throw formatError('本轮赛制已锁定。秀型、计分和排名安全规则须在预先准备阶段设置', 409)
+    const previousRankRules = previousSafety.filter(rule => !isMatchup(rule))
+    const canEditRules = canEditShowRules(format, context.season, round.index)
+    if (req.body.matchupPlans !== undefined && !canEditRules) {
+      throw formatError('PK 场次和名额须在预先准备阶段设置', 409)
     }
-    if (pkChanged) {
-      if (!canEditMatchups(format, context.season, round.index)) {
-        throw formatError('当前阶段无法修改 PK 对阵', 409)
-      }
-      const settledKinds = new Set(settledShows(format).map(show => show.kind))
-      for (const kind of settledKinds) {
-        const forShow = rule => rule.compareBy === kind
-        if (JSON.stringify(previousPkRules.filter(forShow)) !== JSON.stringify(pkRules.filter(forShow))) {
-          throw formatError(`${SHOW_LABELS[kind]}已结算，按该秀成绩判定的 PK 对阵已锁定`, 409)
-        }
-      }
-      if (pkRules.some(rule => !settledKinds.has(rule.compareBy) &&
-          rule.teamIds.some(id => id && !context.teamsById.has(id)))) {
-        throw formatError('PK 须选择本轮队伍')
-      }
+    const requestedRules = req.body.safetyRules ?? previousRankRules
+    if (!Array.isArray(requestedRules) || requestedRules.some(rule => rule?.source === 'matchup' || rule?.source === 'team_show_pk')) {
+      throw formatError('请通过 PK 赛制设置场次，并在 PK 对阵中选择参赛团')
+    }
+    const pkRules = req.body.matchupPlans === undefined ? previousPkRules : applyMatchupPlans(req.body.matchupPlans, previousPkRules)
+    const safetyRules = normalizeSafetyRules([...requestedRules, ...pkRules], shows)
+    const performing = context.season.currentRound === round.index && context.season.currentStage === 'performance'
+    if (!canEditRules && (!previousShows ||
+        JSON.stringify(ruleSettings(previousShows)) !== JSON.stringify(ruleSettings(shows)) ||
+        JSON.stringify(previousRankRules) !== JSON.stringify(safetyRules.filter(rule => !isMatchup(rule))))) {
+      throw formatError('本轮赛制已锁定。秀型、计分和安全规则须在预先准备阶段设置', 409)
     }
     for (const previous of previousShows ?? []) {
       if (previous.kind === 'team_show') continue
@@ -722,6 +711,40 @@ function createPerformanceFormatRouter(resolveRound) {
       openedShows: format?.openedShows ?? [], ratingReveals: format ? teamRatingReveals(format) : [], published: false
     }
     await collection().replaceOne({ _id: round.id }, next, { upsert: true })
+    return { ...adminState(next, context, ballot), locked: false }
+  })))
+
+  router.put('/pk-matchups', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {
+    const [format, context, ballot] = await Promise.all([findShowFormat(round), loadContext(round), readSongBallot(round)])
+    requireRevision(format, req.body.revision)
+    await requireEditable(round, format, context.season)
+    if (!canEditMatchups(format, context.season, round.index)) {
+      throw formatError('请在预先准备结束、队伍建立后安排 PK 对阵', 409)
+    }
+    const rules = readSafetyRules(format.safetyRules)
+    const plans = rules.filter(rule => rule.source === 'matchup')
+    const { assignments } = req.body
+    if (!Array.isArray(assignments) || assignments.length !== plans.length) {
+      throw formatError('PK 对阵须按已保存的场次填写')
+    }
+    const settledKinds = new Set(settledShows(format).map(show => show.kind))
+    const matchups = plans.map((rule, index) => {
+      const teamIds = assignments[index]
+      if (!Array.isArray(teamIds) || teamIds.length !== rule.teamIds.length) {
+        throw formatError(`第 ${index + 1} 场 PK 的参赛团数须符合赛制`)
+      }
+      if (teamIds.every((id, seat) => id === rule.teamIds[seat])) return rule
+      if (settledKinds.has(rule.compareBy)) {
+        throw formatError(`${SHOW_LABELS[rule.compareBy]}已结算，对应的 PK 对阵已锁定`, 409)
+      }
+      if (teamIds.some(id => id !== '' && !context.teamsById.get(id)?.players.length)) {
+        throw formatError(`第 ${index + 1} 场 PK 须选择本轮已组队的参赛团`)
+      }
+      return { ...rule, teamIds }
+    })
+    const safetyRules = normalizeSafetyRules([...rules.filter(rule => rule.source !== 'matchup'), ...matchups], normalizeShows(format.shows))
+    const next = { ...format, safetyRules, revision: format.revision + 1 }
+    await collection().replaceOne({ _id: round.id }, next)
     return { ...adminState(next, context, ballot), locked: false }
   })))
 

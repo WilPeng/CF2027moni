@@ -301,7 +301,7 @@ test('a round supports multiple audience stages with editable casts and isolated
     await setProgress(4, 'preparation')
   })
 
-  await t.test('ordered steps settle an overall cut, simultaneous team ballots and a second overall cut', async () => {
+  await t.test('ordered steps carry forward active danger selections and allow them in PK', async () => {
     const roundId = 'ordered-round'
     const roundIndex = 4
     await getCollection('Season').updateOne({ id: season.id }, { $set: { totalRounds: 5 } })
@@ -325,7 +325,7 @@ test('a round supports multiple audience stages with editable casts and isolated
     const setupPath = '/admin/round/4/elimination-steps'
     const steps = [
       { kind: 'overall', quota: 1 },
-      { kind: 'teams', source: 'slots', positions: [1, 2], quota: 1, method: 'ballot' },
+      { kind: 'teams', source: 'slots', positions: [1, 2], quota: 1, method: 'ballot', outcome: 'danger' },
       { kind: 'overall', quota: 1 }
     ]
     assert.deepEqual((await request(setupPath, { ...admin, method: 'PUT', body: { steps } })).steps, steps)
@@ -375,6 +375,7 @@ test('a round supports multiple audience stages with editable casts and isolated
     await action('openVote', groupB)
     assert.deepEqual((await request(`${planPath}?roundId=${roundId}`, a1)).ballots, [])
     const ballot = (await request(`${planPath}?roundId=${roundId}`, a2)).ballots[0]
+    assert.equal(ballot.outcome, 'danger')
     assert.deepEqual(ballot.candidates.map(member => member.playerId), ['a2', 'a3'])
     assert.equal(ballot.candidates[0].performances[0].score, 90)
     assert.equal(ballot.candidates[1].performances[0].score, null)
@@ -392,18 +393,29 @@ test('a round supports multiple audience stages with editable casts and isolated
     assert.equal((await request(`${planPath}?roundId=${roundId}`, a3)).ballots[0].myVoteDefaulted, true)
     await action('closeVote', groupB)
     assert.equal((await request(`${planPath}?roundId=${roundId}`, b2)).ballots[0].myVote, 'b2')
-    assert.deepEqual((await play('stage-2', { ruleTeamId: 'group-0', stepIndex: 1 })).map(row => row.playerId), ['a2', 'a3'])
+    assert.deepEqual((await play('stage-2', { ruleTeamId: 'group-0', stepIndex: 1 }))
+      .map(row => [row.playerId, row.outcome]), [['a2', 'safe'], ['a3', 'danger']])
     await action('completeStep', { stepIndex: 1 }, admin, 409)
     await play('stage-3', { ruleTeamId: 'group-1', stepIndex: 1 })
     const completed = await action('completeStep', { stepIndex: 1 })
-    assert.deepEqual(completed.schedule.completed[1].eliminated.map(row => row.playerId), ['a3', 'b1'])
-    assert.deepEqual((await action('beginStep', { stepIndex: 2 })).schedule.active.resolution.fixed, ['c1'])
+    assert.deepEqual(completed.schedule.completed[1].eliminated, [])
+    assert.deepEqual(completed.schedule.completed[1].danger.map(row => row.playerId), ['a3', 'b1'])
+    assert.deepEqual((await request('/elimination?round=4', admin)).map(record => record.userId), ['a1'])
+    assert.deepEqual(await request('/elimination/pk/queue?round=4', admin), [])
+    assert.deepEqual((await action('beginStep', { stepIndex: 2 })).schedule.active.resolution.fixed, ['a3'])
     await play('stage-4', { stepIndex: 2, overallStep: true })
     await action('completeStep', { stepIndex: 2 })
+    await play('stage-5', { players: [{ playerId: 'c1', outcome: 'danger' }] })
     await action('apply')
-    await action('finish')
     const records = await request('/elimination?round=4', admin)
-    assert.deepEqual(records.map(record => record.userId).sort(), ['a1', 'a3', 'b1', 'c1'])
+    assert.deepEqual(records.map(record => record.userId).sort(), ['a1', 'a3'])
+    const queue = await request('/elimination/pk/queue?round=4', admin)
+    assert.deepEqual(queue.map(row => row.playerId), ['b1', 'c1'])
+    await post('/elimination/danger/pk-size', { round: 4, pkSize: 2 })
+    const pk = await post('/elimination/pk/start', { round: 4, challengerId: 'b1', opponentIds: ['c1'], attribute: 'vocal' })
+    assert.equal(pk.status, 'voting')
+    await post(`/elimination/pk/${pk.id}/revoke`, {})
+    await action('finish')
     const privateRanking = await request(`${base}/reveal?roundId=${roundId}`, a2)
     assert.ok(privateRanking.rows.every(row => !Object.hasOwn(row, 'votes')))
   })
@@ -454,8 +466,16 @@ test('a round supports multiple audience stages with editable casts and isolated
     assert.equal(plan.schedule, null)
     assert.deepEqual((await read(revealPath)).rows, [])
     const stageId = 'stage-1'
-    const players = [{ playerId: cast[0][0], outcome: 'danger' }, { playerId: cast[0][1], outcome: 'safe' }]
-    await write(stagePath, { action: 'open', stageId, title: '团秀垫底团', players })
+    const teamId = teamIds[0]
+    await write(planPath, { action: 'saveRules', teamIds: [teamId], metric: 'selected', method: 'ballot', quota: 1, outcome: 'danger' })
+    await write(planPath, { action: 'openVote', teamId })
+    for (const id of cast[0]) {
+      const voter = { token: (await login(id)).token }
+      await request(planPath, { ...voter, method: 'POST', body: { roundId, action: 'vote', teamId, targetId: cast[0][0] } })
+    }
+    await write(planPath, { action: 'closeVote', teamId })
+    await write(planPath, { action: 'saveOrder', teamId, order: cast[0] })
+    await write(stagePath, { action: 'open', stageId, ruleTeamId: teamId })
     await write(stagePath, { action: 'next', stageId, index: 0 })
     const live = await read(revealPath)
     assert.equal(live.started, false)
@@ -473,6 +493,8 @@ test('a round supports multiple audience stages with editable casts and isolated
     await move('danger_confirm')
     await move('elimination')
     await write(planPath, { action: 'apply' })
+    assert.deepEqual((await request('/elimination/pk/queue?round=5', admin)).map(row => row.playerId), [cast[0][0]])
+    assert.deepEqual(await request('/elimination?round=5', admin), [])
     await write(planPath, { action: 'finish' })
     await write(base + '/release', {}, 409)
     assert.deepEqual((await read(revealPath)).rows, [])

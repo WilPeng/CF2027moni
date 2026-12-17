@@ -315,6 +315,10 @@ function visibleFormatResults(format, isAdmin = false, live = null, songsById) {
     }),
     standings: published ? format.result?.standings ?? null : null,
     scored: published ? format.result?.scored ?? false : false,
+    matchupResults: [
+      ...settled.filter(show => isAdmin || revealed.has(show.kind)).flatMap(show => show.matchupResults ?? []),
+      ...(published ? format.result?.matchupResults ?? [] : [])
+    ].sort((a, b) => a.matchNumber - b.matchNumber),
     safeTeams: showSafety(format, isAdmin)
   }
 }

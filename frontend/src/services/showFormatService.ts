@@ -1,6 +1,6 @@
 import { doRequest } from './api'
 import type {
-  AdminShowFormatState, PlayerShowFormatState, RevealPosition, SafetyRule, ShowConfig, ShowFormatResult, ShowKind, ShowLineup, ShowLineupEntry, ShowLineupMode, ShowMatrixVisibility, ShowVoteMatrix
+  AdminShowFormatState, MatchupPlan, PlayerShowFormatState, RevealPosition, RankSafetyRule, ShowConfig, ShowFormatResult, ShowKind, ShowLineup, ShowLineupEntry, ShowLineupMode, ShowMatrixVisibility, ShowVoteMatrix
 } from '../types/showFormat'
 
 const route = '/performance/show-format'
@@ -14,9 +14,15 @@ export function getPlayerShowFormat(roundId: string) {
   return doRequest<PlayerShowFormatState | null>(route + query(roundId))
 }
 
-export function saveShowFormat(roundId: string, revision: number, shows: ShowConfig[], safetyRules?: SafetyRule[]) {
+export function saveShowFormat(roundId: string, revision: number, shows: ShowConfig[], safetyRules?: RankSafetyRule[], matchupPlans?: MatchupPlan[]) {
   return doRequest<AdminShowFormatState>(route, {
-    method: 'PUT', body: JSON.stringify({ roundId, revision, shows, safetyRules })
+    method: 'PUT', body: JSON.stringify({ roundId, revision, shows, safetyRules, matchupPlans })
+  })
+}
+
+export function savePkAssignments(roundId: string, revision: number, assignments: string[][]) {
+  return doRequest<AdminShowFormatState>(route + '/pk-matchups', {
+    method: 'PUT', body: JSON.stringify({ roundId, revision, assignments })
   })
 }
 

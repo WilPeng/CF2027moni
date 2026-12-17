@@ -12,18 +12,32 @@ export const showLabels = {
 export type ShowKind = keyof typeof showLabels
 export type SafetySource = ShowKind | 'overall'
 export interface RankSafetyRule { source: SafetySource; top: number }
-export interface MatchupSafetyRule { source: 'matchup'; compareBy: SafetySource; teamIds: string[] }
+export interface MatchupSafetyRule { source: 'matchup'; compareBy: SafetySource; teamIds: string[]; safeCount?: number; dangerCount?: number }
+export interface MatchupPlan {
+  previousIndex?: number
+  compareBy: SafetySource
+  teamCount: number
+  safeCount: number
+  dangerCount: number
+}
+export interface MatchupResult {
+  matchNumber: number
+  source: SafetySource
+  teams: Array<{ teamId: string; teamName: string; score: number; outcome: 'safe' | 'danger' | 'tied' | 'unassigned' }>
+}
 export type SafetyRule = RankSafetyRule | MatchupSafetyRule
 export interface SafeShowTeam {
   teamId: string
   teamName: string | null
   playerIds: string[]
   reasons: Array<{ source: SafetySource; rank: number; group?: string } |
+    { source: SafetySource; matchNumber: number } |
     { source: SafetySource; opponents: Array<{ teamId: string; teamName: string }> } |
     { source: 'team_show'; opponentTeamId: string; opponentTeamName: string }>
 }
 
 export function safetyReasonLabel(reason: SafeShowTeam['reasons'][number]) {
+  if ('matchNumber' in reason) return `第 ${reason.matchNumber} 场 PK（${matchupSourceLabel(reason.source)}）`
   if ('opponents' in reason) return matchupSourceLabel(reason.source) + ' PK 战胜' + reason.opponents.map(team => team.teamName).join('、')
   if ('opponentTeamName' in reason) return '团秀 PK 战胜' + reason.opponentTeamName
   const label = reason.source === 'overall' ? '公演总榜' : showLabels[reason.source]
@@ -43,13 +57,26 @@ export function safetySources(shows: ShowConfig[]): SafetySource[] {
   return sources
 }
 
-export function matchupError(rules: MatchupSafetyRule[], teams: ShowTeam[], sources: SafetySource[], lockedSources: SafetySource[]) {
-  const validIds = new Set(teams.map(team => team.id))
+export function matchupPlanError(plans: MatchupPlan[], sources: SafetySource[]) {
+  for (const [index, plan] of plans.entries()) {
+    const prefix = `第 ${index + 1} 场 PK`
+    if (!sources.includes(plan.compareBy)) return `${prefix}须选择已开启的成绩来源。`
+    if (!Number.isInteger(plan.teamCount) || plan.teamCount < 2 || plan.teamCount > 200) return `${prefix}的参赛团数须为 2 至 200 的整数。`
+    const total = plan.safeCount + plan.dangerCount
+    if (!Number.isInteger(plan.safeCount) || !Number.isInteger(plan.dangerCount) ||
+        plan.safeCount < 0 || plan.dangerCount < 0 || total < 1 || total > plan.teamCount) {
+      return `${prefix}须设置至少 1 个安全或危险名额，名额合计不能超过参赛团数。`
+    }
+  }
+  return ''
+}
+
+export function matchupError(rules: MatchupSafetyRule[], teams: ShowTeam[], lockedSources: SafetySource[]) {
+  const validIds = new Set(teams.filter(team => team.players.length).map(team => team.id))
   const locked = new Set<SafetySource>(lockedSources)
   const groups = new Set<string>()
   for (const [index, rule] of rules.entries()) {
     if (locked.has(rule.compareBy)) continue
-    if (!sources.includes(rule.compareBy)) return `请为第 ${index + 1} 场 PK 选择有效的比较依据。`
     const selected = rule.teamIds.filter(Boolean)
     if (selected.some(id => !validIds.has(id))) return `请更新第 ${index + 1} 场 PK 中已移除的队伍。`
     if (new Set(selected).size !== selected.length) return `第 ${index + 1} 场 PK 有重复的队伍。`
@@ -265,6 +292,7 @@ export interface ShowResult {
   fullyRevealed?: boolean
   matrixOnly?: boolean
   awardScope?: 'stage'
+  matchupResults?: MatchupResult[]
   matrixGroups?: Array<{ group: string; mode: ShowVoteMode; stageId?: string }>
   teamAwards?: Array<{ group: string; teamId: string; teamName: string; rank: number; score: number; bonusPoints: number; stageId: string }>
 }
@@ -318,6 +346,7 @@ export interface ShowFormatResult {
   shows: ShowResult[]
   standings: ShowStanding[]
   scored: boolean
+  matchupResults?: MatchupResult[]
 }
 
 export interface LiveShowStandings {
@@ -361,6 +390,7 @@ export interface PlayerShowFormatState {
   liveStandings: LiveShowStandings
   standingsColumns: ShowStandingColumn[]
   safeTeams: SafeShowTeam[]
+  matchupResults?: MatchupResult[]
 }
 
 export function defaultLineupStrategy(kind: ShowKind): ShowLineupStrategy | undefined {

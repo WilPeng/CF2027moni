@@ -20,6 +20,38 @@ function requireSafetySource(source, shows) {
   }
 }
 
+function applyMatchupPlans(plans, previous) {
+  if (!Array.isArray(plans) || plans.length > 200) throw formatError('最多可设置 200 场 PK')
+  const reused = new Set()
+  return plans.map(plan => {
+    const { compareBy, teamCount, safeCount, dangerCount, previousIndex } = plan ?? {}
+    if (plan?.teamIds !== undefined) throw formatError('请在 PK 对阵中选择参赛团')
+    if (!Number.isInteger(teamCount) || teamCount < 2 || teamCount > 200) {
+      throw formatError('每场 PK 须设置 2 至 200 个参赛团')
+    }
+    const existing = previous[previousIndex]
+    if (previousIndex !== undefined && (!Number.isInteger(previousIndex) || !existing || reused.has(previousIndex))) {
+      throw formatError('PK 场次有误，请重新载入赛制')
+    }
+    if (existing) reused.add(previousIndex)
+    if (safeCount === 1 && dangerCount === 0 &&
+        existing?.safeCount === undefined && existing?.teamIds.length === teamCount && existing.compareBy === compareBy) {
+      return existing
+    }
+    return {
+      source: 'matchup', compareBy, safeCount, dangerCount,
+      teamIds: Array.from({ length: teamCount }, (_, seat) => existing?.teamIds[seat] ?? '')
+    }
+  })
+}
+
+function matchupQuotaError(teamCount, safeCount, dangerCount) {
+  if (!Number.isInteger(safeCount) || !Number.isInteger(dangerCount) || safeCount < 0 || dangerCount < 0 ||
+      safeCount + dangerCount < 1 || safeCount + dangerCount > teamCount) {
+    return '每场 PK 须设置至少 1 个安全或危险名额，名额合计不能超过参赛团数'
+  }
+}
+
 function normalizeSafetyRules(rules, shows) {
   if (!Array.isArray(rules) || rules.length > Object.keys(SHOW_LABELS).length + 1 + 200) {
     throw formatError('安全规则设置无效')
@@ -30,7 +62,7 @@ function normalizeSafetyRules(rules, shows) {
   return readSafetyRules(rules).map(rule => {
     const source = rule?.source
     if (source === 'matchup') {
-      const { compareBy, teamIds } = rule
+      const { compareBy, teamIds, safeCount, dangerCount } = rule
       requireSafetySource(compareBy, shows)
       if (!Array.isArray(teamIds) || teamIds.length < 2 || teamIds.length > 200 ||
           teamIds.some(id => typeof id !== 'string' || id !== id.trim())) {
@@ -44,7 +76,12 @@ function normalizeSafetyRules(rules, shows) {
         if (groups.has(group)) throw formatError('同一成绩来源下，参赛队伍完全相同的 PK 只能设置一场')
         groups.add(group)
       }
-      return { source, compareBy, teamIds }
+      const hasQuotas = Object.hasOwn(rule, 'safeCount') || Object.hasOwn(rule, 'dangerCount')
+      if (hasQuotas) {
+        const error = matchupQuotaError(teamIds.length, safeCount, dangerCount)
+        if (error) throw formatError(error)
+      }
+      return { source, compareBy, ...(hasQuotas && { safeCount, dangerCount }), teamIds }
     }
     if (seen.has(source) || !Number.isInteger(rule?.top) || rule.top < 1 || rule.top > 200) {
       throw formatError('每个排名来源只能设置一次，安全名次数须为 1 至 200 的整数')
@@ -58,12 +95,14 @@ function normalizeSafetyRules(rules, shows) {
 function snapshotMatchupSafety(source, scores, rules, teamsById) {
   const scoresByTeam = new Map(scores.map(row => [row.teamId, row]))
   const label = safetySourceLabel(source)
+  const safeTeams = []
+  const matchupResults = []
   let matchNumber = 0
-  return rules.flatMap(rule => {
-    if (rule.source !== 'matchup') return []
+  for (const rule of rules) {
+    if (rule.source !== 'matchup') continue
     matchNumber++
-    if (rule.compareBy !== source) return []
-    const { teamIds } = rule
+    if (rule.compareBy !== source) continue
+    const { teamIds, safeCount = 1, dangerCount = 0 } = rule
     if (teamIds.includes('')) {
       throw formatError(`PK 第 ${matchNumber} 场（${label}）尚未选齐队伍，请先完成对阵安排`, 409)
     }
@@ -71,24 +110,39 @@ function snapshotMatchupSafety(source, scores, rules, teamsById) {
     if (entrants.some(row => !Number.isFinite(row?.score) || !teamsById.get(row.teamId)?.players.length)) {
       throw formatError(`PK 第 ${matchNumber} 场的各队均须有${label}成绩，请检查对阵和参演名单`, 409)
     }
-    const [winner, runnerUp, ...others] = entrants.sort((a, b) => b.score - a.score)
-    if (winner.score === runnerUp.score) return []
-    const opponents = [runnerUp, ...others].map(({ teamId, teamName }) => ({ teamId, teamName }))
-    return [{
-      teamId: winner.teamId, teamName: winner.teamName,
-      playerIds: teamsById.get(winner.teamId).players.map(player => player.id),
-      reasons: [{ source, opponents }]
-    }]
-  })
+    entrants.sort((a, b) => b.score - a.score)
+    const teams = []
+    const dangerStart = entrants.length - dangerCount
+    for (let first = 0; first < entrants.length;) {
+      let end = first + 1
+      while (end < entrants.length && entrants[end].score === entrants[first].score) end++
+      const outcome = end <= safeCount ? 'safe' : first >= dangerStart ? 'danger' :
+        first < safeCount || end > dangerStart ? 'tied' : 'unassigned'
+      for (const { teamId, teamName, score } of entrants.slice(first, end)) {
+        teams.push({ teamId, teamName, score, outcome })
+        if (outcome !== 'safe') continue
+        const reason = rule.safeCount === undefined
+          ? { source, opponents: entrants.filter(team => team.teamId !== teamId).map(({ teamId, teamName }) => ({ teamId, teamName })) }
+          : { source, matchNumber }
+        safeTeams.push({
+          teamId, teamName, playerIds: teamsById.get(teamId).players.map(player => player.id), reasons: [reason]
+        })
+      }
+      first = end
+    }
+    matchupResults.push({ matchNumber, source, teams })
+  }
+  return { safeTeams, matchupResults }
 }
 
 function snapshotShowSafety(show, config, rankings, rules, teamsById) {
   const safeTeams = snapshotSafety(show.kind, rankings, rules, teamsById)
   if (rules.some(rule => rule.source === 'matchup' && rule.compareBy === show.kind)) {
     const scores = show.kind === 'team_show' ? show.stages : rankShowTeamsForSafety(show, config)
-    safeTeams.push(...snapshotMatchupSafety(show.kind, scores, rules, teamsById))
+    const matchups = snapshotMatchupSafety(show.kind, scores, rules, teamsById)
+    return { safeTeams: [...safeTeams, ...matchups.safeTeams], matchupResults: matchups.matchupResults }
   }
-  return safeTeams
+  return { safeTeams }
 }
 
 function snapshotSafety(source, rankings, rules, teamsById) {
@@ -117,4 +171,4 @@ function showSafety(format, admin = false) {
   return [...teams.values()]
 }
 
-module.exports = { readSafetyRules, normalizeSafetyRules, snapshotSafety, snapshotMatchupSafety, snapshotShowSafety, showSafety }
+module.exports = { readSafetyRules, applyMatchupPlans, normalizeSafetyRules, snapshotSafety, snapshotMatchupSafety, snapshotShowSafety, showSafety }
