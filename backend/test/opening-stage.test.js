@@ -59,10 +59,12 @@ test('opening stage protects cards and votes, persists the draw and ranks only c
   const admin = await login(adminCode)
   const playerTokens = []
   const keywords = []
-  for (const name of ['一号', '二号', '三号', '四号', '五号', '六号', '七号', '八号']) {
+  const names = ['一号', '二号', '三号', '四号', '五号', '六号', '七号', '八号']
+  const submittedKeywords = ['Zebra', '蓝海', 'Beta', '安静', 'apple', '＃花火', '星光', '风起']
+  for (const [index, name] of names.entries()) {
     const loginCode = randomUUID()
     const { data } = await request('/users', { token: admin, body: { name, loginCode }, status: 201 })
-    keywords.push({ playerId: data.id, keyword: '线索' + name[0] })
+    keywords.push({ playerId: data.id, keyword: submittedKeywords[index] })
     playerTokens.push(await login(loginCode))
   }
   const [player, drawingPlayer, unstartedPlayer] = playerTokens
@@ -182,7 +184,8 @@ test('opening stage protects cards and votes, persists the draw and ranks only c
   await action({ action: 'configure-highlight', count: 1.5 }, 400)
   await action({ action: 'configure-highlight', count: 3 })
   assert.equal((await read()).highlightCount, 3)
-  assert.deepEqual(opening.cards.map(card => card.keyword), keywords.map(row => row.keyword))
+  assert.deepEqual(opening.cards.map(card => card.keyword), ['安静', 'apple', 'Beta', '风起', '＃花火', '蓝海', '星光', 'Zebra'])
+  assert.deepEqual((await read(admin)).cards.map(card => card.id), opening.cards.map(card => card.id))
   assert.ok(opening.cards.every(card => !card.name && !keywords.some(row => row.playerId === card.id)))
   assert.equal(opening.management, undefined)
   assert.equal((await request(`${path}/photo/${opening.cards[0].id}`, { token: player })).data, null)

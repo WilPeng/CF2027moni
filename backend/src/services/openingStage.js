@@ -9,6 +9,12 @@ const DIGIT_MS = 2240
 const CUE_MS = 450
 const digits = ['hundreds', 'tens', 'units']
 const defaultAbstention = { min: 5, max: 15 }
+const keywordCollator = new Intl.Collator('zh-CN-u-co-pinyin', { sensitivity: 'base', numeric: true })
+const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+// CLDR pinyin index markers group Han and Latin keywords under the same A–Z initials.
+const pinyinIndex = [...'ABCDEFGHJKLMNOPQRSTWXYZ'].map(letter => ({
+  boundary: '\uFDD0' + letter, order: alphabet.indexOf(letter)
+}))
 const stages = () => getCollection('OpeningStage')
 const photos = () => getCollection('OpeningStagePhoto')
 
@@ -96,6 +102,16 @@ function outcome([left, right]) {
   return left > right ? ['win', 'loss'] : ['loss', 'win']
 }
 
+function keywordInitialOrder(keyword) {
+  const first = keyword.normalize('NFKD').match(/[\p{L}\p{N}]/u)?.[0] ?? ''
+  if (/^[A-Z]$/i.test(first)) return alphabet.indexOf(first.toUpperCase())
+  if (/\p{Script=Han}/u.test(first)) {
+    const index = pinyinIndex.findLast(({ boundary }) => keywordCollator.compare(first, boundary) >= 0)
+    if (index) return index.order
+  }
+  return alphabet.length
+}
+
 function publicStage(stage, now = Date.now()) {
   const state = phase(stage, now)
   if (state === 'draft') return { status: 'draft' }
@@ -114,7 +130,9 @@ function publicStage(stage, now = Date.now()) {
   }
   const sessionRankings = titles.map((title, index) => ({ title, ranking: rankEntries(entries[index]) }))
 
-  const cards = players.map(({ cardId: id, keyword, name }) => {
+  const orderedCards = players.map(card => ({ card, initial: keywordInitialOrder(card.keyword) }))
+  orderedCards.sort((a, b) => a.initial - b.initial || keywordCollator.compare(a.card.keyword, b.card.keyword))
+  const cards = orderedCards.map(({ card: { cardId: id, keyword, name } }) => {
     const revealed = used.has(id) || (match?.left === id && !!match.leftAt) || (match?.right === id && !!match.rightAt)
     return {
       id, keyword, ...(revealed ? { name } : {}),
