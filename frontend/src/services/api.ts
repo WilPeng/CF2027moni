@@ -1901,6 +1901,7 @@ export async function getMyRatingInfo(roundId?: string | number): Promise<any> {
 export interface PlayerRatingOverviewRow {
   playerId: string
   playerName: string
+  teamId: string | null
   teamName: string
   songName: string
   hasTeam: boolean

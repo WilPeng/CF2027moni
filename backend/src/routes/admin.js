@@ -29,6 +29,7 @@ const { readSongBallot } = require('../services/songBallot')
 const { guardTeamSongWrite } = require('./songBallot')
 const { eliminationProgressError } = require('../services/eliminationPlan')
 const { normalizeEliminationSteps } = require('../services/eliminationSchedule')
+const { readSafetyRules } = require('../services/performanceSafety')
 const { readAudienceStages } = require('../services/audienceStage')
 const AudienceVoteSession = require('../models/AudienceVoteSession')
 const { getCollection } = require('../config/db')
@@ -211,16 +212,18 @@ for (const method of ['get', 'put']) {
       }
       const round = await getOrCreateRound(season, index)
       const handle = async () => {
-        const [current, { session, locked, teams }] = await Promise.all([
-          Round.findOne({ id: round.id }), eliminationPreparation(round)
+        const [current, { session, locked, teams }, format] = await Promise.all([
+          Round.findOne({ id: round.id }), eliminationPreparation(round), findShowFormat(round, { projection: { safetyRules: 1 } })
         ])
+        const matchups = readSafetyRules(format?.safetyRules).filter(rule => rule.source === 'matchup')
+          .map(({ compareBy, teamIds }, index) => ({ matchNumber: index + 1, compareBy, teamCount: teamIds.length }))
         const teamCount = current.teamCount || 5
         const editable = index >= season.currentRound && !locked
         let steps = current.eliminationSteps ?? []
         if (method === 'put') {
           if (!editable) return res.status(409).json({ success: false, error: '本轮已开始执行淘汰步骤，顺序已锁定' })
-          steps = normalizeEliminationSteps(req.body?.steps, teamCount)
-          if (!steps) return res.status(400).json({ success: false, error: '请检查每步的队伍范围、淘汰方式和名额' })
+          steps = normalizeEliminationSteps(req.body?.steps, teamCount, matchups)
+          if (!steps) return res.status(400).json({ success: false, error: '请检查每步的队伍范围、PK 场次和名次、淘汰方式及名额' })
           await getCollection('Round').updateOne({ id: round.id }, { $set: { eliminationSteps: steps } })
           if (session?.eliminationPlan) {
             const update = steps.length ? { $set: { 'eliminationPlan.schedule': { steps, cursor: 0 } } }
@@ -228,7 +231,7 @@ for (const method of ['get', 'put']) {
             await getCollection('AudienceVoteSession').updateOne({ id: session.id, roundId: session.roundId }, update)
           }
         }
-        return res.json({ success: true, data: { editable, teamCount, steps,
+        return res.json({ success: true, data: { editable, teamCount, steps, matchups,
           teams: teams.map(({ index, name }) => ({ index, name })) } })
       }
       return method === 'put' ? await withRoundMutation(round, handle) : await handle()

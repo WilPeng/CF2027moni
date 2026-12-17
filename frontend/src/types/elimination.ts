@@ -111,7 +111,7 @@ export type EliminationBallotOutcome = 'farewell' | 'danger'
 export interface EliminationMember { playerId: string; playerName: string }
 export interface EliminationResolution { fixed: string[]; tied: string[]; missing: number }
 export type EliminationStep =
-  | { kind: 'teams'; source: 'slots' | 'team_show' | 'overall'; positions: number[]; method: EliminationMethod; quota: number; outcome?: EliminationBallotOutcome }
+  | { kind: 'teams'; source: 'slots' | 'team_show' | 'overall' | 'matchup'; matchNumber?: number; positions: number[]; method: EliminationMethod; quota: number; outcome?: EliminationBallotOutcome }
   | { kind: 'overall'; quota: number }
 
 export interface EliminationPreparation {
@@ -119,11 +119,13 @@ export interface EliminationPreparation {
   editable: boolean
   teams: { index: number; name: string }[]
   steps: EliminationStep[]
+  matchups: { matchNumber: number; compareBy: import('./showFormat').SafetySource; teamCount: number }[]
 }
 
 export interface EliminationSchedule {
   steps: EliminationStep[]
   cursor: number
+  matchupSelection?: { fixed: string[]; ties: { first: number; last: number; teamIds: string[]; quota: number }[] } | null
   active: null | {
     teamIds?: string[]
     resolution?: EliminationResolution
@@ -137,7 +139,7 @@ export interface EliminationSchedule {
 export interface EliminationRule {
   teamId: string
   teamName: string
-  metric: EliminationMetric | 'slots'
+  metric: EliminationMetric | 'slots' | 'matchup'
   stepIndex?: number
   method: EliminationMethod
   outcome?: EliminationBallotOutcome
@@ -150,6 +152,8 @@ export interface EliminationRule {
   submitted: number
   ballots: { voterId: string; targetId: string; defaulted?: boolean }[]
   counts: Record<string, number>
+  ballotOverride?: string[]
+  stageResultIds?: string[]
   stageId: string | null
   resolution: EliminationResolution | null
 }
@@ -183,9 +187,11 @@ export type EliminationPlanAction =
   | { action: 'start' | 'apply' | 'finish' }
   | { action: 'saveRule'; teamId: string; metric: EliminationMetric; method: EliminationMethod; quota: number; outcome?: EliminationBallotOutcome }
   | { action: 'saveRules'; teamIds: string[]; metric: EliminationMetric; method: EliminationMethod; quota: number; outcome?: EliminationBallotOutcome }
-  | { action: 'beginStep' | 'completeStep' | 'skipStep'; stepIndex: number }
+  | { action: 'beginStep'; stepIndex: number; selectedTeamIds?: string[] }
+  | { action: 'completeStep' | 'skipStep'; stepIndex: number }
   | { action: 'saveOrder'; teamId: string; stepIndex?: number; order: string[] }
-  | { action: 'removeRule' | 'openVote' | 'closeVote'; teamId: string; stepIndex?: number }
+  | { action: 'setBallotOverride'; teamId: string; stepIndex?: number; playerIds: string[] }
+  | { action: 'removeRule' | 'openVote' | 'closeVote' | 'reopenVote'; teamId: string; stepIndex?: number }
 
 // 危险名单状态
 export interface DangerStatus {

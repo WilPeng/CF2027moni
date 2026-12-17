@@ -26,6 +26,12 @@ export function savePkAssignments(roundId: string, revision: number, assignments
   })
 }
 
+export function savePkPlans(roundId: string, revision: number, matchupPlans: MatchupPlan[]) {
+  return doRequest<AdminShowFormatState>(route + '/pk-plans', {
+    method: 'PUT', body: JSON.stringify({ roundId, revision, matchupPlans })
+  })
+}
+
 export function deleteShowFormat(roundId: string, revision: number) {
   return doRequest<{ revision: number }>(route, {
     method: 'DELETE', body: JSON.stringify({ roundId, revision })

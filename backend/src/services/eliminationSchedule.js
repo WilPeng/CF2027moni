@@ -2,7 +2,7 @@ function isValidBallotOutcome(method, outcome) {
   return outcome === undefined || (method === 'ballot' && ['farewell', 'danger'].includes(outcome))
 }
 
-function normalizeEliminationSteps(input, teamCount) {
+function normalizeEliminationSteps(input, teamCount, matchups = []) {
   if (!Array.isArray(input)) return null
   const validQuota = quota => Number.isSafeInteger(quota) && quota >= 1
   const steps = []
@@ -13,11 +13,16 @@ function normalizeEliminationSteps(input, teamCount) {
       steps.push({ kind: 'overall', quota: step.quota })
       continue
     }
-    if (step.kind !== 'teams' || !['slots', 'team_show', 'overall'].includes(step.source) ||
+    if (step.kind !== 'teams' || !['slots', 'team_show', 'overall', 'matchup'].includes(step.source) ||
         !['ballot', 'popularity', 'manual'].includes(step.method) || !Array.isArray(step.positions) ||
-        !step.positions.length || step.positions.some(position =>
-          !Number.isInteger(position) || position < 1 || position > teamCount)) return null
-    steps.push({ kind: 'teams', source: step.source, positions: [...new Set(step.positions)].sort((a, b) => a - b),
+        !step.positions.length) return null
+    const usesMatchup = step.source === 'matchup'
+    const matchNumber = step.matchNumber
+    const positionLimit = usesMatchup
+      ? matchups.find(match => match.matchNumber === matchNumber)?.teamCount ?? 0 : teamCount
+    if (step.positions.some(position => !Number.isInteger(position) || position < 1 || position > positionLimit)) return null
+    steps.push({ kind: 'teams', source: step.source, ...(usesMatchup && { matchNumber }),
+      positions: [...new Set(step.positions)].sort((a, b) => a - b),
       method: step.method, quota: step.quota, ...(step.outcome === 'danger' && { outcome: step.outcome }) })
   }
   return steps
@@ -32,6 +37,24 @@ function rankedTeamGroups(rows, score) {
     groups.get(points).add(row.teamId)
   }
   return [...groups].sort(([left], [right]) => left - right).map(([, teams]) => [...teams])
+}
+
+function matchupTeamSelection(step, result) {
+  const teams = result?.teams ?? []
+  if (!step.positions.length || step.positions.some(position => position < 1 || position > teams.length)) return null
+  const positions = new Set(step.positions)
+  const ranked = rankedTeamGroups(teams, team => team.score).reverse()
+  const fixed = []
+  const ties = []
+  let position = 1
+  for (const teamIds of ranked) {
+    const first = position
+    const quota = teamIds.filter((_, offset) => positions.has(first + offset)).length
+    position += teamIds.length
+    if (quota === teamIds.length) fixed.push(...teamIds)
+    else if (quota) ties.push({ first, last: position - 1, teamIds, quota })
+  }
+  return { fixed, ties }
 }
 
 function stageForRule(stages, rule) {
@@ -51,4 +74,4 @@ function protectStageSurvivors(context, stages, cursor) {
     protectedIds.has(player.playerId) ? { ...player, eligible: false } : player) }
 }
 
-module.exports = { isValidBallotOutcome, normalizeEliminationSteps, rankedTeamGroups, stageForRule, currentRules, protectStageSurvivors }
+module.exports = { isValidBallotOutcome, normalizeEliminationSteps, rankedTeamGroups, matchupTeamSelection, stageForRule, currentRules, protectStageSurvivors }

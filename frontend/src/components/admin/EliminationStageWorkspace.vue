@@ -1,6 +1,6 @@
 <template>
   <section ref="workspaceRoot" class="round-stack">
-    <t-alert v-if="error" theme="error" :message="error" />
+    <t-alert v-if="error || readError" theme="error" :message="error || readError" />
     <t-loading v-if="!plan && loading" text="正在读取淘汰工作区…" />
     <template v-if="plan">
       <RoundSections :model-value="workspace" :sections="workspaceSections" label="舞台与淘汰流程"
@@ -31,7 +31,8 @@
           <ol class="schedule-list">
             <li v-for="(step, index) in schedule.steps" :key="index" :aria-current="index === schedule.cursor ? 'step' : undefined">
               <span>{{ step.kind === 'overall' ? `全场个人喜爱度最低 · ${step.quota} 人` :
-                `${stepSourceLabels[step.source]} ${step.positions.join('、')} · 每团 ${step.quota} 人 · ${methods[step.method]}${step.method === 'ballot' ? ' · ' + outcomeLabel(step.outcome) : ''}` }}</span>
+                `${step.source === 'matchup' ? `第 ${step.matchNumber} 场 PK · 第 ${step.positions.join('、')} 名` :
+                  `${stepSourceLabels[step.source]} ${step.positions.join('、')}`} · 每团 ${step.quota} 人 · ${methods[step.method]}${step.method === 'ballot' ? ' · ' + outcomeLabel(step.outcome) : ''}` }}</span>
               <small v-if="schedule.completed[index]?.skipped">已跳过</small>
               <small v-else-if="schedule.completed[index]">
                 已确认
@@ -47,8 +48,18 @@
           </ol>
           <template v-if="editable && plan.phase === 'arranging' && stepPending">
             <template v-if="!schedule.active">
+              <p v-if="schedule.matchupSelection === null">请先结算对应的 PK 场次，并检查所选名次。</p>
+              <p v-if="schedule.matchupSelection?.fixed.length">按 PK 名次锁定 · {{ selectedTeamNames(schedule.matchupSelection.fixed) }}</p>
+              <fieldset v-for="tie in schedule.matchupSelection?.ties" :key="tie.first" :disabled="busy">
+                <legend>第 {{ tie.first }} 至 {{ tie.last }} 名同分，请裁定 {{ tie.quota }} 团</legend>
+                <label v-for="id in tie.teamIds" :key="id">
+                  <input v-model="matchupSelection" type="checkbox" :value="id"
+                    :disabled="!matchupSelection.includes(id) && selectedInTie(tie.teamIds) >= tie.quota" />
+                  {{ selectedTeamNames([id]) }}
+                </label>
+              </fieldset>
               <div class="rule-actions">
-                <t-button theme="primary" :disabled="busy || stageLive" @click="runStep('beginStep')">开始第 {{ schedule.cursor + 1 }} 步</t-button>
+                <t-button theme="primary" :disabled="busy || stageLive || !matchupStepReady" @click="runStep('beginStep')">开始第 {{ schedule.cursor + 1 }} 步</t-button>
                 <t-popconfirm content="确定跳过此步骤？本步不会产生淘汰名单。" @confirm="runStep('skipStep')">
                   <t-button variant="text" :disabled="busy">跳过本步</t-button>
                 </t-popconfirm>
@@ -129,34 +140,13 @@
             <t-tag v-else-if="rule.method === 'ballot'" variant="light"
               :theme="rule.voteStatus === 'open' ? 'warning' : 'default'">{{ voteStatusLabels[rule.voteStatus] }}</t-tag>
           </div>
-          <div v-if="rule.voteStatus !== 'pending'" class="rule-tally">
-            内投票数 · {{ rule.members.filter(member => member.playerId in rule.counts)
-              .map(member => member.playerName + ' ' + rule.counts[member.playerId] + ' 票').join('、') }}
-          </div>
-          <details v-if="rule.voteStatus !== 'pending'">
-            <summary>查看逐票明细（{{ rule.ballots.length }} 票）</summary>
-            <table class="ballot-detail">
-              <thead><tr><th>投票人</th><th>投给</th><th>来源</th></tr></thead>
-              <tbody>
-                <tr v-for="vote in rule.ballots" :key="vote.voterId">
-                  <td>{{ names(rule, [vote.voterId]) }}</td><td>{{ names(rule, [vote.targetId]) }}</td>
-                  <td>{{ vote.defaulted ? '截止时默认投自己' : '选手提交' }}</td>
-                </tr>
-                <tr v-if="!rule.ballots.length"><td colspan="3">暂未收到投票</td></tr>
-              </tbody>
-            </table>
-          </details>
-          <template v-if="!rule.stageId && editable && plan.phase === 'arranging' && (!schedule || rule.stepIndex === schedule.cursor && !schedule.active?.applying)">
+          <AdminTeamBallot v-if="rule.method === 'ballot' && rule.voteStatus !== 'pending'" :rule="rule"
+            :editable="canEditRule(rule)" :busy="busy" :stage-live="stageLive" :stale="!!readError" @change="change"
+            @open="(selected, expectedResult) => openTeam(rule, selected, expectedResult)" />
+          <template v-if="canEditRule(rule)">
             <div class="rule-actions">
               <t-button v-if="rule.method === 'ballot' && rule.voteStatus === 'pending'" theme="primary" :disabled="busy"
                 data-open-vote @click="change({ action: 'openVote', teamId: rule.teamId, stepIndex: rule.stepIndex })">开启内投</t-button>
-              <template v-if="rule.voteStatus === 'open'">
-                <span>已投 {{ rule.submitted }} / {{ rule.voters.length }} 人，团员可在本轮「舞台与淘汰」投票。</span>
-                <t-popconfirm :content="`截止并计票？未投票的 ${rule.voters.length - rule.submitted} 位团员将默认投给自己。`"
-                  @confirm="change({ action: 'closeVote', teamId: rule.teamId, stepIndex: rule.stepIndex })">
-                  <t-button :disabled="busy">截止并计票</t-button>
-                </t-popconfirm>
-              </template>
               <t-button v-if="!schedule && rule.voteStatus === 'pending'" variant="text" :disabled="busy"
                 @click="editRule(rule)">编辑</t-button>
               <t-popconfirm v-if="!schedule && rule.voteStatus === 'pending'" content="移除这条锁定名额规则？"
@@ -183,7 +173,7 @@
                   @click="change({ action: 'saveOrder', teamId: rule.teamId, stepIndex: rule.stepIndex, order: [] })">恢复默认顺序</t-button>
               </div>
             </details>
-            <template v-if="rule.resolution">
+            <template v-if="rule.method !== 'ballot' && rule.resolution">
               <p v-if="rule.resolution.fixed.length">{{ rule.outcome === 'danger' ? '拟进入危险名单' : '按规则淘汰' }} · {{ names(rule, rule.resolution.fixed) }}</p>
               <fieldset v-if="rule.resolution.missing" :disabled="busy">
                 <legend>{{ rule.method === 'manual' ? '指定淘汰' :
@@ -282,6 +272,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
+import AdminTeamBallot from './AdminTeamBallot.vue'
 import AudienceStageControl from './AudienceStageControl.vue'
 import RoundSections from '../common/RoundSections.vue'
 import { getAudienceReveal, getAudienceVoteRanking } from '../../services/api'
@@ -313,12 +304,14 @@ const rankings = ref<AudienceVoteRankingItem[]>([])
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
+const readError = ref('')
 const metric = ref<EliminationMetric>('selected')
 const method = ref<EliminationMethod>('popularity')
 const ballotOutcome = ref<EliminationBallotOutcome>('farewell')
 const quota = ref(1)
 const editingTeams = ref<string[]>([])
 const overallSelection = ref<string[]>([])
+const matchupSelection = ref<string[]>([])
 const selection = ref<Record<string, string[]>>({})
 const orderDraft = ref<Record<string, string[]>>({})
 const methods = { popularity: '个人喜爱度最低', ballot: '团内投票', manual: '管理员指定' }
@@ -337,6 +330,10 @@ const openBallotCount = computed(() => plan.value?.rules.filter(rule => rule.vot
 const stageLive = computed(() => !!reveal.value?.stage && reveal.value.stage.revealedCount < reveal.value.stage.players.length)
 const schedule = computed(() => plan.value?.schedule)
 const stepPending = computed(() => !!schedule.value && schedule.value.cursor < schedule.value.steps.length)
+const matchupStepReady = computed(() => {
+  const teams = schedule.value?.matchupSelection
+  return teams !== null && (teams?.ties.every(tie => selectedInTie(tie.teamIds) === tie.quota) ?? true)
+})
 const stepReady = computed(() => {
   const current = schedule.value
   if (!current?.active) return false
@@ -360,6 +357,12 @@ const workspaceSections = computed<{ key: Workspace; label: string }[]>(() => [
 let request = 0
 
 const ruleKey = (rule: EliminationRule) => `${rule.stepIndex ?? 'live'}/${rule.teamId}`
+
+function canEditRule(rule: EliminationRule) {
+  const current = schedule.value
+  return !rule.stageId && props.editable && plan.value?.phase === 'arranging' &&
+    (!current || (rule.stepIndex === current.cursor && !current.active?.applying))
+}
 
 function teamLocked(teamId: string) {
   const rule = plan.value?.rules.find(item => item.teamId === teamId)
@@ -389,6 +392,10 @@ function setPlan(value: EliminationPlan) {
     }
   }
   if (schedule.value?.cursor !== value.schedule?.cursor) overallSelection.value = []
+  if (schedule.value?.cursor !== value.schedule?.cursor ||
+      JSON.stringify(schedule.value?.matchupSelection) !== JSON.stringify(value.schedule?.matchupSelection)) {
+    matchupSelection.value = []
+  }
   plan.value = value
   if (previousPhase !== value.phase && value.phase && value.phase !== 'arranging' && (previousPhase || !props.preferRules)) {
     workspace.value = 'results'
@@ -414,10 +421,11 @@ async function refresh() {
   try {
     const [nextPlan, nextReveal] = await Promise.all([getEliminationPlan(props.roundId), getAudienceReveal(props.roundId)])
     if (sequence !== request) return
+    readError.value = ''
     setPlan(nextPlan)
     reveal.value = nextReveal
   } catch (reason) {
-    if (sequence === request) error.value = reason instanceof Error ? reason.message : '读取淘汰工作区失败'
+    if (sequence === request) readError.value = reason instanceof Error ? reason.message : '读取淘汰工作区失败'
   } finally {
     if (sequence === request) loading.value = false
   }
@@ -452,7 +460,7 @@ function chooseBottomTeam() {
 }
 
 function editRule(rule: EliminationRule) {
-  metric.value = rule.metric === 'slots' ? 'selected' : rule.metric
+  metric.value = rule.metric === 'slots' || rule.metric === 'matchup' ? 'selected' : rule.metric
   editingTeams.value = [rule.teamId]
   method.value = rule.method
   ballotOutcome.value = rule.outcome ?? 'farewell'
@@ -481,14 +489,23 @@ function stepNames(ids: string[]) {
   return ids.map(id => schedule.value?.active?.members?.find(member => member.playerId === id)?.playerName ?? id).join('、')
 }
 
-async function runStep(action: 'beginStep' | 'completeStep' | 'skipStep') {
-  if (!schedule.value) return
-  await change({ action, stepIndex: schedule.value.cursor })
+function selectedTeamNames(ids: string[]) {
+  return ids.map(id => plan.value?.teams.find(team => team.teamId === id)?.name ?? id).join('、')
 }
 
-async function openTeam(rule: EliminationRule) {
+function selectedInTie(ids: string[]) {
+  return ids.filter(id => matchupSelection.value.includes(id)).length
+}
+
+async function runStep(action: 'beginStep' | 'completeStep' | 'skipStep') {
+  if (!schedule.value) return
+  const stepIndex = schedule.value.cursor
+  await change(action === 'beginStep' ? { action, stepIndex, selectedTeamIds: matchupSelection.value } : { action, stepIndex })
+}
+
+async function openTeam(rule: EliminationRule, selected = selection.value[ruleKey(rule)] ?? [], expectedBallotResult?: string[]) {
   await openRuleStage({ action: 'open', ruleTeamId: rule.teamId, stepIndex: rule.stepIndex,
-    selected: selection.value[ruleKey(rule)] ?? [] })
+    selected, expectedBallotResult })
 }
 
 async function openOverallStage() {
@@ -525,6 +542,7 @@ watch(() => props.roundId, async roundId => {
   quota.value = 1
   loading.value = true
   error.value = ''
+  readError.value = ''
   await refresh()
   const result = await getAudienceVoteRanking(roundId).catch(() => null)
   if (roundId === props.roundId) rankings.value = result?.rankings ?? []
@@ -534,6 +552,11 @@ watch(bottomTeams, teams => {
 })
 watch(() => props.preferRules, prefer => { if (prefer) void selectWorkspace('rules') })
 useSfRefresh(async () => { if (!busy.value) await refresh() }, /\/(?:audience-vote\/reveal|elimination)(?:\/|\?|$)/)
+watch(openBallotCount, (count, _, onCleanup) => {
+  if (!count) return
+  const timer = window.setInterval(() => { if (!busy.value && !document.hidden) void refresh() }, 12_000)
+  onCleanup(() => window.clearInterval(timer))
+})
 </script>
 
 <style scoped>
@@ -564,10 +587,7 @@ p { margin: 6px 0; }
 .schedule-list li { padding: 5px 7px; }
 .schedule-list li[aria-current='step'] { background: var(--td-brand-color-light); border-radius: 6px; }
 .schedule-list small { display: block; color: var(--ink-muted); }
-.ballot-detail { border-collapse: collapse; width: 100%; text-align: left; }
-.ballot-detail :is(th, td) { padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .rule-card { display: grid; gap: 8px; padding: 14px 0; border-top: 1px solid var(--td-component-stroke); }
-.rule-tally { color: var(--td-text-color-secondary); }
 .team-order { padding-left: 24px; }
 .team-order li span { display: inline-block; min-width: 100px; }
 summary { cursor: pointer; }

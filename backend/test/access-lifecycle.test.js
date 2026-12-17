@@ -1888,15 +1888,35 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   assert.equal((await phase('concurrent')).status, 200)
   const scored = await write('', { revision: plannedRevision, shows: ready }, 'PUT')
   assert.equal(scored.status, 200, scored.json.error)
+  const savePlans = (revision, plans) => write('/pk-plans', { revision, matchupPlans: plans }, 'PUT')
+  const existingPlans = matchupPlans.map((rule, previousIndex) => ({ ...rule, previousIndex }))
+  existingPlans[0] = { ...existingPlans[0], dangerCount: 0 }
+  const editedPlans = existingPlans.map((rule, index) => index === 1 ? { ...rule, dangerCount: 0 } : rule)
+  const added = await savePlans(scored.json.data.revision, [...editedPlans, plan('overall', 3)])
+  assert.equal(added.status, 200, added.json.error)
+  assert.equal(added.json.data.concurrentPkPlansEditable, true)
+  assert.deepEqual(added.json.data.safetyRules.slice(0, -1),
+    scored.json.data.safetyRules.map((rule, index) => index === 3 ? { ...rule, dangerCount: 0 } : rule))
+  assert.deepEqual(added.json.data.shows, scored.json.data.shows)
+  assert.equal((await savePlans(scored.json.data.revision, existingPlans)).status, 409)
+  const setupSteps = steps => authWrite('/admin/round/1/elimination-steps', { steps }, 'PUT')
+  const pkStep = { kind: 'teams', source: 'matchup', matchNumber: 6, positions: [2, 3], method: 'ballot', quota: 1 }
+  assert.equal((await setupSteps([{ ...pkStep, positions: [4] }])).status, 400)
+  assert.deepEqual((await setupSteps([pkStep])).json.data.steps, [pkStep])
+  assert.equal((await savePlans(added.json.data.revision, existingPlans)).status, 409)
+  assert.equal((await setupSteps([])).status, 200)
+  const afterRemoval = await savePlans(added.json.data.revision, existingPlans)
+  assert.equal(afterRemoval.status, 200, afterRemoval.json.error)
+  const scoredRevision = afterRemoval.json.data.revision
   const partialAssignments = [['b', 'a'], ['e', ''], ['d', 'e', 'f'], ['c', 'a'], ['', '']]
   for (const invalid of [['e'], ['e', 'e'], ['unknown', 'e'], ['a', 'b']]) {
-    assert.equal((await assign(scored.json.data.revision, partialAssignments.map((ids, index) => index === 1 ? invalid : ids))).status, 400)
+    assert.equal((await assign(scoredRevision, partialAssignments.map((ids, index) => index === 1 ? invalid : ids))).status, 400)
   }
-  assert.equal((await assign(scored.json.data.revision, partialAssignments.slice(1))).status, 400)
-  const assigned = await assign(scored.json.data.revision, partialAssignments)
+  assert.equal((await assign(scoredRevision, partialAssignments.slice(1))).status, 400)
+  const assigned = await assign(scoredRevision, partialAssignments)
   assert.equal(assigned.status, 200, assigned.json.error)
   assert.equal(assigned.json.data.matchupsEditable, true)
-  assert.equal((await assign(scored.json.data.revision, partialAssignments)).status, 409)
+  assert.equal((await assign(scoredRevision, partialAssignments)).status, 409)
   assert.equal((await phase('performance')).status, 200)
   const incomplete = await write('/settle-show', { revision: assigned.json.data.revision, kind: 'team_show' })
   assert.equal(incomplete.status, 409)
@@ -2032,6 +2052,58 @@ test('multi-team PKs settle and reveal with their selected score sources', async
     round: 1, challengerId: status.queue[0].playerId, opponentIds: ['teammate'], attribute: 'vocal'
   })).status, 200)
   assert.equal(data.EliminationPk.length, 0)
+})
+
+test('PK elimination steps lock a ballot for each selected rank and resolve tied ranks', async t => {
+  for (const positions of [[2, 3], [3]]) {
+    await t.test(`select ranks ${positions.join(' and ')}`, async t => {
+      resetFixtures()
+      const roundId = 'pk-elimination-round'
+      const teams = [
+        { teamId: 'a', teamName: '甲团', score: 100, outcome: 'safe' },
+        { teamId: 'b', teamName: '乙团', score: 90, outcome: 'danger' },
+        { teamId: 'c', teamName: '丙团', score: 90, outcome: 'danger' }
+      ]
+      const rankings = teams.map(({ teamId, teamName }, index) => {
+        const playerId = index === 2 ? 'player' : 'player-' + teamId
+        if (index !== 2) data.User.push({ id: playerId, name: playerId, role: 'player' })
+        data.RoundTeam.push({ roundId, id: teamId, name: teamName, index: index + 1 })
+        data.RoundTeamMember.push({ roundId, teamId, playerId })
+        return { teamId, teamName, playerId, playerName: playerId, votes: 10 }
+      })
+      data.Season.push({ id: 'season', currentRound: 1, totalRounds: 1, currentStage: 'elimination' })
+      data.Round.push({ id: roundId, seasonId: 'season', index: 1, teamCount: 3 })
+      data.RoundShowFormat.push({ _id: roundId, roundId, published: true,
+        safetyRules: [{ source: 'matchup', compareBy: 'team_show', teamIds: ['a', 'b', 'c'], safeCount: 1, dangerCount: 2 }],
+        result: { shows: [{ kind: 'team_show', matchupResults: [{ matchNumber: 1, source: 'team_show', teams }] }] }
+      })
+      data.AudienceVoteSession.push({ id: 'audience-session', roundId, reveal: { rankings } })
+      const request = launch(t)
+      const admin = await login(request, 'fixture-admin')
+      const player = await login(request, 'fixture-player')
+      const planPath = '/audience-vote/reveal/elimination'
+      const action = (action, fields = {}) => request(planPath, { token: admin, method: 'POST', body: { roundId, action, ...fields } })
+      const step = { kind: 'teams', source: 'matchup', matchNumber: 1, positions, method: 'ballot', quota: 1, outcome: 'danger' }
+      const configured = await request('/admin/round/1/elimination-steps', { token: admin, method: 'PUT', body: { steps: [step] } })
+      assert.equal(configured.status, 200, configured.json.error)
+      const started = await action('start')
+      assert.equal(started.status, 200, started.json.error)
+      const bothTeams = positions.length === 2
+      assert.deepEqual(started.json.data.schedule.matchupSelection, bothTeams ? { fixed: ['b', 'c'], ties: [] }
+        : { fixed: [], ties: [{ first: 2, last: 3, teamIds: ['b', 'c'], quota: 1 }] })
+      if (!bothTeams) {
+        assert.equal((await action('beginStep', { stepIndex: 0 })).status, 409)
+        assert.equal((await action('beginStep', { stepIndex: 0, selectedTeamIds: ['a'] })).status, 409)
+      }
+      const stepStart = await action('beginStep', { stepIndex: 0, selectedTeamIds: bothTeams ? [] : ['c'] })
+      assert.equal(stepStart.status, 200, stepStart.json.error)
+      assert.deepEqual(stepStart.json.data.rules.map(({ teamId, quota }) => [teamId, quota]), bothTeams ? [['b', 1], ['c', 1]] : [['c', 1]])
+      const opened = await action('openVote', { stepIndex: 0, teamId: 'c' })
+      assert.equal(opened.status, 200, opened.json.error)
+      const ballot = await request(planPath + '?roundId=' + roundId, { token: player })
+      assert.deepEqual(ballot.json.data.ballots.map(({ teamId, status, outcome }) => [teamId, status, outcome]), [['c', 'open', 'danger']])
+    })
+  }
 })
 
 test('a restarted multi-show round can save new team rating rules and uses them on its next settlement', async t => {

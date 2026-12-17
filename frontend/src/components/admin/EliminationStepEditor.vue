@@ -29,10 +29,19 @@
               </label>
               <template v-if="row.step.kind === 'teams'">
                 <label>选择队伍方式
-                  <select v-model="row.step.source">
+                  <select v-model="row.step.source" @change="changeSource(row.step)">
                     <option value="slots">按队伍编号</option>
                     <option value="team_show">按团秀倒数分档</option>
                     <option value="overall">按公演总分倒数分档</option>
+                    <option value="matchup">按 PK 场次名次</option>
+                  </select>
+                </label>
+                <label v-if="row.step.source === 'matchup'">PK 场次
+                  <select v-model="row.step.matchNumber" @change="row.step.positions = []">
+                    <option :value="undefined" disabled>选择场次</option>
+                    <option v-for="match in config.matchups" :key="match.matchNumber" :value="match.matchNumber">
+                      第 {{ match.matchNumber }} 场 · {{ matchupSourceLabel(match.compareBy) }} · {{ match.teamCount }} 团
+                    </option>
                   </select>
                 </label>
                 <label>团内评定方式
@@ -52,11 +61,15 @@
               </template>
             </div>
             <template v-if="row.step.kind === 'teams'">
-              <p v-if="row.step.source !== 'slots'">同分队伍归入同一档。选中一档会锁定该档每个团的名额。</p>
+              <p v-if="row.step.source === 'matchup' && config.matchups.length">按本场成绩从高到低选名次。每个入选团各锁定所设名额，同分跨过所选名次时在执行步骤中裁定。</p>
+              <p v-else-if="row.step.source === 'matchup'">
+                请先<router-link :to="{ name: 'AdminRoundPreparation', params: { round }, query: { tab: 'format' }, hash: '#pk-safety-plan' }">保存 PK 场次</router-link>。
+              </p>
+              <p v-else-if="row.step.source !== 'slots'">同分队伍归入同一档。选中一档会锁定该档每个团的名额。</p>
               <div class="step-options" aria-label="适用队伍">
-                <label v-for="position in config.teamCount" :key="position">
+                <label v-for="position in positionCount(row.step)" :key="position">
                   <input v-model="row.step.positions" type="checkbox" :value="position" />
-                  {{ row.step.source === 'slots' ? teamLabel(position) : `倒数第 ${position} 档` }}
+                  {{ row.step.source === 'slots' ? teamLabel(position) : row.step.source === 'matchup' ? `第 ${position} 名` : `倒数第 ${position} 档` }}
                 </label>
               </div>
             </template>
@@ -79,6 +92,7 @@ import { computed, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { getEliminationPreparation, saveEliminationPreparation } from '../../services/audienceStageService'
 import type { EliminationPreparation, EliminationStep } from '../../types/elimination'
+import { matchupSourceLabel } from '../../types/showFormat'
 
 const props = defineProps<{ round: number }>()
 const config = ref<EliminationPreparation | null>(null)
@@ -87,15 +101,29 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 let key = 0
+type TeamStep = Extract<EliminationStep, { kind: 'teams' }>
 const steps = computed(() => draft.value.map(({ step }) => {
   if (step.kind === 'overall') return step
-  const { outcome, ...teamStep } = step
-  return { ...teamStep, positions: [...teamStep.positions].sort((a, b) => a - b),
-    ...(teamStep.method === 'ballot' && outcome === 'danger' && { outcome }) }
+  const { kind, source, matchNumber, positions, method, quota, outcome } = step
+  return { kind, source, ...(source === 'matchup' && { matchNumber }),
+    positions: [...positions].sort((a, b) => a - b), method, quota,
+    ...(method === 'ballot' && outcome === 'danger' && { outcome }) }
 }))
 const canSave = computed(() => config.value?.editable && JSON.stringify(steps.value) !== JSON.stringify(config.value.steps) &&
   steps.value.every(step => Number.isSafeInteger(step.quota) && step.quota >= 1 &&
-    (step.kind === 'overall' || step.positions.length && step.positions.every(position => position <= (config.value?.teamCount ?? 0)))))
+    (step.kind === 'overall' || step.positions.length && step.positions.every(position => position <= positionCount(step)))))
+
+function positionCount(step: TeamStep) {
+  if (step.source === 'matchup') {
+    return config.value?.matchups.find(match => match.matchNumber === step.matchNumber)?.teamCount ?? 0
+  }
+  return config.value?.teamCount ?? 0
+}
+
+function changeSource(step: TeamStep) {
+  step.positions = []
+  step.matchNumber = step.source === 'matchup' ? config.value?.matchups[0]?.matchNumber : undefined
+}
 
 function apply(value: EliminationPreparation) {
   config.value = value

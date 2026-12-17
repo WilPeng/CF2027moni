@@ -311,7 +311,7 @@ router.post('/reveal/stage', auth, requireAdmin, async (req, res) => {
         const context = plan && protectStageSurvivors(await loadPlanContext(round, rankings, format), stages, schedule?.cursor)
         const roster = stageRoster(plan ? context.players : rankings)
         const players = overallStep ? overallStagePlayers(plan, context, req.body.selected) : ruleTeamId
-          ? lockedStagePlayers(plan, context, ruleTeamId, req.body.selected)
+          ? lockedStagePlayers(plan, context, ruleTeamId, req.body.selected, req.body.expectedBallotResult)
           : stageSnapshot(req.body, roster)
         if (!players) return fail(400, '请选择本轮参加揭晓的选手，并设置结果')
         if (title !== undefined && (typeof title !== 'string' || title.trim().length > 80)) {

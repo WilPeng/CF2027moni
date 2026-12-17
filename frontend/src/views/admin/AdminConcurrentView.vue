@@ -4,6 +4,8 @@
       <div class="round-toolbar"><router-link class="round-inline-link" :to="{ name: 'AdminRoundSongDifficulty', params: { round: roundIndex } }">公演难度校准</router-link>
         <router-link class="round-inline-link" :to="{ name: 'AdminRoundTeam', params: { round: roundIndex }, query: { tab: 'lineup' } }">额外秀排人</router-link>
         <router-link class="round-inline-link" :to="{ name: 'AdminRoundShowLineup', params: { round: roundIndex }, query: { grouping: status?.groupingMode } }">额外秀选歌</router-link>
+        <router-link class="round-inline-link" :to="{ name: 'AdminRoundPreparation', params: { round: roundIndex }, query: { tab: 'format' }, hash: '#pk-safety-plan' }">PK 场次</router-link>
+        <router-link class="round-inline-link" :to="{ name: 'AdminRoundPreparation', params: { round: roundIndex }, query: { tab: 'elimination' } }">淘汰步骤</router-link>
         <router-link class="round-inline-link" :to="{ name: 'AdminRoundPerformance', params: { round: roundIndex }, query: { tab: 'format' } }">公演结算与揭晓</router-link>
         <router-link class="round-inline-link" :to="{ name: 'AdminRoundPerformance', params: { round: roundIndex }, query: { tab: 'rehearsal-films' } }">赛前小片与舞台图片</router-link>
         <t-button variant="outline" :loading="loading" :disabled="!!toggling || stageChanging" @click="loadData">刷新进度</t-button>

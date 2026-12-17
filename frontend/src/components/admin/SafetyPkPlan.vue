@@ -17,12 +17,15 @@
     </div>
     <p v-else class="pk-empty">本轮没有预设 PK 场次。<template v-if="editable && !sources.length">开启竞演环节后可添加。</template></p>
 
-    <fieldset v-for="(plan, index) in plans" :key="index" class="pk-plan-row" :disabled="!editable || busy">
+    <fieldset v-for="(plan, index) in plans" :key="index" class="pk-plan-row"
+      :disabled="!editable || busy || lockedSources.includes(plan.compareBy)">
       <legend>第 {{ index + 1 }} 场</legend>
       <div class="pk-fields">
         <label>比较依据
           <select :value="plan.compareBy" @change="setSource(index, $event)">
-            <option v-if="!sources.includes(plan.compareBy)" :value="plan.compareBy" disabled>{{ matchupSourceLabel(plan.compareBy) }}（已关闭）</option>
+            <option v-if="!sources.includes(plan.compareBy)" :value="plan.compareBy" disabled>
+              {{ matchupSourceLabel(plan.compareBy) }}（{{ lockedSources.includes(plan.compareBy) ? '已结算' : '已关闭' }}）
+            </option>
             <option v-for="source in sources" :key="source" :value="source">{{ matchupSourceLabel(source) }}</option>
           </select>
         </label>
@@ -36,14 +39,15 @@
           <input type="number" min="0" max="200" step="1" :value="plan.dangerCount" @input="setNumber(index, 'dangerCount', $event)" />
         </label>
         <t-button v-if="editable" variant="text" theme="danger" :aria-label="'移除第 ' + (index + 1) + ' 场 PK'"
+          :disabled="plans.slice(index).some(row => lockedSources.includes(row.compareBy))"
           @click="plans = plans.filter((_, position) => position !== index)">移除</t-button>
       </div>
       <p v-if="unallocated(plan) > 0" class="round-inline-note">另有 {{ unallocated(plan) }} 团不划分安全或危险。</p>
     </fieldset>
 
     <p v-if="error" class="pk-error" role="alert">{{ error }}</p>
-    <footer v-if="plans.length" class="pk-plan-footer round-toolbar">
-      <p class="round-inline-note">由高分向下分安全名额，低分向上分危险名额。同分跨过名额线的团显示待定。</p>
+    <footer class="pk-plan-footer round-toolbar">
+      <p v-if="plans.length" class="round-inline-note">由高分向下分安全名额，低分向上分危险名额。同分跨过名额线的团显示待定。</p>
       <slot />
     </footer>
   </section>
@@ -53,7 +57,7 @@
 import { matchupSourceLabel } from '../../types/showFormat'
 import type { MatchupPlan, SafetySource } from '../../types/showFormat'
 
-const props = defineProps<{ sources: SafetySource[]; editable: boolean; busy: boolean; error?: string }>()
+const props = defineProps<{ sources: SafetySource[]; lockedSources: SafetySource[]; editable: boolean; busy: boolean; error?: string }>()
 const plans = defineModel<MatchupPlan[]>({ required: true })
 type PlanNumber = 'teamCount' | 'safeCount' | 'dangerCount'
 
