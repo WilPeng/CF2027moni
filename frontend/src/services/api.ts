@@ -1898,9 +1898,21 @@ export async function getMyRatingInfo(roundId?: string | number): Promise<any> {
 }
 
 // ===== 3.3 管理员查看全部选手掷骰情况 / 代理掷骰 =====
-export async function getRatingOverview(roundId?: string | number): Promise<{ roundId: any; list: any[] }> {
+export interface PlayerRatingOverviewRow {
+  playerId: string
+  playerName: string
+  teamName: string
+  songName: string
+  hasTeam: boolean
+  hasSong: boolean
+  required: boolean
+  rating: string | null
+  ratingRoll: number | null
+}
+
+export async function getRatingOverview(roundId?: string | number) {
   const qs = roundId !== undefined ? `?roundId=${encodeURIComponent(String(roundId))}` : ''
-  return doRequest<any>(`/performance/ratings${qs}`)
+  return doRequest<{ roundId: string; list: PlayerRatingOverviewRow[] }>(`/performance/ratings${qs}`)
 }
 export async function adminRollRating(playerId: string, roundId?: string | number, onlyPending?: boolean): Promise<any> {
   return doRequest<any>('/performance/roll-rating-admin', { method: 'POST', body: JSON.stringify({ playerId, roundId, onlyPending }) })

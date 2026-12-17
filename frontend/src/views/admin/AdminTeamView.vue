@@ -5,7 +5,7 @@
         :to="{ name: 'AdminRoundPerformance', params: { round: roundFromRoute || seasonStore.currentRoundNumber }, query: { tab: 'rehearsal-films' } }">赛前小片与舞台图片</router-link>
     </header>
     <!-- 顶部统计卡片 -->
-    <dl v-if="teamView !== 'recruitment'" class="round-metrics team-overview-strip">
+    <dl v-if="teamView !== 'recruitment' && teamView !== 'ratings'" class="round-metrics team-overview-strip">
       <div><dt>队伍数</dt><dd>{{ teamStore.teams.length }}</dd></div>
       <div><dt>已分配</dt><dd>{{ assignedCount }}</dd></div>
       <div><dt>未分配</dt><dd>{{ unassignedCount }}</dd></div>
@@ -228,6 +228,7 @@
       </div>
       <t-empty v-else :description="teamStore.loading ? '正在读取队伍' : '暂无队伍'" />
     </section>
+    <AdminPerformanceDice v-else-if="teamView === 'ratings' && currentRoundId" :key="currentRoundId" :round-id="currentRoundId" />
     <AdminTeamChat v-else-if="teamView === 'chat' && currentRoundId" :key="currentRoundId" :round-id="currentRoundId" />
     <AdminSafetyPk v-else-if="teamView === 'team-pk' && currentRoundId" :key="currentRoundId"
       :round-id="currentRoundId" :round-number="roundFromRoute || seasonStore.currentRoundNumber" />
@@ -449,6 +450,7 @@ import UserAvatar from '../../components/common/UserAvatar.vue'
 import RoundSections from '../../components/common/RoundSections.vue'
 import ShowLineupPanel from '../../components/common/ShowLineupPanel.vue'
 import StagePhotoDialog from '../../components/admin/StagePhotoDialog.vue'
+import AdminPerformanceDice from '../../components/admin/AdminPerformanceDice.vue'
 import AdminSafetyPk from '../../components/admin/AdminSafetyPk.vue'
 import AdminTeamChat from '../../components/admin/AdminTeamChat.vue'
 import PreviousLineupDialog from '../../components/admin/PreviousLineupDialog.vue'
@@ -696,6 +698,7 @@ const teamPage = ref(1)
 const teamManagementSections = [
   { key: 'manage', label: '队伍管理' },
   { key: 'rosters', label: '全团名单' },
+  { key: 'ratings', label: '公演骰子' },
   { key: 'lineup', label: '额外秀排人' },
   { key: 'team-pk', label: 'PK 对阵' },
   { key: 'chat', label: '队内聊天室' }
@@ -706,10 +709,10 @@ const teamViews = computed<{ key: TeamView; label: string }[]>(() => isRecruitme
   : [...teamManagementSections])
 const teamView = ref<TeamView>('manage')
 watch(() => route.query.tab, tab => {
-  if (tab === 'lineup' || tab === 'team-pk' || tab === 'chat') teamView.value = tab
+  if (tab === 'lineup' || tab === 'team-pk' || tab === 'chat' || tab === 'ratings') teamView.value = tab
 }, { immediate: true })
 watch(groupingMode, mode => {
-  if (isRecruitmentMode(mode) && !route.query.tab) teamView.value = 'recruitment'
+  if (isRecruitmentMode(mode) && !route.query.tab && teamView.value === 'manage') teamView.value = 'recruitment'
   else if (!isRecruitmentMode(mode) && teamView.value === 'recruitment') teamView.value = 'manage'
 })
 const teamPageSize = 8
