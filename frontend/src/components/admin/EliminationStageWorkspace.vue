@@ -142,7 +142,7 @@
           </div>
           <AdminTeamBallot v-if="rule.method === 'ballot' && rule.voteStatus !== 'pending'" :rule="rule"
             :editable="canEditRule(rule)" :busy="busy" :stage-live="stageLive" :stale="!!readError" @change="change"
-            @open="(selected, expectedResult) => openTeam(rule, selected, expectedResult)" />
+            @open="(selected, expectedResult, expectedOutcome) => openTeam(rule, selected, expectedResult, expectedOutcome)" />
           <template v-if="canEditRule(rule)">
             <div class="rule-actions">
               <t-button v-if="rule.method === 'ballot' && rule.voteStatus === 'pending'" theme="primary" :disabled="busy"
@@ -565,9 +565,10 @@ async function runStep(action: 'beginStep' | 'completeStep' | 'skipStep') {
   await change(action === 'beginStep' ? { action, stepIndex, selectedTeamIds: matchupSelection.value } : { action, stepIndex })
 }
 
-async function openTeam(rule: EliminationRule, selected = selection.value[ruleKey(rule)] ?? [], expectedBallotResult?: string[]) {
+async function openTeam(rule: EliminationRule, selected = selection.value[ruleKey(rule)] ?? [],
+  expectedBallotResult?: string[], expectedBallotOutcome?: EliminationBallotOutcome) {
   await openRuleStage({ action: 'open', ruleTeamId: rule.teamId, stepIndex: rule.stepIndex,
-    selected, expectedBallotResult })
+    selected, expectedBallotResult, expectedBallotOutcome })
 }
 
 async function openOverallStage() {

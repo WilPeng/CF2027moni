@@ -77,7 +77,11 @@ config.getCollection = name => ({
   async updateOne(query, update, options = {}) {
     const row = data[name].find(existing => matches(existing, query))
     if (row) {
-      Object.assign(row, update.$set)
+      for (const [key, value] of Object.entries(update.$set || {})) {
+        const path = key.split('.')
+        const parent = path.slice(0, -1).reduce((item, part) => item[part] ??= {}, row)
+        parent[path.at(-1)] = value
+      }
       for (const key of Object.keys(update.$unset || {})) delete row[key]
       for (const [key, value] of Object.entries(update.$push || {})) row[key] = [...(row[key] ?? []), value]
       for (const [key, value] of Object.entries(update.$inc || {})) row[key] = (row[key] ?? 0) + value
@@ -2140,13 +2144,13 @@ test('PK elimination steps lock a ballot for each selected rank and resolve tied
         safetyRules: [{ source: 'matchup', compareBy: 'team_show', teamIds: ['a', 'b', 'c'], safeCount: 1, dangerCount: 2 }],
         result: { shows: [{ kind: 'team_show', matchupResults: [{ matchNumber: 1, source: 'team_show', teams }] }] }
       })
-      data.AudienceVoteSession.push({ id: 'audience-session', roundId, reveal: { rankings } })
+      data.AudienceVoteSession.push({ id: 'audience-session', roundId, reveal: { rankings, cells: {}, groups: [] } })
       const request = launch(t)
       const admin = await login(request, 'fixture-admin')
       const player = await login(request, 'fixture-player')
       const planPath = '/audience-vote/reveal/elimination'
       const action = (action, fields = {}) => request(planPath, { token: admin, method: 'POST', body: { roundId, action, ...fields } })
-      const step = { kind: 'teams', source: 'matchup', matchNumber: 1, positions, method: 'ballot', quota: 1, outcome: 'danger' }
+      const step = { kind: 'teams', source: 'matchup', matchNumber: 1, positions, method: 'ballot', quota: 1 }
       const configured = await request('/admin/round/1/elimination-steps', { token: admin, method: 'PUT', body: { steps: [step] } })
       assert.equal(configured.status, 200, configured.json.error)
       const started = await action('start')
@@ -2161,10 +2165,40 @@ test('PK elimination steps lock a ballot for each selected rank and resolve tied
       const stepStart = await action('beginStep', { stepIndex: 0, selectedTeamIds: bothTeams ? [] : ['c'] })
       assert.equal(stepStart.status, 200, stepStart.json.error)
       assert.deepEqual(stepStart.json.data.rules.map(({ teamId, quota }) => [teamId, quota]), bothTeams ? [['b', 1], ['c', 1]] : [['c', 1]])
-      const opened = await action('openVote', { stepIndex: 0, teamId: 'c' })
+      const group = { stepIndex: 0, teamId: 'c' }
+      assert.equal((await action('setBallotOutcome', { ...group, outcome: 'danger' })).status, 409)
+      const opened = await action('openVote', group)
       assert.equal(opened.status, 200, opened.json.error)
-      const ballot = await request(planPath + '?roundId=' + roundId, { token: player })
-      assert.deepEqual(ballot.json.data.ballots.map(({ teamId, status, outcome }) => [teamId, status, outcome]), [['c', 'open', 'danger']])
+      const playerAction = (action, fields) => request(planPath, { token: player, method: 'POST', body: { roundId, action, ...group, ...fields } })
+      const playerBallot = async () => (await request(planPath + '?roundId=' + roundId, { token: player })).json.data.ballots[0]
+      assert.equal((await playerBallot()).outcome, 'farewell')
+      assert.equal((await playerAction('vote', { targetId: 'player' })).status, 200)
+      assert.equal((await playerAction('setBallotOutcome', { outcome: 'danger' })).status, 403)
+      const updateOutcome = outcome => action('setBallotOutcome', { ...group, outcome })
+      assert.equal((await updateOutcome('safe')).status, 409)
+      assert.equal((await updateOutcome('danger')).status, 200)
+      assert.equal((await playerBallot()).outcome, 'danger')
+      assert.equal((await playerBallot()).myVote, 'player')
+      assert.equal((await action('closeVote', group)).status, 200)
+      assert.equal((await action('setBallotOverride', { ...group, playerIds: ['player'] })).status, 200)
+      assert.equal((await updateOutcome('farewell')).status, 200)
+      const updated = await updateOutcome('danger')
+      assert.equal(updated.status, 200, updated.json.error)
+      const rule = updated.json.data.rules.find(item => item.teamId === group.teamId)
+      assert.equal(rule.voteStatus, 'closed')
+      assert.equal(rule.outcome, 'danger')
+      assert.deepEqual(rule.ballots, [{ voterId: 'player', targetId: 'player' }])
+      assert.deepEqual(rule.ballotOverride, ['player'])
+
+      const openStage = expectedBallotOutcome => request('/audience-vote/reveal/stage', {
+        token: admin, method: 'POST', body: { roundId, action: 'open', stageId: 'stage-1', ruleTeamId: group.teamId,
+          stepIndex: group.stepIndex, expectedBallotResult: ['player'], expectedBallotOutcome }
+      })
+      assert.equal((await openStage('farewell')).status, 409)
+      const stage = await openStage('danger')
+      assert.equal(stage.status, 200, stage.json.error)
+      assert.deepEqual(stage.json.data.stage.players.map(({ playerId, outcome }) => [playerId, outcome]), [['player', 'danger']])
+      assert.equal((await updateOutcome('farewell')).status, 409)
     })
   }
 })

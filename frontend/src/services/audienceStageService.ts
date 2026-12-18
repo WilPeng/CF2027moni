@@ -1,5 +1,5 @@
 import { doRequest } from './api'
-import type { EliminationPlan, EliminationPlanAction, EliminationPreparation, EliminationStep, PlayerEliminationPlan } from '../types/elimination'
+import type { EliminationBallotOutcome, EliminationPlan, EliminationPlanAction, EliminationPreparation, EliminationStep, PlayerEliminationPlan } from '../types/elimination'
 import type {
   AudienceRevealState, AudienceStageCandidate, AudienceStageEntry, AudienceStageTheme
 } from '../types/performance'
@@ -26,7 +26,7 @@ export function saveAudienceStageTheme(roundId: string, theme: AudienceStageThem
 
 export function runAudienceStage(roundId: string, stageId: string, operation:
   | { action: 'open'; title: string; players: AudienceStageEntry[] }
-  | { action: 'open'; ruleTeamId: string; selected: string[]; stepIndex?: number; expectedBallotResult?: string[] }
+  | { action: 'open'; ruleTeamId: string; selected: string[]; stepIndex?: number; expectedBallotResult?: string[]; expectedBallotOutcome?: EliminationBallotOutcome }
   | { action: 'open'; overallStep: true; selected: string[]; stepIndex: number }
   | { action: 'configure'; players: AudienceStageEntry[] }
   | { action: 'next'; index: number; players?: AudienceStageEntry[] }

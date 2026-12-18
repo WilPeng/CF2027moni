@@ -208,9 +208,13 @@ function validBallotSelection(rule, context, ids) {
     ids.every(id => rule.candidates.includes(id) && context.players.some(player => player.playerId === id && player.eligible))
 }
 
-function lockedStagePlayers(plan, context, teamId, selected, expectedBallotResult) {
+function lockedStagePlayers(plan, context, teamId, { selected, expectedBallotResult, expectedBallotOutcome }) {
   const rule = currentRules(plan).find(item => item.teamId === teamId)
   requirePlan(rule, '请先为该团保存锁定淘汰规则')
+  const outcome = rule.outcome ?? 'farewell'
+  if (rule.method === 'ballot' && expectedBallotOutcome !== undefined) {
+    requirePlan(expectedBallotOutcome === outcome, '内投结果类型已变更，请核对后再安排上台')
+  }
   let selectedIds
   if (rule.method === 'ballot' && rule.ballotOverride?.length) {
     requirePlan(rule.voteStatus === 'closed' && validBallotSelection(rule, context, rule.ballotOverride),
@@ -229,7 +233,6 @@ function lockedStagePlayers(plan, context, teamId, selected, expectedBallotResul
   requirePlan(rule.members.every(member => context.players.some(player => player.playerId === member.playerId)) &&
     [...selectedIds].every(id => context.players.some(player => player.playerId === id && player.eligible)),
   '团员状态或安全资格已变更，请更新赛制规则')
-  const outcome = rule.outcome ?? 'farewell'
   const cast = rule.members.map(member => ({ ...member, outcome: selectedIds.has(member.playerId) ? outcome : 'safe' }))
   if (rule.order?.length) {
     const position = new Map(rule.order.map((id, index) => [id, index]))
@@ -463,6 +466,12 @@ async function updatePlan(round, session, context, actor, body, progress) {
   if (action === 'openVote') {
     requirePlan(rule.voteStatus !== 'closed', '本团内投已结束')
     return saveRule({ ...rule, voters: ballotVoters(rule), voteStatus: 'open' })
+  }
+  if (action === 'setBallotOutcome') {
+    const { outcome } = body
+    requirePlan(rule.voteStatus === 'open' || rule.voteStatus === 'closed', '请先开启团内投票')
+    requirePlan(outcome !== undefined && isValidBallotOutcome(rule.method, outcome), '内投结果须为直接淘汰或进入危险名单')
+    return saveRule({ ...rule, outcome })
   }
   if (action === 'reopenVote' || action === 'setBallotOverride') {
     requirePlan(actor.role === 'admin', '仅管理员可处理内投结果')

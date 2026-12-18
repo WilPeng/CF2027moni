@@ -193,6 +193,7 @@ export type EliminationPlanAction =
   | { action: 'beginStep'; stepIndex: number; selectedTeamIds?: string[] }
   | { action: 'completeStep' | 'skipStep'; stepIndex: number }
   | { action: 'saveOrder'; teamId: string; stepIndex?: number; order: string[] }
+  | { action: 'setBallotOutcome'; teamId: string; stepIndex?: number; outcome: EliminationBallotOutcome }
   | { action: 'setBallotOverride'; teamId: string; stepIndex?: number; playerIds: string[] }
   | { action: 'removeRule' | 'openVote' | 'closeVote' | 'reopenVote'; teamId: string; stepIndex?: number }
 

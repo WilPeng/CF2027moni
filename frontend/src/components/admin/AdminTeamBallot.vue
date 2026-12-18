@@ -13,16 +13,22 @@
         <p v-if="isOpen">{{ outstanding ? `还有 ${outstanding} 人未投` : '全员已投' }} · 截止前可改票</p>
         <p v-else>共计 {{ rule.ballots.length }} 票<template v-if="defaults"> · {{ defaults }} 票由系统补投</template></p>
       </div>
-      <t-popconfirm v-if="editable && isOpen"
-        :content="outstanding ? `截止并计票？未投票的 ${outstanding} 位团员将默认投给自己。` : '截止并计票？截止后选手的当前选票将锁定。'"
-        @confirm="emit('change', { ...target, action: 'closeVote' })">
-        <t-button theme="primary" :disabled="busy">截止并计票</t-button>
-      </t-popconfirm>
-      <t-popconfirm v-else-if="editable"
-        :content="hasOverride ? '重新开放后，选手可改票。系统补票和已保存的管理员名单会清除。' : '重新开放后，选手可改票。系统补票会清除。'"
-        @confirm="emit('change', { ...target, action: 'reopenVote' })">
-        <t-button variant="outline" :disabled="busy">重新开放投票</t-button>
-      </t-popconfirm>
+      <div v-if="editable" class="decision-actions">
+        <t-popconfirm :key="ballotOutcome" :content="`将「${rule.teamName}」的内投结果改为${nextOutcomeLabel}？已投选票和已保存的名单会保留。`"
+          @confirm="emit('change', { ...target, action: 'setBallotOutcome', outcome: nextOutcome })">
+          <t-button variant="outline" :disabled="busy || stale">改为{{ nextOutcomeLabel }}</t-button>
+        </t-popconfirm>
+        <t-popconfirm v-if="isOpen"
+          :content="outstanding ? `截止并计票？未投票的 ${outstanding} 位团员将默认投给自己。` : '截止并计票？截止后选手的当前选票将锁定。'"
+          @confirm="emit('change', { ...target, action: 'closeVote' })">
+          <t-button theme="primary" :disabled="busy">截止并计票</t-button>
+        </t-popconfirm>
+        <t-popconfirm v-else
+          :content="hasOverride ? '重新开放后，选手可改票。系统补票和已保存的管理员名单会清除。' : '重新开放后，选手可改票。系统补票会清除。'"
+          @confirm="emit('change', { ...target, action: 'reopenVote' })">
+          <t-button variant="outline" :disabled="busy">重新开放投票</t-button>
+        </t-popconfirm>
+      </div>
     </header>
 
     <div class="ballot-columns">
@@ -124,8 +130,8 @@
               </t-button>
               <t-button v-if="hasOverride" variant="text" :disabled="busy"
                 @click="emit('change', { ...target, action: 'setBallotOverride', playerIds: [] })">恢复计票建议</t-button>
-              <t-popconfirm :content="`确认整团上台？${outcome}名单为${memberNames(finalIds)}。开台后名单将锁定。`"
-                @confirm="emit('open', hasOverride ? [] : [...tieChoice], [...finalIds])">
+              <t-popconfirm :key="ballotOutcome" :content="`确认整团上台？${outcome}名单为${memberNames(finalIds)}。开台后名单将锁定。`"
+                @confirm="emit('open', hasOverride ? [] : [...tieChoice], [...finalIds], ballotOutcome)">
                 <t-button theme="primary" :disabled="busy || stageLive || finalIds.length !== rule.quota">确认名单并上台</t-button>
               </t-popconfirm>
             </div>
@@ -139,13 +145,19 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { EliminationPlanAction, EliminationRule } from '../../types/elimination'
+import type { EliminationBallotOutcome, EliminationPlanAction, EliminationRule } from '../../types/elimination'
 
 const props = defineProps<{ rule: EliminationRule; editable: boolean; busy: boolean; stageLive: boolean; stale: boolean }>()
-const emit = defineEmits<{ change: [action: EliminationPlanAction]; open: [selected: string[], expectedResult: string[]] }>()
+const emit = defineEmits<{
+  change: [action: EliminationPlanAction]
+  open: [selected: string[], expectedResult: string[], expectedOutcome: EliminationBallotOutcome]
+}>()
 const target = computed(() => ({ teamId: props.rule.teamId, stepIndex: props.rule.stepIndex }))
 const isOpen = computed(() => props.rule.voteStatus === 'open')
-const outcome = computed(() => props.rule.outcome === 'danger' ? '危险' : '淘汰')
+const ballotOutcome = computed(() => props.rule.outcome ?? 'farewell')
+const outcome = computed(() => ballotOutcome.value === 'danger' ? '危险' : '淘汰')
+const nextOutcome = computed(() => ballotOutcome.value === 'danger' ? 'farewell' : 'danger')
+const nextOutcomeLabel = computed(() => nextOutcome.value === 'danger' ? '进入危险名单' : '直接淘汰')
 const resolution = computed(() => props.rule.resolution)
 const outstanding = computed(() => props.rule.voters.length - props.rule.submitted)
 const defaults = computed(() => props.rule.ballots.length - props.rule.submitted)
@@ -202,7 +214,7 @@ watch(() => JSON.stringify(resolution.value), () => {
   background: var(--td-bg-color-container);
 }
 .ballot-progress { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
-.ballot-progress > div { flex: 1 1 240px; max-width: 420px; }
+.ballot-progress > div:first-child { flex: 1 1 240px; max-width: 420px; }
 .progress-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
 .progress-label strong { font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .progress-label strong span { color: var(--td-text-color-secondary); font-size: 16px; }
