@@ -1,6 +1,7 @@
 <template>
   <Teleport to="body" :disabled="!viewportFullscreen">
-    <section ref="screen" class="stage-screen" :class="{ 'stage-viewport-fullscreen': viewportFullscreen }"
+    <section ref="screen" class="stage-screen"
+      :class="{ 'stage-viewport-fullscreen': viewportFullscreen, 'stage-fit-cast': fitCast }"
       :style="themeStyle" aria-label="舞台揭晓">
       <header class="stage-header">
         <div>
@@ -14,8 +15,9 @@
           </button>
         </div>
       </header>
-      <div ref="viewport" class="stage-viewport" tabindex="0" aria-label="舞台阵容，可左右滚动">
-        <ol class="stage-lineup" :style="{ '--cast': state.players.length }">
+      <div ref="viewport" class="stage-viewport" :tabindex="fitCast ? undefined : 0"
+        :aria-label="fitCast ? undefined : '舞台阵容，可左右滚动'">
+        <ol class="stage-lineup" :aria-label="fitCast ? '舞台阵容' : undefined" :style="lineupStyle">
           <li v-for="(player, index) in state.players" :key="index" class="stage-panel"
             :data-outcome="isRevealed(index) ? player.outcome : undefined"
             :data-color="isSettled(index) ? player.outcome : undefined"
@@ -62,9 +64,12 @@ const props = defineProps<{
   state: AudienceStageState
   preview?: boolean
   theme?: AudienceStageTheme
+  fitCast?: boolean
 }>()
 const screen = ref<HTMLElement | null>(null)
 const viewport = ref<HTMLElement | null>(null)
+const viewportSize = ref({ width: 0, height: 0 })
+const embeddedHeight = ref<number>()
 const fullscreenButton = ref<HTMLButtonElement | null>(null)
 const nativeFullscreen = ref(false)
 const viewportFullscreen = ref(false)
@@ -77,8 +82,46 @@ const themeStyle = computed(() => ({
   '--stage-bg': props.theme?.background || DEFAULT_STAGE_THEME.background,
   '--stage-safe': props.theme?.safe || DEFAULT_STAGE_THEME.safe,
   '--stage-danger': props.theme?.danger || DEFAULT_STAGE_THEME.danger,
-  '--stage-farewell': props.theme?.farewell || DEFAULT_STAGE_THEME.farewell
+  '--stage-farewell': props.theme?.farewell || DEFAULT_STAGE_THEME.farewell,
+  '--stage-embedded-height': embeddedHeight.value === undefined ? undefined : `${embeddedHeight.value}px`
 }))
+const lineupStyle = computed(() => {
+  const count = props.state.players.length
+  if (!props.fitCast) return { '--cast': count }
+
+  const { width, height } = viewportSize.value
+  let cardHeight = 0
+  let columns = 0
+  for (let candidate = count; candidate > 0; candidate -= 1) {
+    const rows = Math.ceil(count / candidate)
+    const fittedHeight = Math.floor(Math.min(width / candidate * 16 / 9, height / rows))
+    if (fittedHeight > cardHeight) {
+      cardHeight = fittedHeight
+      columns = candidate
+    }
+  }
+  const cardWidth = cardHeight * 9 / 16
+  return { '--stage-card-width': `${cardWidth}px`, width: `${cardWidth * columns}px` }
+})
+
+watch([viewport, () => props.fitCast], ([element, fitCast], _, onCleanup) => {
+  if (!element || !fitCast) return
+
+  const workspace = element.closest('.work-main')
+  const observer = new ResizeObserver(entries => {
+    for (const { target, contentRect } of entries) {
+      if (target === element) {
+        viewportSize.value = { width: contentRect.width, height: contentRect.height }
+      } else {
+        embeddedHeight.value = contentRect.height
+      }
+    }
+  })
+  observer.observe(element)
+  if (workspace) observer.observe(workspace)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
+
 const latest = computed(() => {
   for (let index = props.state.revealedCount - 1; index >= 0; index -= 1) {
     if (isSettled(index)) return props.state.players[index]
@@ -159,9 +202,10 @@ onUnmounted(() => {
 })
 
 function followCurrentPlayer() {
+  if (props.preview || props.fitCast) return
   const strip = viewport.value
   const card = strip?.querySelector<HTMLElement>('[data-current]')
-  if (props.preview || !strip || !card || strip.scrollWidth === strip.clientWidth) return
+  if (!strip || !card || strip.scrollWidth === strip.clientWidth) return
   const offset = card.getBoundingClientRect().left - strip.getBoundingClientRect().left
   strip.scrollTo({
     left: strip.scrollLeft + offset - (strip.clientWidth - card.offsetWidth) / 2,
@@ -183,11 +227,19 @@ watch(() => props.state.revealedCount, followCurrentPlayer, { flush: 'post' })
   border-radius: 12px;
   overflow: hidden;
 }
-.stage-screen:is(:fullscreen, .stage-viewport-fullscreen) {
+.stage-screen:is(:fullscreen, .stage-viewport-fullscreen, .stage-fit-cast) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.stage-screen:is(:fullscreen, .stage-viewport-fullscreen) {
   border: 0;
   border-radius: 0;
+}
+.stage-fit-cast:not(:is(:fullscreen, .stage-viewport-fullscreen)) {
+  box-sizing: border-box;
+  height: var(--stage-embedded-height, 100vh);
+  height: var(--stage-embedded-height, 100dvh);
 }
 .stage-viewport-fullscreen { position: fixed; inset: 0; z-index: 9000; }
 .stage-header, .stage-footer {
@@ -239,10 +291,46 @@ watch(() => props.state.revealedCount, followCurrentPlayer, { flush: 'post' })
   border-inline-end: 1px solid #e0b5ed54;
   perspective: 1400px;
 }
-.stage-screen:is(:fullscreen, .stage-viewport-fullscreen) .stage-panel {
+.stage-screen:not(.stage-fit-cast):is(:fullscreen, .stage-viewport-fullscreen) .stage-panel {
   --panel-width: clamp(96px, calc(100vw / var(--cast)), 270px);
   height: min(76svh, calc(2.4 * var(--panel-width)));
 }
+.stage-fit-cast .stage-viewport {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  overflow: hidden;
+}
+.stage-fit-cast .stage-lineup {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: none;
+  border: 0;
+}
+.stage-fit-cast .stage-panel {
+  box-sizing: border-box;
+  flex: none;
+  width: var(--stage-card-width);
+  height: auto;
+  aspect-ratio: 9 / 16;
+  border: 0;
+  outline: 1px solid #e0b5ed54;
+  outline-offset: -1px;
+}
+.stage-fit-cast :deep(.stage-portrait) {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  mask-image: none;
+}
+.stage-fit-cast :is(.stage-header, .stage-footer) {
+  gap: 8px;
+  padding-block: clamp(4px, 1.5dvh, 20px);
+  overflow-wrap: anywhere;
+}
+.stage-fit-cast .stage-header h2 { font-size: min(clamp(20px, 2.8vw, 40px), 10dvh); }
 .stage-panel::before {
   position: absolute;
   inset: 0;
@@ -359,6 +447,11 @@ watch(() => props.state.revealedCount, followCurrentPlayer, { flush: 'post' })
   color: #f0d7fa;
   font-size: clamp(12px, 10cqw, 22px);
 }
+.stage-fit-cast .stage-concealed-mark { font-size: min(34cqw, 118px); }
+.stage-fit-cast .stage-name { font-size: min(16cqw, 48px); }
+.stage-fit-cast .stage-verdict { font-size: min(26cqw, 71px); }
+.stage-fit-cast .stage-panel[data-outcome='farewell'] .stage-verdict { font-size: min(18cqw, 49px); }
+.stage-fit-cast .stage-waiting { font-size: min(12cqw, 22px); }
 @keyframes stage-stamp {
   0% { opacity: 0; transform: scale(2.6) rotate(-14deg); filter: blur(3px); }
   46% { opacity: 1; transform: scale(.9) rotate(-2deg); filter: blur(0); }

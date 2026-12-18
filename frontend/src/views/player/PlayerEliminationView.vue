@@ -34,7 +34,7 @@
       <RoundSections v-if="stages.length > 1" :model-value="viewedStage.id" label="舞台场次"
         :sections="stages.map(stage => ({ key: stage.id, label: stage.title }))"
         @update:model-value="viewedStageId = $event" />
-      <AudienceStageBoard :round-id="roundId" :state="viewedStage" :theme="reveal?.stageTheme" />
+      <AudienceStageBoard :round-id="roundId" :state="viewedStage" :theme="reveal?.stageTheme" fit-cast />
     </section>
     <t-alert v-if="planError" theme="error" :message="planError" />
     <section class="round-panel" aria-label="我的淘汰状态">
@@ -43,9 +43,9 @@
         <h2 v-else-if="isShowSafe">你已获得本轮安全资格</h2>
         <h2 v-else-if="plan?.phase === 'confirmed'">本轮淘汰名单已确认</h2>
         <h2 v-else-if="isPkSafe">你已在 PK 中获得安全资格</h2>
+        <h2 v-else-if="isInDanger">你在危险队列第 {{ myDangerRank }} 位</h2>
         <h2 v-else-if="myStageOutcome === 'safe'">你已在舞台揭晓为安全</h2>
         <h2 v-else-if="myStageOutcome === 'farewell'">你已在舞台揭晓为暂别</h2>
-        <h2 v-else-if="isInDanger">你在危险队列第 {{ myDangerRank }} 位</h2>
         <h2 v-else-if="dangerConfirmed">你当前不在危险队列</h2>
         <h2 v-else-if="myStageOutcome === 'danger'">你已在舞台揭晓为危险</h2>
         <h2 v-else>等待本轮舞台与淘汰结果</h2>

@@ -106,7 +106,7 @@
         :model-value="viewedAudienceStage.id" :sections="audienceStageSections" label="舞台场次"
         @update:model-value="viewedAudienceStageId = $event" />
       <AudienceStageBoard v-if="viewedAudienceStage" :key="roundId" :round-id="roundId"
-        :state="viewedAudienceStage" :theme="audienceReveal?.stageTheme" />
+        :state="viewedAudienceStage" :theme="audienceReveal?.stageTheme" fit-cast />
     </section>
 
     <section v-else-if="resultSection === 'seats'" class="result-content" aria-label="大众评审席">

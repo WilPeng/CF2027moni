@@ -343,7 +343,7 @@ function latestStageDecisions(stages) {
 function manualDangerCandidates(context, stages) {
   const decisions = latestStageDecisions(stages)
   return context.players.filter(player => player.eligible &&
-    (!decisions.has(player.playerId) || decisions.get(player.playerId).outcome === 'danger'))
+    decisions.get(player.playerId)?.outcome !== 'farewell')
     .map(({ playerId, playerName, teamId }) => ({
       playerId, playerName, teamId, teamName: context.teamNames.get(teamId) ?? null
     }))
@@ -351,10 +351,14 @@ function manualDangerCandidates(context, stages) {
 
 function finalStageDecisions(stages, manualDanger) {
   const latest = latestStageDecisions(stages)
+  for (const player of manualDanger) {
+    const decision = latest.get(player.playerId)
+    if (!decision || decision.outcome === 'safe') {
+      latest.set(player.playerId, { ...decision, ...player, outcome: 'danger' })
+    }
+  }
   // Scheduled farewells have already been applied.
-  const decisions = [...latest.values()].filter(player => player.stepIndex === undefined || player.outcome === 'danger')
-  return [...decisions, ...manualDanger.filter(player => !latest.has(player.playerId))
-    .map(player => ({ ...player, outcome: 'danger' }))]
+  return [...latest.values()].filter(player => player.stepIndex === undefined || player.outcome === 'danger')
 }
 
 async function updatePlan(round, session, context, actor, body, progress) {
@@ -397,7 +401,7 @@ async function updatePlan(round, session, context, actor, body, progress) {
       if (manualDanger.length) {
         const candidates = new Set(manualDangerCandidates(context, stages).map(player => player.playerId))
         requirePlan(manualDanger.every(player => candidates.has(player.playerId)),
-          '管理员指定名单含已获安全资格、舞台安全或已暂别的选手，请移除后再确认')
+          '管理员指定名单含已获安全资格、已暂别或已失去本轮参赛资格的选手，请移除后再确认')
       }
       const decisions = finalStageDecisions(stages, manualDanger)
       requirePlan(decisions.every(decision => context.players.some(player => player.playerId === decision.playerId &&

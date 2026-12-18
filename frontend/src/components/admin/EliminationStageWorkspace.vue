@@ -265,7 +265,7 @@
           <div class="rule-card-head">
             <div>
               <h3>管理员指定危险</h3>
-              <p v-if="canEditManualDanger">可跨团勾选选手。保存后，确认舞台结果时一并加入危险队列。</p>
+              <p v-if="canEditManualDanger">可跨团勾选选手，包括已在舞台揭晓为安全的选手。保存后，确认舞台结果时一并加入危险队列。</p>
             </div>
             <t-tag variant="light">已保存 {{ plan.manualDanger.length }} 人</t-tag>
           </div>
