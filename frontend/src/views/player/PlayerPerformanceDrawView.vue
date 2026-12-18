@@ -30,7 +30,8 @@
     <div v-else-if="!isReleased" class="locked-panel">
       <div class="locked-icon">🔒</div>
       <h3>{{ songDraft ? '正式挑战当前不可开始' : stageGame ? '舞台小游戏当前不可提交' : '发挥值抽取尚未开放' }}</h3>
-      <p>{{ stageGame ? stageGameError || '请在本场舞台开放期间提交成绩。' : '请等待管理员在并发行动中心开放“发挥值抽取”' }}</p>
+      <p v-if="songDraft">{{ stageGameError || '请在选歌挑战截止前提交成绩。' }}</p>
+      <p v-else>{{ stageGame ? stageGameError || '请在本场舞台开放期间提交成绩。' : '请等待管理员在并发行动中心开放“发挥值抽取”' }}</p>
       <t-button v-if="stageGame" variant="outline" :loading="checkingStatus" @click="refreshStatus">刷新玩法状态</t-button>
     </div>
 

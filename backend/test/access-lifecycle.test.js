@@ -2722,8 +2722,17 @@ test('song drafts rank one representative per team and settle snake turns, inclu
   const attempt = { sessionId, attemptId: randomUUID() }
   const attemptB = { sessionId, attemptId: randomUUID() }
   assert.equal((await post('draft-score', delegate, { ...attempt, value: 245 })).status, 409)
-  assert.equal((await post('draft-start', delegate, attempt)).status, 200)
-  assert.equal((await post('draft-start', delegate, attempt)).status, 200)
+  const started = await post('draft-start', delegate, attempt)
+  assert.equal(started.status, 200, started.json.error)
+  assert.equal(started.json.data.ballot.draft.canStart, false)
+  assert.equal(started.json.data.ballot.draft.resumeAttemptId, attempt.attemptId)
+  const reloaded = (await get(delegate)).draft
+  assert.equal(reloaded.resumeAttemptId, attempt.attemptId)
+  const teammateView = (await get(captain)).draft
+  assert.equal(teammateView.ownAttempt.playerName, 'delegate')
+  assert.equal(teammateView.resumeAttemptId, undefined)
+  assert.equal((await get(admin)).draft.resumeAttemptId, undefined)
+  assert.equal((await post('draft-start', delegate, { sessionId, attemptId: reloaded.resumeAttemptId })).status, 200)
   assert.equal((await post('draft-start', captain, { ...attempt, attemptId: randomUUID() })).status, 409)
   assert.equal((await post('draft-start', b, attemptB)).status, 200)
   const record = data.RoundSongBallot[0]
@@ -2733,6 +2742,7 @@ test('song drafts rank one representative per team and settle snake turns, inclu
     assert.equal((await post('draft-score', token, { ...details, value })).status, 200)
   }
   assert.equal((await post('draft-score', delegate, { ...attempt, value: 180 })).json.data.ballot.draft.ownAttempt.value, 245)
+  assert.equal((await get(delegate)).draft.resumeAttemptId, undefined)
   assert.equal((await get(b)).draft.attempts, undefined)
   assert.equal((await post('close', admin)).status, 409)
   record.deadline = new Date(Date.now() - 10)

@@ -111,6 +111,7 @@ export interface SongDraft {
   attempts?: DraftAttempt[]
   ownAttempt?: DraftAttempt
   canStart: boolean
+  resumeAttemptId?: string
   canPick: boolean
   canReveal: boolean
   order?: (DraftTeam & { value: number | null })[]

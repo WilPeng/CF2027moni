@@ -75,6 +75,8 @@ function ballotView(ballot, context, actor, format) {
       ...(admin && { attempts: attempts.map(describeAttempt) }),
       canStart: mode === 'challenge' && accepting && !order && !ownAttempt &&
         deadline.getTime() - Date.now() >= draftGames[game].minimumStartTime,
+      ...(mode === 'challenge' && accepting && !order && ownAttempt?.playerId === actor.userId &&
+        ownAttempt.value == null && { resumeAttemptId: ownAttempt.id }),
       canReveal: admin && status === 'open' && !order && (mode === 'draw' ||
         attempts.filter(attempt => attempt.value != null).length === ballot.teamIds.length),
       order: order?.map(describeSeat),

@@ -53,13 +53,14 @@
       <p v-if="draft.ownAttempt?.value != null" class="submission-result">
         <strong>{{ formatValue(draft.ownAttempt.value) }}</strong><span>{{ draft.ownAttempt.playerName }}已为本队提交</span>
       </p>
-      <PlayerPerformanceDrawView v-else-if="expanded && gameAdapter" :stage-game="gameAdapter" />
+      <PlayerPerformanceDrawView v-else-if="canPlay && (expanded || draft.resumeAttemptId) && gameAdapter" :stage-game="gameAdapter" />
       <template v-else-if="draft.canStart && !expired">
-        <p>队内商量好代表后，由代表开始挑战。正式开局后请留在此页完成提交。</p>
+        <p>队内商量好代表后，由代表开始挑战并提交成绩。</p>
         <t-button theme="primary" @click="expanded = true">打开{{ gameRules?.name }}</t-button>
       </template>
+      <p v-else-if="expired">挑战已截止，等待揭榜。</p>
       <p v-else-if="draft.ownAttempt">{{ draft.ownAttempt.playerName }}已开始，等待成绩。</p>
-      <p v-else>{{ expired ? '挑战已截止，等待揭榜。' : '剩余时间不足以开始正式挑战。' }}</p>
+      <p v-else>剩余时间不足以开始正式挑战。</p>
     </section>
 
     <section v-if="draft.turn" class="draft-section" aria-label="接下来的选曲轮次">
@@ -133,6 +134,7 @@ let attemptId: string | undefined
 const gameRules = computed(() => props.draft.game && draftGames[props.draft.game])
 const secondsLeft = computed(() => Math.max(0, Math.ceil((Date.parse(props.ballot.deadline) - props.now) / 1000)))
 const expired = computed(() => secondsLeft.value === 0)
+const canPlay = computed(() => !expired.value && (props.draft.canStart || !!props.draft.resumeAttemptId))
 const timeLeft = computed(() => {
   const seconds = secondsLeft.value
   const hours = Math.floor(seconds / 3600)
@@ -163,9 +165,10 @@ const gameAdapter = computed<ShowStageGameAdapter | undefined>(() => {
   return {
     purpose: 'song-draft',
     mode: game,
-    load: async () => ({ mode: game, open: props.draft.canStart && !expired.value, value: null, score: null }),
+    load: async () => ({ mode: game, open: canPlay.value, value: null, score: null }),
     start: async () => {
-      attemptId ??= Array.from(window.crypto.getRandomValues(new Uint8Array(18)), byte => byte.toString(16).padStart(2, '0')).join('')
+      attemptId = props.draft.resumeAttemptId ?? attemptId ??
+        Array.from(window.crypto.getRandomValues(new Uint8Array(18)), byte => byte.toString(16).padStart(2, '0')).join('')
       await startDraftGame(roundId, sessionId, attemptId)
       emit('refresh')
     },
