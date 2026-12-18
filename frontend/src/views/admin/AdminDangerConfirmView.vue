@@ -20,11 +20,13 @@
         <div v-if="isCurrentRound && ['danger_confirm', 'elimination'].includes(seasonStore.currentStage)" class="round-toolbar" style="margin-bottom:12px"><t-button theme="primary" :loading="advancing" @click="enterElimination">进入淘汰工作台</t-button></div>
         <t-alert theme="success" style="margin-bottom: 16px">
           <template #message>
-            危险名单共 {{ dangerStatus.playerIds.length }} 人，已按个人喜爱度从低到高排序。进入淘汰环节后，将从队首开始进行 {{ dangerStatus.pkSize || 3 }} 人 PK。
+            危险名单共 {{ dangerStatus.playerIds.length }} 人。进入淘汰环节后，将从队首开始进行 {{ dangerStatus.pkSize || 3 }} 人 PK。
           </template>
         </t-alert>
+        <DangerListControls v-if="queueTeams.length" v-model:team="queueTeam" v-model:sort="queueSort"
+          :teams="queueTeams" original-label="按 PK 顺序" />
         <div class="queue-list">
-          <div v-for="(entry, idx) in dangerStatus.queue" :key="entry.playerId" class="queue-item">
+          <div v-for="{ entry, index: idx } in queueRows" :key="entry.playerId" class="queue-item">
             <span class="queue-order">{{ idx + 1 }}</span>
             <span class="queue-color-dot" :style="{ background: playerColor(entry.playerId) }"></span>
             <span class="queue-name">{{ entry.playerName }}</span>
@@ -41,8 +43,10 @@
     <!-- 选择危险选手 -->
     <div v-else class="round-desk">
       <section class="round-panel">
-      <div class="round-panel-head"><div><h2>已发布的喜爱度排行</h2><p>低喜爱度排在前面。勾选需进入危险名单的选手。</p></div></div>
+      <div class="round-panel-head"><div><h2>已发布的喜爱度排行</h2><p>勾选需进入危险名单的选手。</p></div></div>
       <div class="round-list-control"><t-input v-model="dangerSearch" class="round-search" clearable aria-label="搜索选手或队伍" placeholder="搜索选手或队伍" /></div>
+      <DangerListControls v-if="rankingTeams.length" v-model:team="rankingTeam" v-model:sort="rankingSort"
+        :teams="rankingTeams" original-label="按喜爱度从低到高" />
       <div class="player-list">
         <div
           v-for="player in visibleRankings"
@@ -103,6 +107,8 @@ import { useSeasonStore } from '../../stores/seasonStore'
 import { getAudienceFinalRanking } from '../../services/api'
 import type { AudienceVoteRankingItem } from '../../types/performance'
 import ShowSafetySummary from '../../components/common/ShowSafetySummary.vue'
+import DangerListControls from '../../components/common/DangerListControls.vue'
+import { useDangerList } from '../../composables/useDangerList'
 
 const route = useRoute()
 const router = useRouter()
@@ -141,9 +147,13 @@ const rankedPlayers = computed(() => {
 const orderedRankings = computed(() => [...rankedPlayers.value].sort((a, b) => b.rank - a.rank))
 const selectedPlayers = computed(() => orderedRankings.value.filter(player => selectedIds.value.includes(player.playerId) && !safeIds.value.has(player.playerId)))
 const allSafe = computed(() => rankedPlayers.value.length > 0 && rankedPlayers.value.every(player => safeIds.value.has(player.playerId)))
+const { team: queueTeam, sort: queueSort, teams: queueTeams, rows: queueRows } =
+  useDangerList(() => dangerStatus.value?.queue ?? [])
+const { team: rankingTeam, sort: rankingSort, teams: rankingTeams, rows: rankingRows } =
+  useDangerList(() => orderedRankings.value)
 const visibleRankings = computed(() => {
   const query = dangerSearch.value.trim().toLocaleLowerCase()
-  return orderedRankings.value.filter(player =>
+  return rankingRows.value.map(({ entry }) => entry).filter(player =>
     !query || (player.playerName + (player.teamName || '')).toLocaleLowerCase().includes(query))
 })
 

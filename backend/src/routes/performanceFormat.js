@@ -130,6 +130,7 @@ function lineupView(format, context, round, actor, ballot, teamWorkspace = false
   const season = context.season
   const current = season?.currentRound === round.index
   const adminEditable = admin && canEditLineupPlans(format, context)
+  const adminInPerformance = admin && current && season.currentStage === 'performance'
   const castOpen = current && ['concurrent', 'teaming'].includes(season?.currentStage) &&
     (round.teamReleased || (round.groupingMode === 'song' && round.songReleased))
   const songsOpen = current && ['concurrent', 'song_select'].includes(season?.currentStage) && round.songReleased
@@ -144,6 +145,7 @@ function lineupView(format, context, round, actor, ballot, teamWorkspace = false
       const { kind, scoreSource, stageCount, lineupStrategy } = show
       const settledShow = settled.get(kind)
       const locked = Boolean(format.result || settledShow)
+      const adminShowEditable = adminEditable || (kind === 'pre_show' && adminInPerformance)
       const autoCast = usesCaptainLineup(show)
       const settledStages = autoCast ? settledShow?.stages : undefined
       const entries = autoCast && !settledStages ? showEntries(show, context) : show.entries
@@ -157,10 +159,11 @@ function lineupView(format, context, round, actor, ballot, teamWorkspace = false
         ['concurrent', 'teaming', 'song_select'].includes(season?.currentStage)
       return {
         kind, scoreSource, stageCount, locked, assignmentEditable, singleStagePerPlayer: show.singleStagePerPlayer === true,
-        songsEditable: Boolean(!locked && !ballotManaged && adminEditable),
+        songsEditable: Boolean(!locked && !ballotManaged && (adminShowEditable || (!admin && !lineupStrategy && songsOpen))),
+        castEditable: Boolean(!autoCast && !locked && (adminShowEditable || (!admin &&
+          (lineupStrategy ? strategyCastOpen || songsConfirmed : castOpen)))),
         ...(lineupStrategy && {
           lineupStrategy, ballotManaged, planError: planError(show, context.teamCount), stageQuota: stageQuota(show, context.teamCount),
-          castEditable: Boolean(!autoCast && !locked && (adminEditable || (!admin && (strategyCastOpen || songsConfirmed)))),
           readyTeams: availableTeams.filter(team => teamSongsReady(show, team.id, context)).map(team => team.id),
           stageCapacity: lineupStrategy.type === 'shared' ? context.teamCount :
             lineupStrategy.type === 'balanced' ? lineupStrategy.playersPerStage : 1
@@ -556,14 +559,13 @@ function createPerformanceFormatRouter(resolveRound) {
     }
     if (show && mode === 'cast' && usesCaptainLineup(show)) throw formatError('队长秀自动采用本轮各队队长名单', 409)
     if (teamWorkspace && (mode !== 'cast' || remove === true)) throw formatError('这里只能编辑本队的参演名单', 403)
-    const permissions = show?.lineupStrategy ? showBoard : board
-    const editable = mode === 'selection' ? showBoard?.assignmentEditable : mode === 'cast' ? permissions?.castEditable : permissions?.songsEditable
-    if (!format || !editable) {
+    if (!show || showBoard.locked) throw formatError('该环节已锁定或尚未开启', 409)
+    const editable = mode === 'selection' ? showBoard.assignmentEditable : mode === 'cast' ? showBoard.castEditable : showBoard.songsEditable
+    if (!editable) {
       throw formatError(mode === 'selection' ? '当前阶段无法直接分配该秀的曲目' :
-        mode === 'cast' ? '请在组队开放后安排额外秀参演人选' : '请在选歌开放后分配额外秀曲目', 409)
+        mode === 'cast' ? '当前阶段无法安排该秀的参演人选' : '当前阶段无法分配该秀的曲目', 409)
     }
     requireRevision(format, req.body.revision)
-    if (!show || showBoard.locked) throw formatError('该环节已锁定或尚未开启', 409)
     if (!entry || typeof entry !== 'object') throw formatError('请选择舞台')
     const existing = show.entries.find(stage => stage.id === entry.id)
     if (entry.id && !existing) throw formatError('舞台不存在，请重新载入', 404)

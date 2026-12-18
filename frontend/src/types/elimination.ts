@@ -160,6 +160,8 @@ export interface EliminationRule {
 
 export interface EliminationPlan {
   phase: EliminationPhase | null
+  manualDanger: DangerQueueEntry[]
+  manualDangerCandidates: DangerQueueEntry[]
   teams: { teamId: string; name: string }[]
   bottomTeams: Record<Exclude<EliminationMetric, 'selected'>, string[]>
   rules: EliminationRule[]
@@ -185,6 +187,7 @@ export interface PlayerEliminationPlan {
 
 export type EliminationPlanAction =
   | { action: 'start' | 'apply' | 'finish' }
+  | { action: 'saveManualDanger'; playerIds: string[]; expectedIds: string[] }
   | { action: 'saveRule'; teamId: string; metric: EliminationMetric; method: EliminationMethod; quota: number; outcome?: EliminationBallotOutcome }
   | { action: 'saveRules'; teamIds: string[]; metric: EliminationMetric; method: EliminationMethod; quota: number; outcome?: EliminationBallotOutcome }
   | { action: 'beginStep'; stepIndex: number; selectedTeamIds?: string[] }

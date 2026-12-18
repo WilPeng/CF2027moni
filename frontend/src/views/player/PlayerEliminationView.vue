@@ -139,10 +139,12 @@
         <h2>危险名单</h2>
         <span class="section-count">{{ dangerQueue.length }}人</span>
       </div>
-      <p class="section-desc">危险名单按个人喜爱度从低到高排序，队首优先发起 PK</p>
+      <p class="section-desc">队首优先发起 PK</p>
+      <DangerListControls v-if="dangerQueue.length" v-model:team="queueTeam" v-model:sort="queueSort"
+        :teams="queueTeams" original-label="按 PK 顺序" />
       <div class="danger-list">
         <div
-          v-for="(entry, idx) in dangerQueue"
+          v-for="{ entry, index: idx } in queueRows"
           :key="entry.playerId"
           class="danger-item"
           :class="{ 'is-me': entry.playerId === currentUserId, 'is-first': idx === 0 }"
@@ -156,7 +158,7 @@
               <t-tag v-if="entry.playerId === currentUserId" theme="danger" variant="light" size="small">我</t-tag>
               <t-tag v-if="idx === 0" theme="warning" variant="light" size="small">队首</t-tag>
             </span>
-            <span class="danger-team">{{ entry.teamName || '未组队' }} · 第{{ idx + 1 }}名</span>
+            <span class="danger-team">{{ entry.teamName || '未组队' }} · 队列第 {{ idx + 1 }} 位</span>
           </div>
           <span v-if="entry.popularityVotes !== undefined" class="danger-votes">{{ entry.popularityVotes }}票</span>
         </div>
@@ -191,12 +193,14 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import RoundSections from '../../components/common/RoundSections.vue'
 import AudienceStageBoard from '../../components/common/AudienceStageBoard.vue'
+import DangerListControls from '../../components/common/DangerListControls.vue'
 import { getAudienceReveal } from '../../services/api'
 import { getPlayerEliminationPlan, submitTeamEliminationVote } from '../../services/audienceStageService'
 import type { PlayerEliminationPlan } from '../../types/elimination'
 import type { AudienceRevealState } from '../../types/performance'
 import VoteRevealDigits from '../../components/common/VoteRevealDigits.vue'
 import { useSfRefresh } from '../../composables/useSfRefresh'
+import { useDangerList } from '../../composables/useDangerList'
 import { useRoute } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '../../stores/authStore'
@@ -293,6 +297,7 @@ const eliminatedPlayers = computed(() => {
 // 危险名单相关
 const dangerConfirmed = computed(() => !!store.dangerStatus?.confirmed)
 const dangerQueue = computed(() => store.pkQueue)
+const { team: queueTeam, sort: queueSort, teams: queueTeams, rows: queueRows } = useDangerList(() => dangerQueue.value)
 const pendingPk = computed(() => store.currentPk)
 const pkHistory = computed(() => store.pkHistory)
 const isPkSafe = computed(() => pkHistory.value.some(pk => pk.status === 'resolved' &&

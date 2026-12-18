@@ -164,6 +164,8 @@ function visiblePlan(plan, stages, context, actor, performances = new Map()) {
   const step = schedule?.steps[schedule.cursor]
   return {
     phase: plan?.phase ?? null,
+    manualDanger: plan?.manualDanger ?? [],
+    manualDangerCandidates: plan?.phase === 'arranging' ? manualDangerCandidates(context, stages) : [],
     bottomTeams: context?.bottomTeams ?? { team_show: [], overall: [] },
     teams: [...(context?.teamNames ?? [])].filter(([id]) => id).map(([teamId, name]) => ({ teamId, name: name || teamId })),
     rules: (plan?.rules ?? []).map(rule => {
@@ -325,15 +327,31 @@ async function completeScheduledStep(round, plan, context, stages, save) {
     completed: [...(schedule.completed ?? []), { eliminated, danger, stageIds: scenes.map(stage => stage.id) }] } })
 }
 
-function finalStageDecisions(stages) {
+function latestStageDecisions(stages) {
   const latest = new Map()
   for (const stage of stages.filter(item => item.managed)) {
     for (const player of stage.players) {
       latest.set(player.playerId, { ...player, ruleTeamId: stage.ruleTeamId ?? null, stepIndex: stage.stepIndex })
     }
   }
-  // Scheduled farewells have already been applied. Carry forward danger only if it is still the latest verdict.
-  return [...latest.values()].filter(player => player.stepIndex === undefined || player.outcome === 'danger')
+  return latest
+}
+
+function manualDangerCandidates(context, stages) {
+  const decisions = latestStageDecisions(stages)
+  return context.players.filter(player => player.eligible &&
+    (!decisions.has(player.playerId) || decisions.get(player.playerId).outcome === 'danger'))
+    .map(({ playerId, playerName, teamId }) => ({
+      playerId, playerName, teamId, teamName: context.teamNames.get(teamId) ?? null
+    }))
+}
+
+function finalStageDecisions(stages, manualDanger) {
+  const latest = latestStageDecisions(stages)
+  // Scheduled farewells have already been applied.
+  const decisions = [...latest.values()].filter(player => player.stepIndex === undefined || player.outcome === 'danger')
+  return [...decisions, ...manualDanger.filter(player => !latest.has(player.playerId))
+    .map(player => ({ ...player, outcome: 'danger' }))]
 }
 
 async function updatePlan(round, session, context, actor, body, progress) {
@@ -372,7 +390,13 @@ async function updatePlan(round, session, context, actor, body, progress) {
       requirePlan(stages.every(stage => stage.revealedCount === stage.players.length), '请先完成正在进行的舞台揭晓')
       requirePlan(plan.rules.filter(rule => rule.stepIndex === undefined).every(rule => stageForRule(stages, rule)),
         '请先完成所有锁定淘汰团的舞台')
-      const decisions = finalStageDecisions(stages)
+      const manualDanger = plan.manualDanger ?? []
+      if (manualDanger.length) {
+        const candidates = new Set(manualDangerCandidates(context, stages).map(player => player.playerId))
+        requirePlan(manualDanger.every(player => candidates.has(player.playerId)),
+          '管理员指定名单含已获安全资格、舞台安全或已暂别的选手，请移除后再确认')
+      }
+      const decisions = finalStageDecisions(stages, manualDanger)
       requirePlan(decisions.every(decision => context.players.some(player => player.playerId === decision.playerId &&
         (decision.outcome === 'safe' || player.eligible))), '舞台选手状态或安全资格已变更，请核对后重试')
       applying = await save({ ...plan, phase: 'applying', decisions })
@@ -382,6 +406,16 @@ async function updatePlan(round, session, context, actor, body, progress) {
   }
 
   requirePlan(plan.phase === 'arranging', '舞台结果已锁定')
+  if (action === 'saveManualDanger') {
+    const candidates = new Map(manualDangerCandidates(context, stages).map(player => [player.playerId, player]))
+    const { playerIds, expectedIds } = body
+    const currentIds = (plan.manualDanger ?? []).map(player => player.playerId)
+    requirePlan(Array.isArray(expectedIds) && expectedIds.length === currentIds.length &&
+      expectedIds.every((id, index) => id === currentIds[index]), '管理员指定名单已变更，请刷新后重试')
+    requirePlan(Array.isArray(playerIds) && new Set(playerIds).size === playerIds.length &&
+      playerIds.every(id => candidates.has(id)), '请选择本轮符合资格的选手，每人只能指定一次')
+    return save({ ...plan, manualDanger: playerIds.map(id => candidates.get(id)) })
+  }
   const schedule = plan.schedule
   const activeContext = protectStageSurvivors(context, stages, schedule?.cursor)
   if (['beginStep', 'completeStep', 'skipStep'].includes(action)) {

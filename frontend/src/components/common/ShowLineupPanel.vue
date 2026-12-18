@@ -110,7 +110,9 @@ const casting = computed(() => props.mode === 'cast')
 const sections = computed(() => board.value?.shows.map(show => ({ key: show.kind, label: showLabels[show.kind] })) ?? [])
 const show = computed(() => board.value?.shows.find(show => show.kind === active.value))
 const draftSong = computed(() => show.value?.entries.find(entry => entry.id === draft.value?.id)?.song)
-const canEdit = computed(() => !show.value?.locked && (casting.value ? board.value?.castEditable : board.value?.songsEditable))
+const canEdit = computed(() => !show.value?.locked && (casting.value
+  ? show.value?.castEditable ?? board.value?.castEditable
+  : show.value?.songsEditable ?? board.value?.songsEditable))
 const completed = computed(() => show.value?.entries.filter(entry => casting.value
   ? entry.teamId && entry.playerIds.length : entry.songId).length ?? 0)
 const originallyAssigned = computed(() => Boolean(show.value?.entries.find(entry => entry.id === draft.value?.id)?.teamId))

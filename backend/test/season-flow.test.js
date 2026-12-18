@@ -363,8 +363,10 @@ test('two players claim initial attributes and complete training, performance an
   const shows = ['team_show', 'x_show', 'pre_show', 'pk_show'].map(kind => ({
     kind, enabled: ['x_show', 'pre_show'].includes(kind), includeScore: kind === 'x_show',
     scoreSource: kind === 'pre_show' ? 'choice' : 'simulated', gameMode: kind === 'pre_show' ? 'random' : null,
+    ...(kind === 'pre_show' && { lineupStrategy: { type: 'shared' } }),
     winnerBonus: 0, tieAward: 'all', entries: ['x_show', 'pre_show'].includes(kind) ? [
-      { id: 'solo', teamId: nextTeamId, name: '独唱舞台', group: '全场', songId: 's001', playerIds: [first.id], score: null }
+      { id: 'solo', teamId: kind === 'pre_show' ? '' : nextTeamId, name: '独唱舞台', group: '全场', songId: 's001',
+        playerIds: kind === 'pre_show' ? [] : [first.id], score: null }
     ] : []
   }))
   const { data: showDraft } = await request(showPath, {
@@ -373,6 +375,11 @@ test('two players claim initial attributes and complete training, performance an
     }
   })
   await request('/season/set', { token: admin, body: { round: 2, stage: 'concurrent' } })
+  const lineupPath = showPath + '/lineup'
+  const preShowEntry = { id: 'solo', teamId: nextTeamId, playerIds: [first.id], songId: 's001' }
+  const editLineup = (revision, mode, entry = preShowEntry, { token = admin, kind = 'pre_show', status = 200, workspace } = {}) =>
+    request(lineupPath, { token, status, method: 'PUT', body: { roundId: secondRound, kind, revision, mode, entry, workspace } })
+  const { data: initialCast } = await editLineup(showDraft.revision, 'cast')
   const { data: lineup } = await request(showPath + '?roundId=' + secondRound, { token: first.token })
   assert.equal(lineup.schedule.find(show => show.kind === 'pre_show').stages[0].gameOpen, true)
   const gameBody = { roundId: secondRound, kind: 'pre_show', stageId: 'solo', mode: 'random' }
@@ -380,9 +387,29 @@ test('two players claim initial attributes and complete training, performance an
   const { data: retryGame } = await request(showPath + '/game', { token: first.token, body: gameBody })
   assert.deepEqual(retryGame, game)
   await request(showPath + '/game', { token: second.token, body: gameBody, status: 403 })
-  const { data: preShow } = await request(showPath + '/settle-show', {
-    token: admin, body: { roundId: secondRound, revision: showDraft.revision, kind: 'pre_show' }
+
+  const { data: emptyCast } = await editLineup(initialCast.revision, 'cast', { ...preShowEntry, playerIds: [] })
+  const { data: emptyStage } = await editLineup(emptyCast.revision, 'songs', { ...preShowEntry, songId: null })
+  await request('/season/set', { token: admin, body: { round: 2, stage: 'performance' } })
+  const { data: lateLineup } = await request(lineupPath + '?roundId=' + secondRound, { token: admin })
+  const preShowBoard = lateLineup.shows.find(show => show.kind === 'pre_show')
+  assert.equal(preShowBoard.castEditable, true)
+  assert.equal(preShowBoard.songsEditable, true)
+  assert.equal(preShowBoard.assignmentEditable, false)
+  await editLineup(emptyStage.revision, 'cast', preShowEntry, { token: first.token, workspace: 'team', status: 409 })
+  await editLineup(emptyStage.revision, 'cast', preShowEntry, { kind: 'x_show', status: 409 })
+  await request(showPath + '/settle', {
+    token: admin, status: 409, body: { roundId: secondRound, revision: emptyStage.revision }
   })
+  const { data: restoredSong } = await editLineup(emptyStage.revision, 'songs')
+  await editLineup(emptyStage.revision, 'cast', preShowEntry, { status: 409 })
+  const { data: restoredCast } = await editLineup(restoredSong.revision, 'cast')
+  assert.deepEqual(restoredCast.shows.find(show => show.kind === 'pre_show').entries[0].playerIds, [first.id])
+  const { data: preShow } = await request(showPath + '/settle-show', {
+    token: admin, body: { roundId: secondRound, revision: restoredCast.revision, kind: 'pre_show' }
+  })
+  await editLineup(preShow.revision, 'cast', preShowEntry, { status: 409 })
+  await editLineup(preShow.revision, 'songs', preShowEntry, { status: 409 })
   const personal = preShow.stageResults[0].stages[0].members[0]
   assert.equal(personal.weightBreakdown.gameSource, 'random')
   assert.equal(personal.weightBreakdown.game, game.score / 100)
@@ -394,7 +421,6 @@ test('two players claim initial attributes and complete training, performance an
   await request(showPath + '/reveal-score', {
     token: admin, body: { ...showAction, kind: 'pre_show', targetId: personal.targetId, digit: 0 }
   })
-  await request('/season/set', { token: admin, body: { round: 2, stage: 'performance' } })
   const { data: showPreview } = await request(showPath + '/preview?roundId=' + secondRound, { token: admin })
   const { data: showSettlement } = await request(showPath + '/settle', { token: admin, body: showAction })
   assert.deepEqual(showSettlement.result, showPreview.result)

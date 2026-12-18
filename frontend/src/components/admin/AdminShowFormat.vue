@@ -30,6 +30,10 @@
         <router-link class="round-inline-link"
           :to="{ name: 'AdminRoundShowLineup', params: { round: roundNumber } }">额外秀选歌</router-link>
       </div>
+      <p v-if="!planMode && canSettle && !state.result && (workSection === 'overall' || workSection === 'pre_show') &&
+        extraShows.some(show => show.kind === 'pre_show' && show.enabled) && !settledKinds.has('pre_show')" class="round-inline-note">
+        赛前秀结算前，管理员可在「额外秀参演名单」补派选手，也可在「额外秀选歌」补录曲目。
+      </p>
       <p v-if="state.shows && (canSaveChanges || canSaveLineupPlans) && dirty" class="round-inline-note">有未保存的修改。</p>
       <div v-if="planMode" class="round-toolbar" role="group" aria-label="额外秀开关">
         <t-button v-for="show in extraShows" :key="show.kind" size="small"

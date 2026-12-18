@@ -235,8 +235,9 @@
           </div>
           <div class="rule-actions">
             <t-popconfirm v-if="editable && (plan.phase === 'arranging' || plan.phase === 'applying')"
-              content="将已揭晓的暂别与危险结果写入正式名单？" @confirm="change({ action: 'apply' })">
-              <t-button theme="primary" :loading="busy" :disabled="!canConfirmResults || stageLive || stepPending || plan.rules.some(rule => !rule.stageId)">
+              content="确认舞台结果及管理员指定的危险名单？" @confirm="change({ action: 'apply' })">
+              <t-button theme="primary" :loading="busy" :disabled="!canConfirmResults || !!readError || stageLive || stepPending ||
+                plan.rules.some(rule => !rule.stageId) || manualDangerDirty || manualDangerInvalid">
                 确认舞台结果
               </t-button>
             </t-popconfirm>
@@ -260,6 +261,40 @@
             <t-button variant="text" @click="selectWorkspace('rules')">前往团内淘汰与内投</t-button>
           </div>
         </div>
+        <section v-if="canEditManualDanger || plan.manualDanger.length" class="rule-card">
+          <div class="rule-card-head">
+            <div>
+              <h3>管理员指定危险</h3>
+              <p v-if="canEditManualDanger">可跨团勾选选手。保存后，确认舞台结果时一并加入危险队列。</p>
+            </div>
+            <t-tag variant="light">已保存 {{ plan.manualDanger.length }} 人</t-tag>
+          </div>
+          <DangerListControls v-if="manualDangerTeams.length" v-model:team="manualDangerTeam" v-model:sort="manualDangerSort"
+            :teams="manualDangerTeams" />
+          <fieldset v-if="canEditManualDanger && manualDangerRows.length" class="manual-danger-list" :disabled="busy || !!readError">
+            <legend>选手</legend>
+            <label v-for="{ entry } in manualDangerRows" :key="entry.playerId">
+              <input v-model="manualDangerDraft" type="checkbox" :value="entry.playerId"
+                :disabled="!manualDangerEligible.has(entry.playerId) && !manualDangerDraft.includes(entry.playerId)" />
+              <span>{{ entry.playerName }} <small>{{ entry.teamName || entry.teamId || '未组队' }}</small></span>
+              <t-tag v-if="!manualDangerEligible.has(entry.playerId)" theme="warning" variant="light" size="small">资格已变更</t-tag>
+            </label>
+          </fieldset>
+          <ul v-else-if="manualDangerRows.length" class="manual-danger-list">
+            <li v-for="{ entry } in manualDangerRows" :key="entry.playerId">
+              {{ entry.playerName }} <small>{{ entry.teamName || entry.teamId || '未组队' }}</small>
+            </li>
+          </ul>
+          <p v-else>暂无符合资格的选手。</p>
+          <div v-if="canEditManualDanger" class="rule-actions">
+            <t-button theme="primary" variant="outline" :loading="busy"
+              :disabled="!!readError || !manualDangerDirty || manualDangerInvalid" @click="saveManualDanger">
+              保存指定名单（{{ manualDangerDraft.length }} 人）
+            </t-button>
+            <span v-if="manualDangerInvalid">请取消勾选资格已变更的选手。</span>
+            <span v-else-if="manualDangerDirty">请先保存指定名单，再确认舞台结果。</span>
+          </div>
+        </section>
         <p v-if="plan.phase === 'pk' && pendingPk">请先裁定或撤回进行中的 PK。</p>
         <p v-if="(plan.phase === 'pk' || plan.phase === 'confirmed') && eliminatedNames.length">
           本轮淘汰 · {{ eliminatedNames.join('、') }}
@@ -274,10 +309,12 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import AdminTeamBallot from './AdminTeamBallot.vue'
 import AudienceStageControl from './AudienceStageControl.vue'
+import DangerListControls from '../common/DangerListControls.vue'
 import RoundSections from '../common/RoundSections.vue'
 import { getAudienceReveal, getAudienceVoteRanking } from '../../services/api'
 import { getEliminationPlan, runAudienceStage, updateEliminationPlan } from '../../services/audienceStageService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
+import { useDangerList } from '../../composables/useDangerList'
 import type { EliminationBallotOutcome, EliminationMethod, EliminationMetric, EliminationPhase, EliminationPlan, EliminationPlanAction, EliminationRule } from '../../types/elimination'
 import type { AudienceRevealState, AudienceVoteRankingItem } from '../../types/performance'
 import { useRoute } from 'vue-router'
@@ -312,6 +349,7 @@ const quota = ref(1)
 const editingTeams = ref<string[]>([])
 const overallSelection = ref<string[]>([])
 const matchupSelection = ref<string[]>([])
+const manualDangerDraft = ref<string[]>([])
 const selection = ref<Record<string, string[]>>({})
 const orderDraft = ref<Record<string, string[]>>({})
 const methods = { popularity: '个人喜爱度最低', ballot: '团内投票', manual: '管理员指定' }
@@ -328,6 +366,21 @@ const bottomTeams = computed(() => {
 })
 const openBallotCount = computed(() => plan.value?.rules.filter(rule => rule.voteStatus === 'open').length ?? 0)
 const stageLive = computed(() => !!reveal.value?.stage && reveal.value.stage.revealedCount < reveal.value.stage.players.length)
+const canEditManualDanger = computed(() => props.editable && plan.value?.phase === 'arranging')
+const manualDangerEligible = computed(() => new Set(plan.value?.manualDangerCandidates.map(player => player.playerId)))
+const manualDangerSavedIds = computed(() => plan.value?.manualDanger.map(player => player.playerId) ?? [])
+const manualDangerDirty = computed(() => canEditManualDanger.value && (
+  manualDangerDraft.value.length !== manualDangerSavedIds.value.length ||
+  manualDangerDraft.value.some(id => !manualDangerSavedIds.value.includes(id))
+))
+const manualDangerInvalid = computed(() => canEditManualDanger.value &&
+  manualDangerDraft.value.some(id => !manualDangerEligible.value.has(id)))
+const { team: manualDangerTeam, sort: manualDangerSort, teams: manualDangerTeams, rows: manualDangerRows } =
+  useDangerList(() => {
+    const saved = plan.value?.manualDanger ?? []
+    if (!canEditManualDanger.value) return saved
+    return [...(plan.value?.manualDangerCandidates ?? []), ...saved.filter(player => !manualDangerEligible.value.has(player.playerId))]
+  }, 'team')
 const schedule = computed(() => plan.value?.schedule)
 const stepPending = computed(() => !!schedule.value && schedule.value.cursor < schedule.value.steps.length)
 const matchupStepReady = computed(() => {
@@ -396,6 +449,11 @@ function setPlan(value: EliminationPlan) {
       JSON.stringify(schedule.value?.matchupSelection) !== JSON.stringify(value.schedule?.matchupSelection)) {
     matchupSelection.value = []
   }
+  const savedIds = value.manualDanger.map(player => player.playerId)
+  if (savedIds.length !== manualDangerSavedIds.value.length ||
+      savedIds.some((id, index) => id !== manualDangerSavedIds.value[index])) {
+    manualDangerDraft.value = savedIds
+  }
   plan.value = value
   if (previousPhase !== value.phase && value.phase && value.phase !== 'arranging' && (previousPhase || !props.preferRules)) {
     workspace.value = 'results'
@@ -452,6 +510,10 @@ async function change(action: EliminationPlanAction) {
 
 async function startWorkspace(next: 'rules' | 'control') {
   if (await change({ action: 'start' })) await selectWorkspace(stepPending.value ? 'rules' : next)
+}
+
+async function saveManualDanger() {
+  await change({ action: 'saveManualDanger', playerIds: manualDangerDraft.value, expectedIds: manualDangerSavedIds.value })
 }
 
 function chooseBottomTeam() {
@@ -539,6 +601,9 @@ watch(() => props.roundId, async roundId => {
   method.value = 'popularity'
   ballotOutcome.value = 'farewell'
   editingTeams.value = []
+  manualDangerDraft.value = []
+  manualDangerTeam.value = ''
+  manualDangerSort.value = 'team'
   quota.value = 1
   loading.value = true
   error.value = ''
@@ -590,6 +655,16 @@ p { margin: 6px 0; }
 .rule-card { display: grid; gap: 8px; padding: 14px 0; border-top: 1px solid var(--td-component-stroke); }
 .team-order { padding-left: 24px; }
 .team-order li span { display: inline-block; min-width: 100px; }
+.manual-danger-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 8px 14px;
+  max-height: 330px;
+  overflow: auto;
+  padding: 8px 12px;
+}
+.manual-danger-list label { display: flex; align-items: center; gap: 7px; }
+.manual-danger-list small { color: var(--ink-muted); margin-inline-start: 4px; }
 summary { cursor: pointer; }
 fieldset { margin: 0; border: 1px solid var(--td-component-stroke); border-radius: 6px; }
 </style>

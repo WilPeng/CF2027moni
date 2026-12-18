@@ -45,7 +45,7 @@
         <!-- 左：危险队列 -->
         <div class="pk-queue-card">
           <div class="card-title">
-            <span>🔴 危险队列（按喜爱度从低到高）</span>
+            <span>🔴 危险队列</span>
             <span class="queue-count">{{ pkQueue.length }}人</span>
           </div>
           <div class="pk-size-control">
@@ -61,9 +61,11 @@
             />
             <span class="pk-size-hint">挑战者 + {{ opponentCount }} 名对手</span>
           </div>
+          <DangerListControls v-if="pkQueue.length" v-model:team="queueTeam" v-model:sort="queueSort"
+            :teams="queueTeams" original-label="按 PK 顺序" />
           <div class="pk-queue-list">
             <div
-              v-for="(entry, idx) in pkQueue"
+              v-for="{ entry, index: idx } in queueRows"
               :key="entry.playerId"
               class="pk-queue-item"
               :class="{ 'is-first': idx === 0 }"
@@ -72,7 +74,7 @@
               <span class="queue-name">{{ entry.playerName }}</span>
               <span class="queue-team">{{ entry.teamName || '未组队' }}</span>
               <span class="queue-votes">{{ entry.popularityVotes }}票</span>
-              <span class="queue-move">
+              <span v-if="queueTeam === '' && queueSort === 'original'" class="queue-move">
                 <t-button size="small" variant="text" :disabled="idx === 0" @click="moveDanger(idx, -1)">↑</t-button>
                 <t-button size="small" variant="text" :disabled="idx === pkQueue.length - 1" @click="moveDanger(idx, 1)">↓</t-button>
               </span>
@@ -535,6 +537,8 @@
 <script setup lang="ts">
 import RoundSections from '../../components/common/RoundSections.vue'
 import ShowSafetySummary from '../../components/common/ShowSafetySummary.vue'
+import DangerListControls from '../../components/common/DangerListControls.vue'
+import { useDangerList } from '../../composables/useDangerList'
 import EliminationStageWorkspace from '../../components/admin/EliminationStageWorkspace.vue'
 import type { EliminationPhase } from '../../types/elimination'
 
@@ -852,6 +856,7 @@ async function handleRestore(userId: string) {
 
 const dangerConfirmed = computed(() => !!store.dangerStatus?.confirmed)
 const pkQueue = computed(() => store.pkQueue)
+const { team: queueTeam, sort: queueSort, teams: queueTeams, rows: queueRows } = useDangerList(() => pkQueue.value)
 const pkHistory = computed(() => store.pkHistory)
 const currentPk = ref(store.currentPk)
 
