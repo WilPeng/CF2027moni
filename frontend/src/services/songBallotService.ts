@@ -87,13 +87,22 @@ export interface StageClaim {
   automatic?: boolean
 }
 
+interface DraftPlayer {
+  playerId: string
+  playerName: string
+}
+
 interface DraftTeam {
   teamId: string
   teamName: string
+  representative?: DraftPlayer
+  members?: DraftPlayer[]
 }
 
 interface DraftAttempt {
   teamId: string
+  id?: string
+  playerId?: string
   playerName: string
   value: number | null
 }
@@ -107,10 +116,12 @@ export interface SongDraft {
   game?: DraftGame
   turnMinutes: number
   ownTeamId?: string
+  ownRepresentative?: DraftPlayer
   teams: DraftTeam[]
   attempts?: DraftAttempt[]
   ownAttempt?: DraftAttempt
   canStart: boolean
+  canEditRepresentatives?: boolean
   resumeAttemptId?: string
   canPick: boolean
   canReveal: boolean
@@ -204,11 +215,15 @@ export function saveDraftScore(roundId: string, sessionId: string, attemptId: st
   return writeBallot('draft-score', { roundId, sessionId, attemptId, value })
 }
 
+export function setDraftRepresentative(roundId: string, sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null) {
+  return writeBallot('draft-representative', { roundId, sessionId, teamId, playerId, expectedAttemptId })
+}
+
 export function pickDraftSong(roundId: string, sessionId: string, turnIndex: number, poolId: string, stageId: string) {
   return writeBallot('draft-pick', { roundId, sessionId, turnIndex, poolId, stageId })
 }
 
 function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan' | 'roll' | 'revoke' | 'claim' |
-  'draft-start' | 'draft-score' | 'draft-pick', body: object) {
+  'draft-start' | 'draft-score' | 'draft-representative' | 'draft-pick', body: object) {
   return doRequest<BallotPage>(path + '/' + action, { method: 'POST', body: JSON.stringify(body) })
 }

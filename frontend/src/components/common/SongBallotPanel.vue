@@ -13,7 +13,7 @@
       <p v-if="ballot.error" role="alert">{{ ballot.error }}</p>
       <SongDraftBoard :key="ballot.sessionId" :ballot="ballot" :draft="ballot.draft" :round-id="roundId"
         :now="now" :admin="admin" :saving="saving" :attributes="admin ? undefined : playerAttributes"
-        @refresh="load()" @reveal="reveal" @pick="draftPick" />
+        @refresh="load()" @reveal="reveal" @pick="draftPick" @representative="assignDraftRepresentative" />
       <div v-if="admin && ballot.status !== 'settled'" class="ballot-budget">
         <t-button v-if="ballot.status === 'settling' && ballot.error" variant="outline" :loading="saving" @click="reveal">重试写入</t-button>
         <t-button v-if="ballot.status === 'open'" theme="danger" variant="outline" :loading="saving" @click="cancel">取消本轮决策</t-button>
@@ -218,7 +218,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { showLabels } from '../../types/showFormat'
-import { cancelSongBallot, claimSongStage, closeSongBallot, draftGames, getSongBallot, openSongBallot, pickDraftSong, revokeSongSubmission, rollTeamDice, saveTeamPlan, submitSongBallot } from '../../services/songBallotService'
+import { cancelSongBallot, claimSongStage, closeSongBallot, draftGames, getSongBallot, openSongBallot, pickDraftSong, revokeSongSubmission, rollTeamDice, saveTeamPlan, setDraftRepresentative, submitSongBallot } from '../../services/songBallotService'
 import type { BallotKind, BallotMode, BallotPool, BallotStage, DraftGame, RevokedSubmission, StageBid } from '../../services/songBallotService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useAuthStore } from '../../stores/authStore'
@@ -376,6 +376,10 @@ function reveal() {
 function draftPick(turnIndex: number, poolId: string, stageId: string) {
   const sessionId = ballot.value?.sessionId
   if (sessionId) void write(() => pickDraftSong(props.roundId, sessionId, turnIndex, poolId, stageId))
+}
+function assignDraftRepresentative(sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null) {
+  if (sessionId !== ballot.value?.sessionId) return
+  void write(() => setDraftRepresentative(props.roundId, sessionId, teamId, playerId, expectedAttemptId))
 }
 function send() {
   void write(() => submitSongBallot(props.roundId, choices.value, ballot.value?.reopenToken))

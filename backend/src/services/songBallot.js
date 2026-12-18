@@ -378,6 +378,27 @@ function assertDraftAction(ballot, team, { sessionId }) {
       ballot.deadline.getTime() <= Date.now()) throw formatError('本次轮选操作已截止，请刷新查看进度', 409)
 }
 
+async function setDraftRepresentative(ballot, team, { sessionId, playerId, expectedAttemptId }) {
+  if (ballot?.mode !== 'challenge' || ballot.sessionId !== sessionId || ballot.status !== 'open' ||
+      ballot.closedEarlyAt || ballot.draft.order || ballot.deadline.getTime() <= Date.now()) {
+    throw formatError('请在挑战截止和揭晓排位前调整出场代表', 409)
+  }
+  if (!team || !ballot.teamIds.includes(team.id) ||
+      (playerId !== null && !team.players.some(player => player.id === playerId))) {
+    throw formatError('请选择本队队员作为出场代表')
+  }
+  const draft = ballot.draft
+  const attempt = draft.attempts.find(item => item.teamId === team.id)
+  if (attempt?.value != null) throw formatError('本队成绩已提交，出场代表已锁定', 409)
+  if ((attempt?.id ?? null) !== expectedAttemptId) {
+    throw formatError('本队挑战状态已更新，请核对后重试', 409)
+  }
+  const representatives = (draft.representatives ?? []).filter(item => item.teamId !== team.id)
+  if (playerId !== null) representatives.push({ teamId: team.id, playerId })
+  const attempts = attempt && attempt.playerId !== playerId ? draft.attempts.filter(item => item !== attempt) : draft.attempts
+  return saveDraft(ballot, { ...draft, representatives, attempts })
+}
+
 async function writeDraftGame(ballot, team, playerId, payload, start) {
   assertDraftAction(ballot, team, payload)
   const { attemptId, value } = payload
@@ -385,6 +406,8 @@ async function writeDraftGame(ballot, team, playerId, payload, start) {
   if (ballot.mode !== 'challenge' || draft.order || typeof attemptId !== 'string' || !/^[\da-f-]{36}$/i.test(attemptId)) {
     throw formatError('当前没有可提交的排位挑战', 409)
   }
+  const representative = draft.representatives?.find(item => item.teamId === team.id)
+  if (representative && representative.playerId !== playerId) throw formatError('请由管理员指定的本队代表挑战', 403)
   const attempt = draft.attempts.find(item => item.teamId === team.id)
   if (attempt && (attempt.playerId !== playerId || attempt.id !== attemptId)) {
     throw formatError('本队的正式挑战机会已由队员使用', 409)
@@ -576,5 +599,5 @@ function scheduleSongBallots(server, loadContext) {
 module.exports = {
   assertSongBallotAllows, ballotKinds, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot,
   claimSongStage, fixedSongSeats, openSongBallot, previewSongPools, readSongBallot, reserveSongSeat, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, scheduleSongBallots,
-  settleSongBallot, songPoolsWithDetails, submissionId, draftSeatOptions, pickDraftSong, writeDraftGame
+  settleSongBallot, songPoolsWithDetails, submissionId, draftSeatOptions, pickDraftSong, setDraftRepresentative, writeDraftGame
 }

@@ -38,7 +38,15 @@
             <span v-if="draft.ownTeamId === team.teamId" class="team-pill">本队</span>
           </div>
           <span v-if="draft.game" class="rank-value" :class="{ 'rank-scored': team.value != null }">{{ team.value != null ? formatValue(team.value) : team.status }}</span>
-          <small v-if="team.playerName">{{ team.playerName }}</small>
+          <label v-if="admin && draft.canEditRepresentatives && team.value == null" class="draft-representative">
+            <span>出场代表</span>
+            <select :value="team.representative?.playerId ?? team.attemptPlayerId ?? ''" :disabled="saving || expired"
+              :aria-label="`${team.teamName}出场代表`" @change="changeRepresentative(team, $event)">
+              <option value="">队内自行决定</option>
+              <option v-for="player in team.members" :key="player.playerId" :value="player.playerId">{{ player.playerName }}</option>
+            </select>
+          </label>
+          <small v-else-if="team.playerName">{{ team.playerName }}</small>
           <small v-if="draft.order && draft.turn?.teamId === team.teamId" class="live-label">正在选曲</small>
         </li>
       </ol>
@@ -50,16 +58,18 @@
 
     <section v-if="!admin && draft.game && !draft.order && draft.ownTeamId" class="draft-section challenge-entry">
       <h3>本队正式挑战</h3>
+      <p v-if="draft.ownRepresentative && draft.ownAttempt?.value == null">本队出场代表为 {{ draft.ownRepresentative.playerName }}。</p>
       <p v-if="draft.ownAttempt?.value != null" class="submission-result">
         <strong>{{ formatValue(draft.ownAttempt.value) }}</strong><span>{{ draft.ownAttempt.playerName }}已为本队提交</span>
       </p>
       <PlayerPerformanceDrawView v-else-if="canPlay && (expanded || draft.resumeAttemptId) && gameAdapter" :stage-game="gameAdapter" />
       <template v-else-if="draft.canStart && !expired">
-        <p>队内商量好代表后，由代表开始挑战并提交成绩。</p>
+        <p v-if="!draft.ownRepresentative">队内商量好代表后，由代表开始挑战并提交成绩。</p>
         <t-button theme="primary" @click="expanded = true">打开{{ gameRules?.name }}</t-button>
       </template>
       <p v-else-if="expired">挑战已截止，等待揭榜。</p>
       <p v-else-if="draft.ownAttempt">{{ draft.ownAttempt.playerName }}已开始，等待成绩。</p>
+      <p v-else-if="draft.ownRepresentative && draft.ownRepresentative.playerId !== authStore.currentUser?.id">等待本队代表开始挑战。</p>
       <p v-else>剩余时间不足以开始正式挑战。</p>
     </section>
 
@@ -115,22 +125,33 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { draftGames, saveDraftScore, startDraftGame } from '../../services/songBallotService'
 import type { BallotPool, SongBallot, SongDraft } from '../../services/songBallotService'
 import { showLabels } from '../../types/showFormat'
 import type { ShowStageGameAdapter } from '../../types/showStageExperience'
 import type { Attrs } from '../../utils/songRating'
+import { useAuthStore } from '../../stores/authStore'
 import BallotSongCards from './BallotSongCards.vue'
 
 const PlayerPerformanceDrawView = defineAsyncComponent(() => import('../../views/player/PlayerPerformanceDrawView.vue'))
 const props = defineProps<{
   ballot: SongBallot; draft: SongDraft; roundId: string; now: number; admin?: boolean; saving: boolean; attributes?: Attrs
 }>()
-const emit = defineEmits<{ refresh: []; reveal: []; pick: [turnIndex: number, poolId: string, stageId: string] }>()
+const emit = defineEmits<{
+  refresh: []; reveal: []; pick: [turnIndex: number, poolId: string, stageId: string]
+  representative: [sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null]
+}>()
+const authStore = useAuthStore()
 const expanded = ref(false)
 let attemptId: string | undefined
+watch(() => props.draft.resumeAttemptId, (current, previous) => {
+  if (previous && current !== previous) {
+    expanded.value = false
+    attemptId = undefined
+  }
+})
 const gameRules = computed(() => props.draft.game && draftGames[props.draft.game])
 const secondsLeft = computed(() => Math.max(0, Math.ceil((Date.parse(props.ballot.deadline) - props.now) / 1000)))
 const expired = computed(() => secondsLeft.value === 0)
@@ -153,10 +174,33 @@ const rankedTeams = computed(() => (props.draft.order ?? props.draft.teams.map(t
   const attempt = props.draft.attempts?.find(item => item.teamId === team.teamId)
   return {
     ...team, value: props.draft.order ? team.value : attempt?.value,
-    playerName: attempt?.playerName,
+    playerName: attempt?.playerName ?? team.representative?.playerName,
+    attemptId: attempt?.id,
+    attemptPlayerId: attempt?.playerId,
     status: props.draft.order ? '未交成绩 · 抽签' : attempt ? '挑战进行中' : '待出场',
   }
 }))
+
+function changeRepresentative(team: (typeof rankedTeams.value)[number], event: Event) {
+  const select = event.target as HTMLSelectElement
+  const playerId = select.value || null
+  select.value = team.representative?.playerId ?? team.attemptPlayerId ?? ''
+  const { sessionId } = props.ballot
+  if (!sessionId) return
+  const submit = () => emit('representative', sessionId, team.teamId, playerId, team.attemptId ?? null)
+  if (!team.attemptPlayerId || team.attemptPlayerId === playerId) {
+    submit()
+    return
+  }
+  const dialog = DialogPlugin.confirm({
+    header: `调整「${team.teamName}」的出场代表？`,
+    body: `${team.playerName}正在挑战。确认后将结束这次未提交的挑战，由新的代表重新开始。`,
+    theme: 'warning',
+    onConfirm: () => { dialog.destroy(); submit() },
+    onClose: () => dialog.destroy(),
+  })
+}
+
 const gameAdapter = computed<ShowStageGameAdapter | undefined>(() => {
   const { game } = props.draft
   const { sessionId } = props.ballot
@@ -229,6 +273,8 @@ progress { display: block; width: 100%; height: .55rem; min-width: 1rem; accent-
 .draft-ranks li, .draft-queue li { display: grid; gap: .24rem; align-content: start; padding: .65rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); overflow-wrap: anywhere; }
 .draft-ranks li.rank-active, .draft-queue li[aria-current] { border-color: #9272ed; box-shadow: inset 0 3px #9272ed; }
 .draft-ranks li.rank-own { border-style: dashed; }
+.draft-representative { display: grid; gap: .25rem; font-size: .83rem; }
+.draft-representative select { min-width: 0; width: 100%; }
 .rank-line { display: flex; flex-wrap: wrap; align-items: center; gap: .36rem; }
 .rank-number { font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; min-width: 1.8rem; color: #352165; background: #e9dfff; border-radius: 6px; padding: .18rem; }
 .rank-value { font-size: .85rem; color: var(--ink-muted); }

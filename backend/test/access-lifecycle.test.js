@@ -2721,6 +2721,24 @@ test('song drafts rank one representative per team and settle snake turns, inclu
   const { sessionId } = opened.json.data.ballot
   const attempt = { sessionId, attemptId: randomUUID() }
   const attemptB = { sessionId, attemptId: randomUUID() }
+  const assign = (playerId, expectedAttemptId = null, actor = admin) =>
+    post('draft-representative', actor, { sessionId, teamId: 'a', playerId, expectedAttemptId })
+  assert.equal((await assign('delegate', null, delegate)).status, 403)
+  assert.equal((await assign('b')).status, 400)
+  const selected = await assign('delegate')
+  assert.equal(selected.status, 200, selected.json.error)
+  const adminTeam = selected.json.data.ballot.draft.teams.find(team => team.teamId === 'a')
+  assert.deepEqual(adminTeam.members.map(player => player.playerId).sort(), ['delegate', 'player'])
+  assert.equal(adminTeam.representative.playerId, 'delegate')
+  const restricted = (await get(captain)).draft
+  assert.equal(restricted.canStart, false)
+  assert.equal(restricted.ownRepresentative.playerId, 'delegate')
+  assert.equal(restricted.teams.find(team => team.teamId === 'a').members, undefined)
+  assert.equal((await get(b)).draft.ownRepresentative, undefined)
+  assert.equal((await assign(null)).status, 200)
+  assert.equal((await get(captain)).draft.canStart, true)
+  assert.equal((await assign('delegate')).status, 200)
+  assert.equal((await post('draft-start', captain, { sessionId, attemptId: randomUUID() })).status, 403)
   assert.equal((await post('draft-score', delegate, { ...attempt, value: 245 })).status, 409)
   const started = await post('draft-start', delegate, attempt)
   assert.equal(started.status, 200, started.json.error)
@@ -2731,24 +2749,32 @@ test('song drafts rank one representative per team and settle snake turns, inclu
   const teammateView = (await get(captain)).draft
   assert.equal(teammateView.ownAttempt.playerName, 'delegate')
   assert.equal(teammateView.resumeAttemptId, undefined)
+  assert.equal(teammateView.ownAttempt.id, undefined)
   assert.equal((await get(admin)).draft.resumeAttemptId, undefined)
   assert.equal((await post('draft-start', delegate, { sessionId, attemptId: reloaded.resumeAttemptId })).status, 200)
-  assert.equal((await post('draft-start', captain, { ...attempt, attemptId: randomUUID() })).status, 409)
+  assert.equal((await assign('player')).status, 409)
+  assert.equal((await assign('player', attempt.attemptId)).status, 200)
+  assert.equal((await get(delegate)).draft.resumeAttemptId, undefined)
+  assert.equal((await post('draft-score', delegate, { ...attempt, value: 245 })).status, 403)
+  const replacement = { sessionId, attemptId: randomUUID() }
+  assert.equal((await post('draft-start', captain, replacement)).status, 200)
   assert.equal((await post('draft-start', b, attemptB)).status, 200)
   const record = data.RoundSongBallot[0]
   record.draft.attempts.forEach(item => { item.startedAt -= 3000 })
   assert.equal((await post('draft-score', captain, { ...attempt, value: 130 })).status, 409)
-  for (const [token, details, value] of [[delegate, attempt, 245], [b, attemptB, 382]]) {
+  for (const [token, details, value] of [[captain, replacement, 245], [b, attemptB, 382]]) {
     assert.equal((await post('draft-score', token, { ...details, value })).status, 200)
   }
-  assert.equal((await post('draft-score', delegate, { ...attempt, value: 180 })).json.data.ballot.draft.ownAttempt.value, 245)
-  assert.equal((await get(delegate)).draft.resumeAttemptId, undefined)
+  assert.equal((await post('draft-score', captain, { ...replacement, value: 180 })).json.data.ballot.draft.ownAttempt.value, 245)
+  assert.equal((await get(captain)).draft.resumeAttemptId, undefined)
+  assert.equal((await assign('delegate', replacement.attemptId)).status, 409)
   assert.equal((await get(b)).draft.attempts, undefined)
   assert.equal((await post('close', admin)).status, 409)
   record.deadline = new Date(Date.now() - 10)
 
   const first = await get(delegate)
   assert.deepEqual(first.draft.order.map(team => [team.teamId, team.value]), [['a', 245], ['b', 382], ['c', null]])
+  assert.equal((await assign('delegate', replacement.attemptId)).status, 409)
   assert.deepEqual([first.draft.turn, ...first.draft.nextTurns].map(turn => turn.teamId), ['a', 'b', 'c', 'c', 'b', 'a'])
   assert.equal(first.draft.canPick, true)
   const pick = (token, turnIndex, poolId, stageId) => post('draft-pick', token, { sessionId, turnIndex, poolId, stageId })
