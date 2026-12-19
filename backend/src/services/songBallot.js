@@ -130,7 +130,7 @@ async function openSongBallot(round, context, format, { kinds, deadline, mode = 
   const end = typeof deadline === 'string' ? Date.parse(deadline) : NaN
   if (!Number.isFinite(end) || end <= Date.now()) throw formatError('截止时间须晚于当前时间')
   if (!['ranked', 'bidding', 'claim'].includes(mode) && !isSongDraft(mode)) throw formatError('请选择有效的选歌方式')
-  if (isSongDraft(mode) && (!Number.isInteger(turnMinutes) || turnMinutes < 1 || turnMinutes > 120)) {
+  if (mode === 'draw' && (!Number.isInteger(turnMinutes) || turnMinutes < 1 || turnMinutes > 120)) {
     throw formatError('每次轮选时间须为 1 至 120 分钟')
   }
   if (mode === 'challenge' && !Object.hasOwn(draftGames, game)) throw formatError('请选择可用的排位小游戏')
@@ -148,7 +148,7 @@ async function openSongBallot(round, context, format, { kinds, deadline, mode = 
   const ballot = {
     _id: round.id, roundId: round.id, gameId: round.gameId ?? context.season.gameId, kinds,
     mode, sessionId: randomUUID(), pools,
-    ...(isSongDraft(mode) && { draft: { ...(mode === 'challenge' && { game }), turnMinutes, attempts: [], picks: [], revision: 0 } }),
+    ...(isSongDraft(mode) && { draft: { ...(mode === 'challenge' ? { game } : { turnMinutes }), attempts: [], picks: [], revision: 0 } }),
     ...(mode === 'claim' && { claims: [], claimsRevision: 0 }),
     ...(mode === 'bidding' && { diceCount, teamPlans: [], plansRevision: 0, diceRevision: 0,
       diceRolls: teamIds.map(teamId => ({ teamId, faces: Array.from({ length: diceCount }, () => randomInt(1, 7)) })) }),
@@ -272,12 +272,9 @@ async function rollTeamDice(ballot, team, sessionId, playerId) {
 async function closeSongBallot(round, ballot, actorId, loadContext) {
   if (!ballot) throw formatError('本轮尚未开放选歌决策', 409)
   if (isSongDraft(ballot.mode)) {
-    if (ballot.status !== 'open' || ballot.deadline.getTime() <= Date.now()) return settleSongBallot(round, ballot, loadContext)
+    if (ballot.status !== 'open' || songBallotDue(ballot)) return settleSongBallot(round, ballot, loadContext)
     if (ballot.draft.order) throw formatError('本轮仍有队伍等待选曲', 409)
-    if (ballot.mode === 'challenge' && ballot.draft.attempts.filter(attempt => attempt.value != null).length !== ballot.teamIds.length) {
-      throw formatError('仍有队伍未交成绩，挑战将在截止时揭榜', 409)
-    }
-    return progressSongDraft(round, ballot, await loadContext(round), await findShowFormat(round), true)
+    return progressSongDraft(round, ballot, await loadContext(round), await findShowFormat(round), actorId)
   }
   if (ballot.status === 'open' && !ballot.closedEarlyAt && ballot.deadline.getTime() > Date.now()) {
     const closedEarlyAt = new Date()
@@ -441,40 +438,86 @@ function draftSeatOptions(ballot, format, context, teamId) {
   })
 }
 
-async function recordDraftPick(ballot, turn, seat, automatic) {
-  const pick = { ...seat, id: randomUUID(), teamId: turn.teamId, automatic, ...(automatic ? {} : { picked: true }) }
-  const next = { ...ballot.draft, picks: [...ballot.draft.picks, pick] }
-  const finished = next.picks.length === totalDraftTurns(ballot)
-  const basedOn = automatic ? ballot.deadline.getTime() : Date.now()
-  const deadline = new Date(finished ? Date.now() : basedOn + next.turnMinutes * 60000)
-  return saveDraft(ballot, next, { deadline, ...(finished && {
-    status: 'settling', results: next.picks.map(({ id, ...result }) => result)
-  }) }, !automatic)
+function makeDraftPick(turn, seat, { automatic = false, selectedByAdmin = false } = {}) {
+  return { ...seat, id: randomUUID(), teamId: turn.teamId, automatic,
+    ...(automatic ? {} : { picked: true }), ...(selectedByAdmin && { selectedByAdmin }) }
 }
 
-async function pickDraftSong(round, ballot, context, format, team, payload, loadContext) {
-  assertDraftAction(ballot, team, payload)
+async function recordDraftPick(ballot, pick) {
+  const { pendingPick, ...draft } = ballot.draft
+  const next = { ...draft, picks: [...draft.picks, pick] }
+  const finished = next.picks.length === totalDraftTurns(ballot)
+  const fields = {}
+  if (ballot.mode === 'draw') {
+    const basedOn = pick.automatic ? ballot.deadline.getTime() : Date.now()
+    fields.deadline = new Date(finished ? Date.now() : basedOn + next.turnMinutes * 60000)
+  }
+  return saveDraft(ballot, next, { ...fields, ...(finished && {
+    status: 'settling', results: next.picks.map(({ id, ...result }) => result)
+  }) }, ballot.mode === 'draw' && !pick.automatic)
+}
+
+function assertPickingTurn(ballot, { sessionId, turnIndex }) {
+  if (!isSongDraft(ballot?.mode) || ballot.sessionId !== sessionId || ballot.status !== 'open' ||
+      (ballot.mode === 'draw' && ballot.deadline.getTime() <= Date.now())) {
+    throw formatError('本次轮选操作已截止，请刷新查看进度', 409)
+  }
   const turn = draftTurn(ballot)
-  if (turn?.teamId !== team.id || turn.index !== payload.turnIndex) throw formatError('当前未轮到本队选曲', 409)
+  if (!turn || turn.index !== turnIndex) throw formatError('当前选曲顺位已更新，请刷新查看进度', 409)
+  return turn
+}
+
+async function pickDraftSong(round, ballot, context, format, team, payload, loadContext, admin) {
+  if (admin && ballot?.mode !== 'challenge') throw formatError('仅支持为挑战排位轮选代选', 403)
+  if (!admin && (!team || !ballot?.teamIds.includes(team.id))) {
+    throw formatError('只有本轮队员可以参与', 403)
+  }
+  const turn = assertPickingTurn(ballot, payload)
+  if (!admin && turn.teamId !== team.id) throw formatError('当前未轮到本队选曲', 409)
+  if (ballot.draft.pendingPick) throw formatError('本席已选曲，等待管理员推进', 409)
   await assertBallotConfiguration(round, ballot, context, format)
-  const seat = draftSeatOptions(ballot, format, context, team.id)
+  const seat = draftSeatOptions(ballot, format, context, turn.teamId)
     .find(seat => seat.poolId === payload.poolId && seat.stageId === payload.stageId)
   if (!seat) throw formatError('该席位已占用或选中后无法满足其他队伍的配额', 409)
-  const saved = await recordDraftPick(ballot, turn, seat, false)
+  const pick = makeDraftPick(turn, seat, { selectedByAdmin: admin })
+  if (ballot.mode === 'challenge') {
+    return saveDraft(ballot, { ...ballot.draft, pendingPick: pick }, {}, false)
+  }
+  const saved = await recordDraftPick(ballot, pick)
   return saved.status === 'settling' ? settleSongBallot(round, saved, loadContext) : saved
 }
 
-async function progressSongDraft(round, ballot, context, format, early = false) {
+async function advanceDraftTurn(round, ballot, context, format, payload, loadContext) {
+  if (ballot?.mode !== 'challenge') throw formatError('仅挑战排位轮选可手动推进', 409)
+  const turn = assertPickingTurn(ballot, payload)
+  const { pendingPick } = ballot.draft
+  if ((pendingPick?.id ?? null) !== payload.expectedPickId) {
+    throw formatError('本席选曲已更新，请核对后重试', 409)
+  }
+  await assertBallotConfiguration(round, ballot, context, format)
+  const pick = pendingPick ?? makeDraftPick(turn, timeoutSeat(ballot, turn, draftSeatOptions(ballot, format, context, turn.teamId)),
+    { automatic: true, selectedByAdmin: true })
+  const saved = await recordDraftPick(ballot, pick)
+  return saved.status === 'settling' ? settleSongBallot(round, saved, loadContext) : saved
+}
+
+async function progressSongDraft(round, ballot, context, format, earlyAdminId) {
   await assertBallotConfiguration(round, ballot, context, format)
   if (!ballot.draft.order) {
-    const basedOn = early ? Date.now() : ballot.deadline.getTime()
-    ballot = await saveDraft(ballot, { ...ballot.draft, order: draftOrder(ballot) },
-      { deadline: new Date(basedOn + ballot.draft.turnMinutes * 60000) }, false)
+    const fields = {}
+    if (ballot.mode === 'draw') {
+      const basedOn = earlyAdminId ? Date.now() : ballot.deadline.getTime()
+      fields.deadline = new Date(basedOn + ballot.draft.turnMinutes * 60000)
+    } else if (earlyAdminId) {
+      fields.closedEarlyAt = new Date()
+      fields.closedBy = earlyAdminId
+    }
+    ballot = await saveDraft(ballot, { ...ballot.draft, order: draftOrder(ballot) }, fields, false)
   }
-  while (ballot.status === 'open' && ballot.deadline.getTime() <= Date.now()) {
+  while (ballot.mode === 'draw' && ballot.status === 'open' && ballot.deadline.getTime() <= Date.now()) {
     const turn = draftTurn(ballot)
     const seats = draftSeatOptions(ballot, format, context, turn.teamId)
-    ballot = await recordDraftPick(ballot, turn, timeoutSeat(ballot, turn, seats), true)
+    ballot = await recordDraftPick(ballot, makeDraftPick(turn, timeoutSeat(ballot, turn, seats), { automatic: true }))
   }
   announceSongBallot(ballot)
   return ballot
@@ -547,8 +590,14 @@ async function assertBallotConfiguration(round, ballot, context, format) {
   return teams
 }
 
+function songBallotDue(ballot) {
+  if (ballot?.status === 'settling') return true
+  return ballot?.status === 'open' && !(ballot.mode === 'challenge' && ballot.draft.order) &&
+    (Boolean(ballot.closedEarlyAt) || ballot.deadline.getTime() <= Date.now())
+}
+
 async function settleSongBallot(round, ballot, loadContext) {
-  if (!ballot || ballot.status === 'settled' || (!ballot.closedEarlyAt && ballot.deadline.getTime() > Date.now())) return ballot
+  if (!songBallotDue(ballot)) return ballot
   try {
     const format = await findShowFormat(round)
     if (ballot.status === 'open') {
@@ -578,8 +627,11 @@ function scheduleSongBallots(server, loadContext) {
     if (running) return
     running = true
     try {
-      const due = await collection().find({ status: { $in: ['open', 'settling'] },
-        $or: [{ deadline: { $lte: new Date() } }, { closedEarlyAt: { $exists: true } }] }).toArray()
+      const due = await collection().find({ $or: [
+        { status: 'settling' },
+        { status: 'open', $nor: [{ mode: 'challenge', 'draft.order': { $exists: true } }],
+          $or: [{ deadline: { $lte: new Date() } }, { closedEarlyAt: { $exists: true } }] }
+      ] }).toArray()
       for (const ballot of due) {
         const round = await Round.findOne({ id: ballot.roundId })
         if (round) await withRoundMutation(round, async () => settleSongBallot(round, await readSongBallot(round), loadContext))
@@ -599,5 +651,6 @@ function scheduleSongBallots(server, loadContext) {
 module.exports = {
   assertSongBallotAllows, ballotKinds, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot,
   claimSongStage, fixedSongSeats, openSongBallot, previewSongPools, readSongBallot, reserveSongSeat, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, scheduleSongBallots,
-  settleSongBallot, songPoolsWithDetails, submissionId, draftSeatOptions, pickDraftSong, setDraftRepresentative, writeDraftGame
+  settleSongBallot, songBallotDue, songPoolsWithDetails, submissionId,
+  advanceDraftTurn, draftSeatOptions, pickDraftSong, setDraftRepresentative, writeDraftGame
 }

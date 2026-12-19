@@ -13,9 +13,9 @@
       <p v-if="ballot.error" role="alert">{{ ballot.error }}</p>
       <SongDraftBoard :key="ballot.sessionId" :ballot="ballot" :draft="ballot.draft" :round-id="roundId"
         :now="now" :admin="admin" :saving="saving" :attributes="admin ? undefined : playerAttributes"
-        @refresh="load()" @reveal="reveal" @pick="draftPick" @representative="assignDraftRepresentative" />
+        @refresh="load()" @reveal="reveal" @pick="draftPick" @advance="advanceTurn" @representative="assignDraftRepresentative" />
       <div v-if="admin && ballot.status !== 'settled'" class="ballot-budget">
-        <t-button v-if="ballot.status === 'settling' && ballot.error" variant="outline" :loading="saving" @click="reveal">重试写入</t-button>
+        <t-button v-if="ballot.status === 'settling' && ballot.error" variant="outline" :loading="saving" @click="reveal()">重试写入</t-button>
         <t-button v-if="ballot.status === 'open'" theme="danger" variant="outline" :loading="saving" @click="cancel">取消本轮决策</t-button>
       </div>
     </template>
@@ -203,10 +203,11 @@
       <label class="ballot-field"><span>{{ mode === 'challenge' ? '挑战截止时间' : '计划揭签时间' }}（本地时间）</span>
         <input v-model="deadline" type="datetime-local" required :disabled="!page.canOpen || saving" />
       </label>
-      <label class="ballot-field"><span>每席可用时间（分钟）</span>
+      <label v-if="mode === 'draw'" class="ballot-field"><span>每席可用时间（分钟）</span>
         <input v-model.number="turnMinutes" type="number" min="1" max="120" step="1" required :disabled="!page.canOpen || saving" />
       </label>
-      <t-button type="submit" theme="primary" :disabled="!page.canOpen || !selectedKinds.length || !deadline || !validTurnMinutes" :loading="saving">
+      <p v-else class="round-inline-note">揭榜后，每席选歌不限时，由管理员推进。</p>
+      <t-button type="submit" theme="primary" :disabled="!page.canOpen || !selectedKinds.length || !deadline || (mode === 'draw' && !validTurnMinutes)" :loading="saving">
         {{ mode === 'challenge' ? '开放排位挑战' : '建立抽签场' }}
       </t-button>
     </form>
@@ -218,7 +219,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { showLabels } from '../../types/showFormat'
-import { cancelSongBallot, claimSongStage, closeSongBallot, draftGames, getSongBallot, openSongBallot, pickDraftSong, revokeSongSubmission, rollTeamDice, saveTeamPlan, setDraftRepresentative, submitSongBallot } from '../../services/songBallotService'
+import { advanceDraftTurn, cancelSongBallot, claimSongStage, closeSongBallot, draftGames, getSongBallot, openSongBallot, pickDraftSong, revokeSongSubmission, rollTeamDice, saveTeamPlan, setDraftRepresentative, submitSongBallot } from '../../services/songBallotService'
 import type { BallotKind, BallotMode, BallotPool, BallotStage, DraftGame, RevokedSubmission, StageBid } from '../../services/songBallotService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useAuthStore } from '../../stores/authStore'
@@ -370,12 +371,15 @@ async function write(action: () => ReturnType<typeof getSongBallot>) {
 function open() {
   void write(() => openSongBallot(props.roundId, selectedKinds.value, new Date(deadline.value).toISOString(), mode.value, game.value, turnMinutes.value))
 }
-function reveal() {
+function reveal(sessionId?: string) {
+  if (sessionId && sessionId !== ballot.value?.sessionId) return
   void write(() => closeSongBallot(props.roundId))
 }
-function draftPick(turnIndex: number, poolId: string, stageId: string) {
-  const sessionId = ballot.value?.sessionId
-  if (sessionId) void write(() => pickDraftSong(props.roundId, sessionId, turnIndex, poolId, stageId))
+function draftPick(sessionId: string, turnIndex: number, poolId: string, stageId: string) {
+  if (sessionId === ballot.value?.sessionId) void write(() => pickDraftSong(props.roundId, sessionId, turnIndex, poolId, stageId))
+}
+function advanceTurn(sessionId: string, turnIndex: number, expectedPickId: string | null) {
+  if (sessionId === ballot.value?.sessionId) void write(() => advanceDraftTurn(props.roundId, sessionId, turnIndex, expectedPickId))
 }
 function assignDraftRepresentative(sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null) {
   if (sessionId !== ballot.value?.sessionId) return
@@ -440,6 +444,7 @@ let lastDeadlineRefresh = 0
 const timer = window.setInterval(() => {
   now.value = Date.now()
   if (ballot.value && ballot.value.status !== 'settled' && deadlineReached.value &&
+      !(ballot.value.mode === 'challenge' && ballot.value.status === 'open' && ballot.value.draft?.order) &&
       !loading.value && now.value - lastDeadlineRefresh >= 4000) {
     lastDeadlineRefresh = now.value
     void load()

@@ -6,8 +6,8 @@ const { normalizeBallot } = require('../services/songBallotAllocation')
 const { draftGames, isSongDraft, draftTurn, totalDraftTurns } = require('../services/songDraft')
 const {
   assertSongBallotAllows, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, claimSongStage, closeSongBallot, fixedSongSeats, openSongBallot, previewSongPools,
-  readSongBallot, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, settleSongBallot, songPoolsWithDetails, submissionId,
-  draftSeatOptions, pickDraftSong, setDraftRepresentative, writeDraftGame
+  readSongBallot, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, settleSongBallot, songBallotDue, songPoolsWithDetails, submissionId,
+  advanceDraftTurn, draftSeatOptions, pickDraftSong, setDraftRepresentative, writeDraftGame
 } = require('../services/songBallot')
 
 function guardTeamSongWrite(resolveRound, handler, options) {
@@ -61,7 +61,7 @@ function ballotView(ballot, context, actor, format) {
   const describeSeat = seat => ({ ...seat, teamName: context.teamsById.get(seat.teamId)?.name ?? seat.teamId })
   let draft
   if (isSongDraft(mode)) {
-    const { game, turnMinutes, order, attempts, picks, representatives = [] } = ballot.draft
+    const { game, turnMinutes, order, attempts, picks, pendingPick, representatives = [] } = ballot.draft
     const turn = draftTurn(ballot)
     const ownAttempt = attempts.find(attempt => attempt.teamId === ownTeam?.id)
     const challengeOpen = mode === 'challenge' && open && !order
@@ -74,14 +74,17 @@ function ballotView(ballot, context, actor, format) {
     }
     const ownRepresentative = describeRepresentative(ownTeam?.id)
     const canRepresent = !ownRepresentative || ownRepresentative.playerId === actor.userId
-    const canPick = accepting && !!turn && turn.teamId === ownTeam.id &&
+    const canAdvance = admin && mode === 'challenge' && status === 'open' && !!turn
+    const ownsTurn = !!turn && turn.teamId === ownTeam?.id
+    const canPick = !!turn && !pendingPick &&
+      (mode === 'challenge' ? status === 'open' && (admin || ownsTurn) : accepting && ownsTurn) &&
       teams.length === ballot.teamIds.length && ballot.teamIds.every(teamId => context.teamsById.has(teamId))
     const describeAttempt = ({ id, teamId, playerId, value }) => ({
       teamId, value: value ?? null, ...(admin && { id, playerId }),
       playerName: context.teamsById.get(teamId)?.players.find(player => player.id === playerId)?.name ?? '队员'
     })
     draft = {
-      game, turnMinutes, ownTeamId: ownTeam?.id, ownRepresentative,
+      game, ...(mode === 'draw' && { turnMinutes }), ownTeamId: ownTeam?.id, ownRepresentative,
       teams: ballot.teamIds.map(teamId => ({
         ...describeSeat({ teamId }),
         ...(admin && mode === 'challenge' && {
@@ -95,16 +98,17 @@ function ballotView(ballot, context, actor, format) {
         remainingTime >= draftGames[game].minimumStartTime,
       ...(challengeOpen && accepting && canRepresent && ownAttempt?.playerId === actor.userId &&
         ownAttempt.value == null && { resumeAttemptId: ownAttempt.id }),
-      canReveal: admin && status === 'open' && !order && (mode === 'draw' ||
-        attempts.filter(attempt => attempt.value != null).length === ballot.teamIds.length),
+      canReveal: admin && status === 'open' && !order,
       order: order?.map(describeSeat),
       turn: turn && describeSeat(turn),
       nextTurns: Array.from({ length: 5 }, (_, i) => turn && draftTurn(ballot, turn.index + i + 1))
         .filter(Boolean).map(describeSeat),
       totalTurns: totalDraftTurns(ballot),
       picks: picks.map(describeSeat),
+      pendingPick: pendingPick && describeSeat(pendingPick),
       canPick,
-      available: canPick ? draftSeatOptions(ballot, format, context, ownTeam.id) : []
+      canAdvance,
+      available: canPick ? draftSeatOptions(ballot, format, context, turn.teamId) : []
     }
   }
   return {
@@ -142,7 +146,7 @@ function createSongBallotRouter(resolveRound, loadContext) {
 
   router.get('/', auth, endpoint(async (round, req) => {
     let ballot = await readSongBallot(round)
-    if (ballot && ballot.status !== 'settled' && !ballot.error && (ballot.closedEarlyAt || ballot.deadline.getTime() <= Date.now())) {
+    if (songBallotDue(ballot) && !ballot.error) {
       ballot = await withRoundMutation(round, async () => settleSongBallot(round, await readSongBallot(round), loadContext))
     }
     if (!ballot && req.user.role !== 'admin' && req.query.preview !== '1') return { ballot: null }
@@ -197,10 +201,15 @@ function createSongBallotRouter(resolveRound, loadContext) {
   })))
 
   router.post('/draft-pick', auth, endpoint((round, req) => withRoundMutation(round, async () => {
-    if (req.user.role === 'admin') throw formatError('请使用本轮队员身份选曲', 403)
     const [context, ballot, format] = await Promise.all([loadContext(round), readSongBallot(round), findShowFormat(round)])
     const team = ballotRoster(context).find(team => team.players.some(player => player.id === req.user.userId))
-    const saved = await pickDraftSong(round, ballot, context, format, team, req.body ?? {}, loadContext)
+    const saved = await pickDraftSong(round, ballot, context, format, team, req.body ?? {}, loadContext, req.user.role === 'admin')
+    return { ballot: ballotView(saved, context, req.user, format) }
+  })))
+
+  router.post('/draft-advance', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {
+    const [context, ballot, format] = await Promise.all([loadContext(round), readSongBallot(round), findShowFormat(round)])
+    const saved = await advanceDraftTurn(round, ballot, context, format, req.body ?? {}, loadContext)
     return { ballot: ballotView(saved, context, req.user, format) }
   })))
 

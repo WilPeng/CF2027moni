@@ -13,7 +13,7 @@
           <p v-else-if="draft.game && !draft.order">{{ gameRules?.rule }} · 每队一次正式机会</p>
           <p v-else-if="!draft.order">所有队伍等概率排位，揭晓后按签位轮流选曲。</p>
         </div>
-        <div v-if="ballot.status === 'open'" class="draft-countdown">
+        <div v-if="ballot.status === 'open' && timed" class="draft-countdown">
           <span>{{ draft.turn ? '本席剩余' : draft.game ? '挑战剩余' : '距计划揭签' }}</span>
           <strong>{{ timeLeft }}</strong>
         </div>
@@ -47,12 +47,12 @@
             </select>
           </label>
           <small v-else-if="team.playerName">{{ team.playerName }}</small>
-          <small v-if="draft.order && draft.turn?.teamId === team.teamId" class="live-label">正在选曲</small>
+          <small v-if="draft.turn?.teamId === team.teamId" class="live-label">{{ draft.pendingPick ? '已选曲' : '正在选曲' }}</small>
         </li>
       </ol>
       <p v-if="draft.game && !draft.order" class="draft-rule">同成绩抽签排序。截止时，未交成绩的队伍在已交队伍之后抽签。</p>
-      <t-button v-if="admin && draft.canReveal && !expired" theme="primary" :loading="saving" @click="emit('reveal')">
-        {{ draft.game ? '揭晓排名并开始轮选' : '揭晓签位并开始轮选' }}
+      <t-button v-if="admin && draft.canReveal && !expired" theme="primary" :loading="saving" @click="reveal">
+        {{ manual ? '提前结束挑战并揭榜' : '揭晓签位并开始轮选' }}
       </t-button>
     </section>
 
@@ -76,20 +76,27 @@
     <section v-if="draft.turn" class="draft-section" aria-label="接下来的选曲轮次">
       <header class="draft-section-head">
         <h3>选曲接力</h3>
-        <span>每席 {{ draft.turnMinutes }} 分钟，超时从可用席位中抽取</span>
+        <span v-if="manual">选曲不限时，由管理员推进</span>
+        <span v-else>每席 {{ draft.turnMinutes }} 分钟，超时从可用席位中抽取</span>
       </header>
       <ol class="draft-queue">
         <li v-for="turn in [draft.turn, ...draft.nextTurns]" :key="turn.index" :aria-current="turn.index === draft.turn.index ? 'step' : undefined">
           <small>第 {{ turn.index + 1 }} 席</small><strong>{{ turn.teamName }}</strong>
         </li>
       </ol>
+      <p v-if="draft.pendingPick" role="status">
+        {{ pickLabel(draft.pendingPick.poolId, draft.pendingPick.stageId) }}，等待管理员确认本席。
+      </p>
+      <t-button v-if="draft.canAdvance" theme="primary" :variant="draft.pendingPick ? 'base' : 'outline'" :loading="saving" @click="advance">
+        {{ draft.pendingPick ? lastTurn ? '确认最后一席并结算' : '确认本席并推进' : lastTurn ? '抽取最后一席并结算' : '抽取本席并推进' }}
+      </t-button>
     </section>
 
     <section class="draft-section" aria-label="曲目席位">
       <header class="draft-section-head">
         <h3>曲目席位</h3>
-        <span v-if="draft.canPick && !expired" class="live-label">本队任一成员可确认一席</span>
-        <span v-else-if="draft.turn && draft.ownTeamId">轮到本队时可确认曲目</span>
+        <span v-if="draft.canPick && !expired" class="live-label">{{ admin ? '可为当前队伍代选一席' : '本队任一成员可选一席' }}</span>
+        <span v-else-if="draft.turn && draft.ownTeamId && !draft.pendingPick">轮到本队时可选曲</span>
       </header>
       <BallotSongCards v-for="pool in ballot.pools" :key="pool.id" :pool="pool" :heading="poolName(pool)" :attributes="attributes">
         <template #stage-action="{ stage }">
@@ -100,12 +107,12 @@
             </div>
             <div v-if="stagePicks(pool.id, stage.id).length" class="seat-owners">
               <span v-for="pick in stagePicks(pool.id, stage.id)" :key="pick.id" class="team-pill" :class="{ 'seat-own': pick.teamId === draft.ownTeamId }">
-                {{ pick.teamName }} <small v-if="pick.automatic">超时抽取</small>
+                {{ pick.teamName }} <small v-if="pick.automatic || pick.selectedByAdmin">{{ pickSource(pick) }}</small>
               </span>
             </div>
             <t-button v-if="draft.canPick && !expired && draft.available.some(item => item.poolId === pool.id && item.stageId === stage.id)"
-              theme="primary" size="small" :disabled="saving" :aria-label="`确认选曲《${stage.songName}》`"
-              @click="confirmPick(pool.id, stage.id, stage.songName)">确认选曲</t-button>
+              theme="primary" size="small" :disabled="saving" :aria-label="`${admin ? '代选' : '选曲'}《${stage.songName}》`"
+              @click="confirmPick(pool.id, stage.id, stage.songName)">{{ admin ? '管理员代选' : '确认选曲' }}</t-button>
           </div>
         </template>
       </BallotSongCards>
@@ -117,7 +124,7 @@
         <li v-for="pick in draft.picks" :key="pick.id">
           <strong>{{ pick.teamName }}</strong>
           <span>{{ pickLabel(pick.poolId, pick.stageId) }}</span>
-          <span>{{ pick.automatic ? '超时抽取' : '队伍确认' }}</span>
+          <span>{{ pickSource(pick) }}</span>
         </li>
       </ol>
     </details>
@@ -128,7 +135,7 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { draftGames, saveDraftScore, startDraftGame } from '../../services/songBallotService'
-import type { BallotPool, SongBallot, SongDraft } from '../../services/songBallotService'
+import type { BallotPool, SongBallot, SongDraft, StageClaim } from '../../services/songBallotService'
 import { showLabels } from '../../types/showFormat'
 import type { ShowStageGameAdapter } from '../../types/showStageExperience'
 import type { Attrs } from '../../utils/songRating'
@@ -140,7 +147,8 @@ const props = defineProps<{
   ballot: SongBallot; draft: SongDraft; roundId: string; now: number; admin?: boolean; saving: boolean; attributes?: Attrs
 }>()
 const emit = defineEmits<{
-  refresh: []; reveal: []; pick: [turnIndex: number, poolId: string, stageId: string]
+  refresh: []; reveal: [sessionId: string]; pick: [sessionId: string, turnIndex: number, poolId: string, stageId: string]
+  advance: [sessionId: string, turnIndex: number, expectedPickId: string | null]
   representative: [sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null]
 }>()
 const authStore = useAuthStore()
@@ -153,8 +161,11 @@ watch(() => props.draft.resumeAttemptId, (current, previous) => {
   }
 })
 const gameRules = computed(() => props.draft.game && draftGames[props.draft.game])
+const manual = computed(() => props.ballot.mode === 'challenge')
+const timed = computed(() => !manual.value || !props.draft.order)
+const lastTurn = computed(() => props.draft.turn?.index === props.draft.totalTurns - 1)
 const secondsLeft = computed(() => Math.max(0, Math.ceil((Date.parse(props.ballot.deadline) - props.now) / 1000)))
-const expired = computed(() => secondsLeft.value === 0)
+const expired = computed(() => timed.value && secondsLeft.value === 0)
 const canPlay = computed(() => !expired.value && (props.draft.canStart || !!props.draft.resumeAttemptId))
 const timeLeft = computed(() => {
   const seconds = secondsLeft.value
@@ -166,6 +177,7 @@ const headline = computed(() => {
   const { turn, ownTeamId } = props.draft
   if (props.ballot.status === 'settled') return '本轮曲目已确认'
   if (props.ballot.status === 'settling') return '正在写入选曲结果'
+  if (props.draft.pendingPick) return `${props.draft.pendingPick.teamName}已选曲`
   if (turn) return turn.teamId === ownTeamId ? '轮到本队选曲' : `${turn.teamName}正在选曲`
   return gameRules.value?.name ?? '等候签位揭晓'
 })
@@ -238,13 +250,48 @@ function pickLabel(poolId: string, stageId: string) {
   const pool = props.ballot.pools.find(item => item.id === poolId)
   return pool && `${poolName(pool)} · ${pool.stages.find(stage => stage.id === stageId)?.songName ?? ''}`
 }
+function pickSource(pick: StageClaim) {
+  if (pick.automatic) return pick.selectedByAdmin ? '管理员抽取' : '超时抽取'
+  return pick.selectedByAdmin ? '管理员代选' : '队伍确认'
+}
+function reveal() {
+  const { sessionId } = props.ballot
+  if (!sessionId) return
+  if (!manual.value) {
+    emit('reveal', sessionId)
+    return
+  }
+  const missing = props.draft.teams.length - scoresLocked.value
+  const dialog = DialogPlugin.confirm({
+    header: '提前结束挑战并揭榜？',
+    body: missing ? `还有 ${missing} 队未提交成绩，将排在已交成绩的队伍之后抽签。揭榜后开始不限时选曲。` : '按已提交的成绩揭榜，开始不限时选曲。',
+    onConfirm: () => { dialog.destroy(); emit('reveal', sessionId) },
+    onClose: () => dialog.destroy(),
+  })
+}
 function confirmPick(poolId: string, stageId: string, title: string) {
   const turn = props.draft.turn
-  if (!turn) return
+  const { sessionId } = props.ballot
+  if (!turn || !sessionId) return
   const dialog = DialogPlugin.confirm({
-    header: `确认选曲《${title}》`,
-    body: '确认后锁定这一席，选曲顺序将交给下一队。',
-    onConfirm: () => { dialog.destroy(); emit('pick', turn.index, poolId, stageId) },
+    header: props.admin ? `为「${turn.teamName}」代选《${title}》` : `确认选曲《${title}》`,
+    body: manual.value ? '选曲后锁定这一席，由管理员确认并推进。' : '确认后锁定这一席，选曲顺序将交给下一队。',
+    onConfirm: () => { dialog.destroy(); emit('pick', sessionId, turn.index, poolId, stageId) },
+    onClose: () => dialog.destroy(),
+  })
+}
+function advance() {
+  const { turn, pendingPick } = props.draft
+  const { sessionId } = props.ballot
+  if (!turn || !sessionId) return
+  if (pendingPick) {
+    emit('advance', sessionId, turn.index, pendingPick.id)
+    return
+  }
+  const dialog = DialogPlugin.confirm({
+    header: `为「${turn.teamName}」抽取本席？`,
+    body: lastTurn.value ? '将从可用曲目中抽取一席，并结算本轮选曲。' : '将从可用曲目中抽取一席，并切换到下一顺位。',
+    onConfirm: () => { dialog.destroy(); emit('advance', sessionId, turn.index, null) },
     onClose: () => dialog.destroy(),
   })
 }

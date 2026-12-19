@@ -85,6 +85,7 @@ export interface StageClaim {
   teamName: string
   assigned?: boolean
   automatic?: boolean
+  selectedByAdmin?: boolean
 }
 
 interface DraftPlayer {
@@ -114,7 +115,7 @@ interface DraftTurn extends DraftTeam {
 
 export interface SongDraft {
   game?: DraftGame
-  turnMinutes: number
+  turnMinutes?: number
   ownTeamId?: string
   ownRepresentative?: DraftPlayer
   teams: DraftTeam[]
@@ -124,12 +125,14 @@ export interface SongDraft {
   canEditRepresentatives?: boolean
   resumeAttemptId?: string
   canPick: boolean
+  canAdvance: boolean
   canReveal: boolean
   order?: (DraftTeam & { value: number | null })[]
   turn: DraftTurn | null
   nextTurns: DraftTurn[]
   totalTurns: number
   picks: StageClaim[]
+  pendingPick?: StageClaim
   available: { poolId: string; stageId: string }[]
 }
 
@@ -176,7 +179,7 @@ export function getSongBallot(roundId: string, preview = false) {
 }
 
 export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: string, mode: BallotMode, game: DraftGame, turnMinutes: number) {
-  return writeBallot('open', { roundId, kinds, deadline, mode, turnMinutes, ...(mode === 'challenge' && { game }) })
+  return writeBallot('open', { roundId, kinds, deadline, mode, ...(mode === 'challenge' ? { game } : { turnMinutes }) })
 }
 
 export function submitSongBallot(roundId: string, choices: BallotChoice[], reopenToken?: string) {
@@ -223,7 +226,11 @@ export function pickDraftSong(roundId: string, sessionId: string, turnIndex: num
   return writeBallot('draft-pick', { roundId, sessionId, turnIndex, poolId, stageId })
 }
 
+export function advanceDraftTurn(roundId: string, sessionId: string, turnIndex: number, expectedPickId: string | null) {
+  return writeBallot('draft-advance', { roundId, sessionId, turnIndex, expectedPickId })
+}
+
 function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan' | 'roll' | 'revoke' | 'claim' |
-  'draft-start' | 'draft-score' | 'draft-representative' | 'draft-pick', body: object) {
+  'draft-start' | 'draft-score' | 'draft-representative' | 'draft-pick' | 'draft-advance', body: object) {
   return doRequest<BallotPage>(path + '/' + action, { method: 'POST', body: JSON.stringify(body) })
 }

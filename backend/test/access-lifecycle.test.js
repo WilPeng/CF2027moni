@@ -9,6 +9,7 @@ const data = Object.fromEntries(config.collectionNames.map(name => [name, []]))
 function matches(row, query) {
   return Object.entries(query).every(([key, value]) => {
     if (key === '$or') return value.some(condition => matches(row, condition))
+    if (key === '$nor') return !value.some(condition => matches(row, condition))
     const path = key.split('.')
     const parent = path.slice(0, -1).reduce((item, part) => item?.[part], row)
     const field = path.at(-1)
@@ -2678,7 +2679,7 @@ test('captains can race for released claim-mode seats without breaking X groups 
   assert.equal((await pick(captainA, 'x_show-2', 'x4')).status, 409)
 })
 
-test('song drafts rank one representative per team and settle snake turns, including offline teams', async t => {
+test('challenge song drafts rank representatives and reserve snake turn advancement for admins', async t => {
   resetFixtures()
   const { randomUUID } = require('node:crypto')
   const roundId = 'song-draft-round'
@@ -2705,15 +2706,40 @@ test('song drafts rank one representative per team and settle snake turns, inclu
   const path = '/performance/show-format/song-ballot'
   const post = (action, token, body) => request(path + '/' + action, { token, method: 'POST', body: { roundId, ...body } })
   const get = async token => (await request(path + '?roundId=' + roundId, { token })).json.data.ballot
-  const setup = { kinds: ['team_show', 'x_show'], turnMinutes: 1, deadline: new Date(Date.now() + 120_000).toISOString() }
+  const setup = { kinds: ['team_show', 'x_show'], deadline: new Date(Date.now() + 120_000).toISOString() }
 
-  const draw = await post('open', admin, { ...setup, mode: 'draw' })
+  const draw = await post('open', admin, { ...setup, mode: 'draw', turnMinutes: 1 })
   assert.equal(draw.status, 200, draw.json.error)
   assert.equal((await get(delegate)).draft.order, undefined)
   const revealed = await post('close', admin)
   assert.equal(revealed.status, 200, revealed.json.error)
   assert.deepEqual(revealed.json.data.ballot.draft.order.map(team => team.teamId).sort(), ['a', 'b', 'c'])
   assert.ok(revealed.json.data.ballot.draft.order.every(team => team.value === null))
+  const drawDraft = revealed.json.data.ballot
+  assert.equal((await post('draft-advance', admin, { sessionId: drawDraft.sessionId, turnIndex: 0, expectedPickId: null })).status, 409)
+  data.RoundSongBallot[0].deadline = new Date(Date.now() - 10)
+  const timedDraw = (await get(delegate)).draft
+  assert.equal(timedDraw.turn.index, 1)
+  assert.equal(timedDraw.picks[0].automatic, true)
+  assert.equal(timedDraw.turnMinutes, 1)
+  assert.equal((await post('cancel', admin)).status, 200)
+
+  const scheduled = await post('open', admin, { ...setup, mode: 'challenge', game: 'reflex' })
+  assert.equal(scheduled.status, 200, scheduled.json.error)
+  data.RoundSongBallot[0].deadline = new Date(Date.now() - 60 * 60_000)
+  const { scheduleSongBallots } = require('../src/services/songBallot')
+  const { loadContext } = require('../src/routes/performanceFormat')
+  const server = new (require('node:events').EventEmitter)()
+  t.after(() => server.emit('close'))
+  scheduleSongBallots(server, loadContext)
+  await new Promise(resolve => setImmediate(resolve))
+  server.emit('close')
+  assert.equal(data.RoundSongBallot[0].draft.order.length, 3)
+  const afterDeadline = (await get(admin)).draft
+  assert.equal(afterDeadline.turn.index, 0)
+  assert.equal(afterDeadline.canAdvance, true)
+  assert.deepEqual(afterDeadline.picks, [])
+  assert.equal(afterDeadline.turnMinutes, undefined)
   assert.equal((await post('cancel', admin)).status, 200)
 
   const opened = await post('open', admin, { ...setup, mode: 'challenge', game: 'reflex' })
@@ -2769,8 +2795,11 @@ test('song drafts rank one representative per team and settle snake turns, inclu
   assert.equal((await get(captain)).draft.resumeAttemptId, undefined)
   assert.equal((await assign('delegate', replacement.attemptId)).status, 409)
   assert.equal((await get(b)).draft.attempts, undefined)
+  const early = await post('close', admin)
+  assert.equal(early.status, 200, early.json.error)
+  assert.ok(early.json.data.ballot.closedEarlyAt)
+  assert.equal(early.json.data.ballot.deadline, setup.deadline)
   assert.equal((await post('close', admin)).status, 409)
-  record.deadline = new Date(Date.now() - 10)
 
   const first = await get(delegate)
   assert.deepEqual(first.draft.order.map(team => [team.teamId, team.value]), [['a', 245], ['b', 382], ['c', null]])
@@ -2778,19 +2807,52 @@ test('song drafts rank one representative per team and settle snake turns, inclu
   assert.deepEqual([first.draft.turn, ...first.draft.nextTurns].map(turn => turn.teamId), ['a', 'b', 'c', 'c', 'b', 'a'])
   assert.equal(first.draft.canPick, true)
   const pick = (token, turnIndex, poolId, stageId) => post('draft-pick', token, { sessionId, turnIndex, poolId, stageId })
+  const advance = (turnIndex, expectedPickId = null, token = admin) =>
+    post('draft-advance', token, { sessionId, turnIndex, expectedPickId })
   assert.equal((await pick(b, 0, 'team_show-0', 't1')).status, 409)
-  assert.equal((await pick(delegate, 0, 'team_show-0', 't1')).status, 200)
-  assert.equal((await pick(b, 1, 'team_show-0', 't1')).status, 409)
-  assert.equal((await pick(b, 1, 'team_show-0', 't2')).status, 200)
+  assert.equal((await advance(0, null, delegate)).status, 403)
+  const memberPick = await pick(delegate, 0, 'team_show-0', 't1')
+  assert.equal(memberPick.status, 200, memberPick.json.error)
+  const pending = memberPick.json.data.ballot.draft.pendingPick
+  assert.equal(pending.teamId, 'a')
+  assert.equal(memberPick.json.data.ballot.draft.turn.index, 0)
+  assert.equal((await advance(0)).status, 409)
+  assert.equal((await pick(admin, 0, 'team_show-0', 't2')).status, 409)
 
-  record.deadline = new Date(Date.now() - 60_010)
-  const afterTimeout = await get(b)
-  assert.equal(afterTimeout.draft.turn.teamId, 'b')
-  assert.deepEqual(afterTimeout.draft.picks.filter(pick => pick.teamId === 'c').map(pick => pick.automatic), [true, true])
-  const x = afterTimeout.draft.available.find(seat => seat.poolId === 'x_show-0')
+  // An old in-progress challenge may still have per-turn timer fields in storage.
+  delete record.closedEarlyAt
+  record.draft.turnMinutes = 5
+  record.deadline = new Date(Date.now() - 60 * 60_000)
+  const afterTimeout = (await get(admin)).draft
+  assert.equal(afterTimeout.turn.index, 0)
+  assert.equal(afterTimeout.pendingPick.id, pending.id)
+  assert.equal(afterTimeout.picks.length, 0)
+  assert.equal(afterTimeout.turnMinutes, undefined)
+  assert.equal((await advance(0, pending.id)).status, 200)
+  assert.equal((await advance(0, pending.id)).status, 409)
+  assert.equal((await pick(admin, 1, 'team_show-0', 't1')).status, 409)
+
+  const adminPick = await pick(admin, 1, 'team_show-0', 't2')
+  assert.equal(adminPick.status, 200, adminPick.json.error)
+  const proxyChoice = adminPick.json.data.ballot.draft.pendingPick
+  assert.equal(proxyChoice.teamId, 'b')
+  assert.equal(proxyChoice.selectedByAdmin, true)
+  assert.equal((await advance(1, proxyChoice.id)).status, 200)
+  assert.equal((await advance(2)).status, 200)
+  assert.equal((await advance(3)).status, 200)
+  const afterOffline = (await get(b)).draft
+  assert.equal(afterOffline.turn.teamId, 'b')
+  assert.ok(afterOffline.picks.filter(pick => pick.teamId === 'c').every(pick => pick.automatic && pick.selectedByAdmin))
+  assert.equal(afterOffline.picks.filter(pick => pick.teamId === 'c').length, 2)
+  const x = afterOffline.available.find(seat => seat.poolId === 'x_show-0')
   assert.equal((await pick(b, 4, x.poolId, x.stageId)).status, 200)
+  assert.equal((await advance(4, (await get(admin)).draft.pendingPick.id)).status, 200)
   const remaining = (await get(delegate)).draft.available[0]
-  const final = await pick(delegate, 5, remaining.poolId, remaining.stageId)
+  const lastPick = await pick(delegate, 5, remaining.poolId, remaining.stageId)
+  assert.equal(lastPick.status, 200, lastPick.json.error)
+  assert.equal(lastPick.json.data.ballot.status, 'open')
+  assert.equal(data.TeamSong.length, 0)
+  const final = await advance(5, lastPick.json.data.ballot.draft.pendingPick.id)
   assert.equal(final.status, 200, final.json.error)
   assert.equal(final.json.data.ballot.status, 'settled', final.json.data.ballot.error)
   assert.equal(final.json.data.ballot.results.length, 6)
