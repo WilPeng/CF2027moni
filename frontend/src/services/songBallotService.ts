@@ -133,6 +133,7 @@ export interface SongDraft {
   totalTurns: number
   picks: StageClaim[]
   pendingPick?: StageClaim
+  pickAccess?: { captain?: DraftPlayer; members: (DraftPlayer & { allowed: boolean })[] }
   available: { poolId: string; stageId: string }[]
 }
 
@@ -226,11 +227,15 @@ export function pickDraftSong(roundId: string, sessionId: string, turnIndex: num
   return writeBallot('draft-pick', { roundId, sessionId, turnIndex, poolId, stageId })
 }
 
+export function setDraftPicker(roundId: string, sessionId: string, turnIndex: number, playerId: string, allowed: boolean) {
+  return writeBallot('draft-pick-access', { roundId, sessionId, turnIndex, playerId, allowed })
+}
+
 export function advanceDraftTurn(roundId: string, sessionId: string, turnIndex: number, expectedPickId: string | null) {
   return writeBallot('draft-advance', { roundId, sessionId, turnIndex, expectedPickId })
 }
 
 function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan' | 'roll' | 'revoke' | 'claim' |
-  'draft-start' | 'draft-score' | 'draft-representative' | 'draft-pick' | 'draft-advance', body: object) {
+  'draft-start' | 'draft-score' | 'draft-representative' | 'draft-pick' | 'draft-pick-access' | 'draft-advance', body: object) {
   return doRequest<BallotPage>(path + '/' + action, { method: 'POST', body: JSON.stringify(body) })
 }

@@ -2679,18 +2679,22 @@ test('captains can race for released claim-mode seats without breaking X groups 
   assert.equal((await pick(captainA, 'x_show-2', 'x4')).status, 409)
 })
 
-test('challenge song drafts rank representatives and reserve snake turn advancement for admins', async t => {
+test('challenge song drafts rank representatives and enforce per-turn captain and delegate access', async t => {
   resetFixtures()
   const { randomUUID } = require('node:crypto')
   const roundId = 'song-draft-round'
   data.Season.push({ id: 'season', currentRound: 1, currentStage: 'concurrent' })
   data.Round.push({ id: roundId, seasonId: 'season', index: 1, teamCount: 3 })
-  for (const id of ['b', 'c', 'delegate']) data.User.push({ id, name: id, role: 'player', loginCode: id })
+  for (const id of ['b', 'c', 'delegate', 'teammate', 'c-member']) data.User.push({ id, name: id, role: 'player', loginCode: id })
   for (const [teamId, captainId] of [['a', 'player'], ['b', 'b'], ['c', 'c']]) {
     data.RoundTeam.push({ id: teamId, name: teamId, captainId, roundId })
     data.RoundTeamMember.push({ roundId, teamId, playerId: captainId })
   }
-  data.RoundTeamMember.push({ roundId, teamId: 'a', playerId: 'delegate' })
+  data.RoundTeamMember.push(
+    { roundId, teamId: 'a', playerId: 'delegate' },
+    { roundId, teamId: 'a', playerId: 'teammate' },
+    { roundId, teamId: 'c', playerId: 'c-member' },
+  )
   const slots = ['t1', 't2', 't3', 'x1', 'x2', 'x3'].map(id => {
     data.Song.push({ id, name: id })
     return { id, songId: id, teamId: '', playerIds: [] }
@@ -2702,7 +2706,9 @@ test('challenge song drafts rank representatives and reserve snake turn advancem
       lineupStrategy: { type: 'team', stagesPerTeam: 1, playersPerStage: 1, selection: 'open' } }
   ] })
   const request = launch(t)
-  const [admin, captain, delegate, b] = await Promise.all(['fixture-admin', 'fixture-player', 'delegate', 'b'].map(code => login(request, code)))
+  const [admin, captain, delegate, b, teammate, cMember] = await Promise.all(
+    ['fixture-admin', 'fixture-player', 'delegate', 'b', 'teammate', 'c-member'].map(code => login(request, code))
+  )
   const path = '/performance/show-format/song-ballot'
   const post = (action, token, body) => request(path + '/' + action, { token, method: 'POST', body: { roundId, ...body } })
   const get = async token => (await request(path + '?roundId=' + roundId, { token })).json.data.ballot
@@ -2745,6 +2751,9 @@ test('challenge song drafts rank representatives and reserve snake turn advancem
   const opened = await post('open', admin, { ...setup, mode: 'challenge', game: 'reflex' })
   assert.equal(opened.status, 200, opened.json.error)
   const { sessionId } = opened.json.data.ballot
+  const setPicker = (turnIndex, playerId, allowed, token = admin) =>
+    post('draft-pick-access', token, { sessionId, turnIndex, playerId, allowed })
+  assert.equal((await setPicker(0, 'delegate', true)).status, 409)
   const attempt = { sessionId, attemptId: randomUUID() }
   const attemptB = { sessionId, attemptId: randomUUID() }
   const assign = (playerId, expectedAttemptId = null, actor = admin) =>
@@ -2754,7 +2763,7 @@ test('challenge song drafts rank representatives and reserve snake turn advancem
   const selected = await assign('delegate')
   assert.equal(selected.status, 200, selected.json.error)
   const adminTeam = selected.json.data.ballot.draft.teams.find(team => team.teamId === 'a')
-  assert.deepEqual(adminTeam.members.map(player => player.playerId).sort(), ['delegate', 'player'])
+  assert.deepEqual(adminTeam.members.map(player => player.playerId).sort(), ['delegate', 'player', 'teammate'])
   assert.equal(adminTeam.representative.playerId, 'delegate')
   const restricted = (await get(captain)).draft
   assert.equal(restricted.canStart, false)
@@ -2805,17 +2814,36 @@ test('challenge song drafts rank representatives and reserve snake turn advancem
   assert.deepEqual(first.draft.order.map(team => [team.teamId, team.value]), [['a', 245], ['b', 382], ['c', null]])
   assert.equal((await assign('delegate', replacement.attemptId)).status, 409)
   assert.deepEqual([first.draft.turn, ...first.draft.nextTurns].map(turn => turn.teamId), ['a', 'b', 'c', 'c', 'b', 'a'])
-  assert.equal(first.draft.canPick, true)
+  assert.equal(first.draft.canPick, false)
+  assert.deepEqual(first.draft.available, [])
+  assert.equal(first.draft.pickAccess, undefined)
+  assert.equal((await get(captain)).draft.canPick, true)
+  const access = (await get(admin)).draft.pickAccess
+  assert.equal(access.captain.playerId, 'player')
+  assert.deepEqual(access.members.map(member => [member.playerId, member.allowed]).sort(), [['delegate', false], ['teammate', false]])
   const pick = (token, turnIndex, poolId, stageId) => post('draft-pick', token, { sessionId, turnIndex, poolId, stageId })
   const advance = (turnIndex, expectedPickId = null, token = admin) =>
     post('draft-advance', token, { sessionId, turnIndex, expectedPickId })
   assert.equal((await pick(b, 0, 'team_show-0', 't1')).status, 409)
+  assert.equal((await pick(delegate, 0, 'team_show-0', 't1')).status, 403)
+  assert.equal((await setPicker(0, 'delegate', true, captain)).status, 403)
+  assert.equal((await setPicker(0, 'b', true)).status, 400)
+  assert.equal((await setPicker(0, 'player', false)).status, 400)
+  assert.equal((await setPicker(0, 'delegate', true)).status, 200)
+  assert.equal((await setPicker(0, 'teammate', true)).status, 200)
+  assert.equal((await get(delegate)).draft.canPick, true)
+  assert.equal((await get(teammate)).draft.canPick, true)
+  assert.equal((await get(captain)).draft.canPick, true)
+  assert.equal((await setPicker(0, 'teammate', false)).status, 200)
+  assert.equal((await get(teammate)).draft.canPick, false)
+  assert.equal((await pick(teammate, 0, 'team_show-0', 't1')).status, 403)
   assert.equal((await advance(0, null, delegate)).status, 403)
   const memberPick = await pick(delegate, 0, 'team_show-0', 't1')
   assert.equal(memberPick.status, 200, memberPick.json.error)
   const pending = memberPick.json.data.ballot.draft.pendingPick
   assert.equal(pending.teamId, 'a')
   assert.equal(memberPick.json.data.ballot.draft.turn.index, 0)
+  assert.equal((await setPicker(0, 'delegate', false)).status, 409)
   assert.equal((await advance(0)).status, 409)
   assert.equal((await pick(admin, 0, 'team_show-0', 't2')).status, 409)
 
@@ -2830,6 +2858,8 @@ test('challenge song drafts rank representatives and reserve snake turn advancem
   assert.equal(afterTimeout.turnMinutes, undefined)
   assert.equal((await advance(0, pending.id)).status, 200)
   assert.equal((await advance(0, pending.id)).status, 409)
+  assert.equal((await setPicker(0, 'delegate', true)).status, 409)
+  assert.equal((await get(b)).draft.canPick, true)
   assert.equal((await pick(admin, 1, 'team_show-0', 't1')).status, 409)
 
   const adminPick = await pick(admin, 1, 'team_show-0', 't2')
@@ -2838,7 +2868,12 @@ test('challenge song drafts rank representatives and reserve snake turn advancem
   assert.equal(proxyChoice.teamId, 'b')
   assert.equal(proxyChoice.selectedByAdmin, true)
   assert.equal((await advance(1, proxyChoice.id)).status, 200)
+  assert.equal((await setPicker(2, 'c-member', true)).status, 200)
+  assert.equal((await get(cMember)).draft.canPick, true)
   assert.equal((await advance(2)).status, 200)
+  const nextSeat = (await get(cMember)).draft
+  assert.equal(nextSeat.turn.teamId, 'c')
+  assert.equal(nextSeat.canPick, false)
   assert.equal((await advance(3)).status, 200)
   const afterOffline = (await get(b)).draft
   assert.equal(afterOffline.turn.teamId, 'b')
@@ -2847,8 +2882,9 @@ test('challenge song drafts rank representatives and reserve snake turn advancem
   const x = afterOffline.available.find(seat => seat.poolId === 'x_show-0')
   assert.equal((await pick(b, 4, x.poolId, x.stageId)).status, 200)
   assert.equal((await advance(4, (await get(admin)).draft.pendingPick.id)).status, 200)
-  const remaining = (await get(delegate)).draft.available[0]
-  const lastPick = await pick(delegate, 5, remaining.poolId, remaining.stageId)
+  const remaining = (await get(captain)).draft.available[0]
+  assert.equal((await pick(delegate, 5, remaining.poolId, remaining.stageId)).status, 403)
+  const lastPick = await pick(captain, 5, remaining.poolId, remaining.stageId)
   assert.equal(lastPick.status, 200, lastPick.json.error)
   assert.equal(lastPick.json.data.ballot.status, 'open')
   assert.equal(data.TeamSong.length, 0)

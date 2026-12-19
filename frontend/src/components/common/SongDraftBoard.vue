@@ -84,6 +84,19 @@
           <small>第 {{ turn.index + 1 }} 席</small><strong>{{ turn.teamName }}</strong>
         </li>
       </ol>
+      <fieldset v-if="admin && draft.pickAccess" class="draft-pick-access" :disabled="saving">
+        <legend>{{ draft.turn.teamName }} · 本席选曲权限</legend>
+        <p>{{ draft.pickAccess.captain ? `队长 ${draft.pickAccess.captain.playerName} 默认可选曲。` : '本队暂无队长。' }}</p>
+        <template v-if="draft.pickAccess.members.length">
+          <p>勾选可授权队员选曲，权限仅本席有效。</p>
+          <div class="draft-pickers">
+            <label v-for="member in draft.pickAccess.members" :key="member.playerId">
+              <input type="checkbox" :checked="member.allowed" @click.prevent="updatePickAccess(member.playerId, !member.allowed)" />
+              {{ member.playerName }}
+            </label>
+          </div>
+        </template>
+      </fieldset>
       <p v-if="draft.pendingPick" role="status">
         {{ pickLabel(draft.pendingPick.poolId, draft.pendingPick.stageId) }}，等待管理员确认本席。
       </p>
@@ -95,7 +108,8 @@
     <section class="draft-section" aria-label="曲目席位">
       <header class="draft-section-head">
         <h3>曲目席位</h3>
-        <span v-if="draft.canPick && !expired" class="live-label">{{ admin ? '可为当前队伍代选一席' : '本队任一成员可选一席' }}</span>
+        <span v-if="draft.canPick && !expired" class="live-label">{{ admin ? '可为当前队伍代选一席' : '你可以为本队选一席' }}</span>
+        <span v-else-if="!admin && draft.turn && !draft.pendingPick && manual">由当前队伍的队长或获授权队员选曲</span>
         <span v-else-if="draft.turn && draft.ownTeamId && !draft.pendingPick">轮到本队时可选曲</span>
       </header>
       <BallotSongCards v-for="pool in ballot.pools" :key="pool.id" :pool="pool" :heading="poolName(pool)" :attributes="attributes">
@@ -149,6 +163,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   refresh: []; reveal: [sessionId: string]; pick: [sessionId: string, turnIndex: number, poolId: string, stageId: string]
   advance: [sessionId: string, turnIndex: number, expectedPickId: string | null]
+  'pick-access': [sessionId: string, turnIndex: number, playerId: string, allowed: boolean]
   representative: [sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null]
 }>()
 const authStore = useAuthStore()
@@ -280,6 +295,11 @@ function confirmPick(poolId: string, stageId: string, title: string) {
     onClose: () => dialog.destroy(),
   })
 }
+function updatePickAccess(playerId: string, allowed: boolean) {
+  const { turn } = props.draft
+  const { sessionId } = props.ballot
+  if (turn && sessionId) emit('pick-access', sessionId, turn.index, playerId, allowed)
+}
 function advance() {
   const { turn, pendingPick } = props.draft
   const { sessionId } = props.ballot
@@ -331,6 +351,12 @@ progress { display: block; width: 100%; height: .55rem; min-width: 1rem; accent-
 .draft-section > .t-button { margin-top: .6rem; }
 .draft-queue { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr)); gap: .4rem; }
 .draft-queue li small, .draft-ranks li small { color: var(--ink-muted); }
+.draft-pick-access { margin: .8rem 0 0; min-inline-size: 0; border: 1px solid var(--line); border-radius: 9px; padding: .65rem; }
+.draft-pick-access legend { font-weight: 650; }
+.draft-pick-access p { margin: 0 0 .3rem; font-size: .85rem; color: var(--ink-muted); }
+.draft-pickers { display: flex; flex-wrap: wrap; gap: .35rem .85rem; }
+.draft-pickers label { display: flex; align-items: center; gap: .3rem; overflow-wrap: anywhere; }
+.draft-pickers input { accent-color: var(--td-brand-color); }
 .submission-result { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; }
 .submission-result strong { font-size: 1.35rem; }
 .draft-seats { display: grid; gap: .45rem; padding-top: .5rem; margin-top: .55rem; border-top: 1px solid var(--line); }

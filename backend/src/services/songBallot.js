@@ -444,7 +444,7 @@ function makeDraftPick(turn, seat, { automatic = false, selectedByAdmin = false 
 }
 
 async function recordDraftPick(ballot, pick) {
-  const { pendingPick, ...draft } = ballot.draft
+  const { pendingPick, pickDelegates, ...draft } = ballot.draft
   const next = { ...draft, picks: [...draft.picks, pick] }
   const finished = next.picks.length === totalDraftTurns(ballot)
   const fields = {}
@@ -467,13 +467,36 @@ function assertPickingTurn(ballot, { sessionId, turnIndex }) {
   return turn
 }
 
-async function pickDraftSong(round, ballot, context, format, team, payload, loadContext, admin) {
+function canPickChallengeSong(ballot, team, playerId) {
+  return team?.captainId === playerId || Boolean(ballot.draft.pickDelegates?.includes(playerId))
+}
+
+async function setDraftPicker(ballot, context, payload) {
+  if (ballot?.mode !== 'challenge') throw formatError('仅挑战排位轮选可授权队员选曲', 409)
+  const turn = assertPickingTurn(ballot, payload)
+  if (ballot.draft.pendingPick) throw formatError('本席已选曲，选曲权限已锁定', 409)
+  const { playerId, allowed } = payload
+  const team = context.teamsById.get(turn.teamId)
+  if (typeof allowed !== 'boolean' || !team?.players.some(player => player.id === playerId && player.id !== team.captainId)) {
+    throw formatError('请选择当前队伍的非队长成员并设置选曲权限')
+  }
+  const pickDelegates = ballot.draft.pickDelegates ?? []
+  if (pickDelegates.includes(playerId) === allowed) return ballot
+  const next = allowed ? [...pickDelegates, playerId] : pickDelegates.filter(id => id !== playerId)
+  return saveDraft(ballot, { ...ballot.draft, pickDelegates: next }, {}, false)
+}
+
+async function pickDraftSong(round, ballot, context, format, team, payload, loadContext, actor) {
+  const admin = actor.role === 'admin'
   if (admin && ballot?.mode !== 'challenge') throw formatError('仅支持为挑战排位轮选代选', 403)
   if (!admin && (!team || !ballot?.teamIds.includes(team.id))) {
     throw formatError('只有本轮队员可以参与', 403)
   }
   const turn = assertPickingTurn(ballot, payload)
   if (!admin && turn.teamId !== team.id) throw formatError('当前未轮到本队选曲', 409)
+  if (!admin && ballot.mode === 'challenge' && !canPickChallengeSong(ballot, team, actor.userId)) {
+    throw formatError('本席仅队长和管理员授权的本队成员可以选曲', 403)
+  }
   if (ballot.draft.pendingPick) throw formatError('本席已选曲，等待管理员推进', 409)
   await assertBallotConfiguration(round, ballot, context, format)
   const seat = draftSeatOptions(ballot, format, context, turn.teamId)
@@ -652,5 +675,5 @@ module.exports = {
   assertSongBallotAllows, ballotKinds, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot,
   claimSongStage, fixedSongSeats, openSongBallot, previewSongPools, readSongBallot, reserveSongSeat, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, scheduleSongBallots,
   settleSongBallot, songBallotDue, songPoolsWithDetails, submissionId,
-  advanceDraftTurn, draftSeatOptions, pickDraftSong, setDraftRepresentative, writeDraftGame
+  advanceDraftTurn, canPickChallengeSong, draftSeatOptions, pickDraftSong, setDraftPicker, setDraftRepresentative, writeDraftGame
 }

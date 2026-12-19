@@ -13,7 +13,8 @@
       <p v-if="ballot.error" role="alert">{{ ballot.error }}</p>
       <SongDraftBoard :key="ballot.sessionId" :ballot="ballot" :draft="ballot.draft" :round-id="roundId"
         :now="now" :admin="admin" :saving="saving" :attributes="admin ? undefined : playerAttributes"
-        @refresh="load()" @reveal="reveal" @pick="draftPick" @advance="advanceTurn" @representative="assignDraftRepresentative" />
+        @refresh="load()" @reveal="reveal" @pick="draftPick" @advance="advanceTurn"
+        @pick-access="updateDraftPicker" @representative="assignDraftRepresentative" />
       <div v-if="admin && ballot.status !== 'settled'" class="ballot-budget">
         <t-button v-if="ballot.status === 'settling' && ballot.error" variant="outline" :loading="saving" @click="reveal()">重试写入</t-button>
         <t-button v-if="ballot.status === 'open'" theme="danger" variant="outline" :loading="saving" @click="cancel">取消本轮决策</t-button>
@@ -219,7 +220,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { showLabels } from '../../types/showFormat'
-import { advanceDraftTurn, cancelSongBallot, claimSongStage, closeSongBallot, draftGames, getSongBallot, openSongBallot, pickDraftSong, revokeSongSubmission, rollTeamDice, saveTeamPlan, setDraftRepresentative, submitSongBallot } from '../../services/songBallotService'
+import { advanceDraftTurn, cancelSongBallot, claimSongStage, closeSongBallot, draftGames, getSongBallot, openSongBallot, pickDraftSong, revokeSongSubmission, rollTeamDice, saveTeamPlan, setDraftPicker, setDraftRepresentative, submitSongBallot } from '../../services/songBallotService'
 import type { BallotKind, BallotMode, BallotPool, BallotStage, DraftGame, RevokedSubmission, StageBid } from '../../services/songBallotService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useAuthStore } from '../../stores/authStore'
@@ -377,6 +378,9 @@ function reveal(sessionId?: string) {
 }
 function draftPick(sessionId: string, turnIndex: number, poolId: string, stageId: string) {
   if (sessionId === ballot.value?.sessionId) void write(() => pickDraftSong(props.roundId, sessionId, turnIndex, poolId, stageId))
+}
+function updateDraftPicker(sessionId: string, turnIndex: number, playerId: string, allowed: boolean) {
+  if (sessionId === ballot.value?.sessionId) void write(() => setDraftPicker(props.roundId, sessionId, turnIndex, playerId, allowed))
 }
 function advanceTurn(sessionId: string, turnIndex: number, expectedPickId: string | null) {
   if (sessionId === ballot.value?.sessionId) void write(() => advanceDraftTurn(props.roundId, sessionId, turnIndex, expectedPickId))
