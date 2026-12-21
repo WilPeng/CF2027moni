@@ -222,7 +222,7 @@ watch(() => realtime.seasonTick, async () => {
 // 任意写操作（并发开放/关闭等）→ 只刷新并发开放状态（去抖），避免频繁重拉菜单
 let sfRefreshTimer: number | undefined
 watch(() => realtime.tick, () => {
-  if (!/\/concurrent/.test(realtime.lastPath || '')) return
+  if (!/\/concurrent|\/teams\/setup/.test(realtime.lastPath || '')) return
   if (sfRefreshTimer) return
   sfRefreshTimer = window.setTimeout(async () => {
     sfRefreshTimer = undefined
@@ -366,12 +366,8 @@ async function loadGroupingMode(round: number) {
 }
 
 function getGroupingMode(round: number): GroupingMode {
-  const cached = groupingModeCache.value[round]
-  if (cached) return cached
-  // 批量开放状态接口已携带每轮分组模式，无需再逐轮请求
-  const status = seasonStore.concurrentRelease[`round-${round}`] as any
-  if (status?.groupingMode) return status.groupingMode
-  return 'captain'
+  const releasedMode = seasonStore.concurrentRelease[`round-${round}`]?.groupingMode as GroupingMode | undefined
+  return releasedMode || groupingModeCache.value[round] || 'captain'
 }
 
 // 主阶段列表（不含并发子行动）
