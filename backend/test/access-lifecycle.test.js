@@ -238,6 +238,72 @@ test('an admin team lock prevents leaving, joining and moving through earlier of
   assert.deepEqual(data.RoundTeamMember.map(member => [member.playerId, member.teamId]), [['outsider', 'a']])
 })
 
+test('only the current free-team captain can remove members and manage their roster lock', async t => {
+  resetFixtures()
+  const roundId = 'free-team-round'
+  const round = { id: roundId, seasonId: 'season', index: 1, groupingMode: 'free', teamReleased: true }
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'concurrent' })
+  data.Round.push(round)
+  data.User.push(
+    { id: 'member', name: '队员', role: 'player', loginCode: 'fixture-member' },
+    { id: 'outsider', name: '其他选手', role: 'captain', loginCode: 'fixture-outsider' }
+  )
+  data.RoundTeam.push(
+    { id: 'a', name: '甲队', roundId: 'round_1', maxMembers: 3 },
+    { id: 'b', name: '乙队', roundId, captainId: 'outsider', maxMembers: 3 }
+  )
+  data.RoundTeamMember.push({ id: 'other-round', roundId: 'round-2', teamId: 'a', playerId: 'member' })
+
+  const request = launch(t)
+  const [admin, captain, member, outsider] = await Promise.all(
+    ['fixture-admin', 'fixture-player', 'fixture-member', 'fixture-outsider'].map(code => login(request, code))
+  )
+  const post = (path, token, body) => request(`/teams/${path}`, { method: 'POST', token, body })
+  const manage = (action, token = captain, fields = {}) => post('free/manage', token, { roundId: 'round-1', teamId: 'a', action, ...fields })
+  const currentTeam = async () => (await request('/teams/free/list?roundId=round-1', { token: captain })).json.data.teams.find(team => team.id === 'a')
+
+  assert.equal((await post('free/join', captain, { roundId, teamId: 'a' })).status, 200)
+  assert.equal((await post('free/join', member, { roundId, teamId: 'a' })).status, 200)
+  assert.equal((await currentTeam()).captainId, 'player')
+  assert.equal((await manage('lock', member)).json.code, 'NOT_CAPTAIN')
+  assert.equal((await manage('kick', outsider, { playerId: 'member' })).json.code, 'NOT_CAPTAIN')
+  assert.equal((await manage('kick', captain, { playerId: 'player' })).json.code, 'CANNOT_KICK_CAPTAIN')
+  assert.equal((await manage('kick', captain, { playerId: 'outsider' })).json.code, 'MEMBER_NOT_FOUND')
+
+  assert.equal((await manage('lock')).status, 200)
+  assert.equal((await currentTeam()).lockedByCaptain, true)
+  assert.equal((await post('free/join', outsider, { roundId, teamId: 'a' })).json.code, 'TEAM_LOCKED')
+  assert.equal((await post('free/leave', member, { roundId })).json.code, 'TEAM_LOCKED')
+  assert.equal((await manage('kick', captain, { playerId: 'member' })).json.code, 'TEAM_LOCKED')
+  assert.equal((await manage('unlock')).status, 200)
+
+  data.PerformanceValue.push({ roundId, playerId: 'member', rating: 'A' })
+  assert.equal((await manage('kick', captain, { playerId: 'member' })).json.code, 'PERFORMANCE_SELECTION_LOCKED')
+  data.PerformanceValue.length = 0
+  assert.equal((await manage('kick', captain, { playerId: 'member' })).status, 200)
+  assert.deepEqual((await currentTeam()).members.map(entry => entry.playerId), ['player'])
+  assert.deepEqual(data.RoundTeamMember.filter(entry => entry.playerId === 'member').map(entry => entry.id), ['other-round'])
+  assert.equal((await post('free/join', member, { roundId, teamId: 'a' })).status, 200)
+
+  assert.equal((await manage('lock')).status, 200)
+  assert.equal((await post('a/lock', admin, {})).status, 200)
+  assert.equal((await currentTeam()).lockedByCaptain, false)
+  assert.equal((await manage('unlock')).json.code, 'TEAM_LOCKED')
+  assert.equal((await post('a/unlock', admin, {})).status, 200)
+  assert.equal((await manage('lock')).status, 200)
+  const releaseTeaming = released => request('/concurrent/release', {
+    method: 'POST', token: admin, body: { roundId, action: 'team', released }
+  })
+  assert.equal((await releaseTeaming(false)).status, 200)
+  assert.equal((await manage('lock')).json.code, 'TEAM_NOT_RELEASED')
+  assert.equal((await currentTeam()).lockedByCaptain, true)
+  assert.equal((await releaseTeaming(true)).status, 200)
+  assert.equal((await currentTeam()).locked, false)
+  assert.equal((await currentTeam()).lockedByCaptain, false)
+  round.groupingMode = 'captain'
+  assert.equal((await manage('lock')).json.code, 'TEAM_NOT_RELEASED')
+})
+
 test('a saved performance roll locks the player’s team and song for that round', async t => {
   resetFixtures()
   const roundId = 'performance-one'

@@ -1,6 +1,7 @@
 const express = require('express')
 const { auth, requireAdmin } = require('../middleware/auth')
 const { logAction, getCurrentSeason, ACTION_TYPES } = require('../utils/helpers')
+const { getCollection } = require('../config/db')
 const Season = require('../models/Season')
 const Round = require('../models/Round')
 const User = require('../models/User')
@@ -11,6 +12,7 @@ const TrainingRecord = require('../models/TrainingRecord')
 const TrainingCardPool = require('../models/TrainingCardPool')
 const { roundDrawLimit, roundScope } = require('../services/trainingMutationService')
 const { RECRUITMENT_MODES, readRecruitment } = require('../services/recruitment')
+const { roundIds, withRoundMutation } = require('../services/performanceMutation')
 
 const router = express.Router()
 
@@ -57,8 +59,7 @@ async function resolveRoundIds(roundId) {
 }
 
 function getRoundFilter(r) {
-  const front = `round-${r.index}`
-  return { $in: [r.id, front] }
+  return { $in: roundIds(r) }
 }
 
 const RELEASE_ACTIONS = ['team', 'song', 'training', 'performance']
@@ -225,36 +226,21 @@ router.post('/release', auth, requireAdmin, async (req, res) => {
     const roundInfo = await resolveRoundIds(roundId)
     if (!roundInfo) return res.status(400).json({ success: false, error: '轮次不存在', code: 'ROUND_NOT_FOUND' })
 
-    const { round, frontRoundId } = roundInfo
-    const roundFilter = getRoundFilter(round)
-
-    switch (action) {
-      case 'team':
-        round.teamReleased = released
-        // 开放组队时顺带解锁该轮所有队伍；关闭时保持原样（由管理员在队伍页单独控制）
-        if (released) {
-          const lockedTeams = await RoundTeam.find({ roundId: roundFilter, locked: true })
-          for (const t of lockedTeams) {
-            t.locked = false
-            t.updatedAt = new Date().toISOString()
-            await t.save()
-          }
-        }
-        break
-      case 'song':
-        // 仅控制选歌环节开关；单首歌曲的释放由管理员在歌曲管理页单独操作（POST /songs/release）
-        round.songReleased = released
-        break
-      case 'training':
-        round.trainingReleased = released
-        break
-      case 'performance':
-        round.performanceReleased = released
-        break
+    const { round } = roundInfo
+    const updatedAt = new Date().toISOString()
+    const settings = { [`${action}Released`]: released, updatedAt }
+    async function saveRelease() {
+      // 重新开放组队时统一解锁。关闭组队时保留队伍的锁定状态。
+      if (action === 'team' && released) {
+        await getCollection('RoundTeam').updateMany({ roundId: getRoundFilter(round), locked: true }, {
+          $set: { locked: false, lockedByCaptain: false, updatedAt }
+        })
+      }
+      await getCollection('Round').updateOne({ id: round.id }, { $set: settings })
+      Object.assign(round, settings)
     }
-
-    round.updatedAt = new Date().toISOString()
-    await round.save()
+    if (action === 'team') await withRoundMutation(round, saveRelease)
+    else await saveRelease()
 
     const status = await getConcurrentStatus(roundInfo)
 

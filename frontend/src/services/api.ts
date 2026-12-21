@@ -1288,15 +1288,34 @@ export async function autoFormTeams(roundId: string, mode: GroupingMode, captain
   })
 }
 
-// 自由组建：队伍列表 / 加入 / 退出
-export async function getFreeTeams(roundId: string | number): Promise<any> {
-  return doRequest<any>(`/teams/free/list?roundId=${encodeURIComponent(String(roundId))}`)
+export interface FreeTeam {
+  id: string
+  name: string
+  captainId?: string | null
+  memberCount: number
+  maxMembers: number
+  locked: boolean
+  lockedByCaptain: boolean
+  members: { playerId: string; player?: { name: string; avatar?: string | null } }[]
+}
+
+export type FreeTeamOperation = { action: 'kick'; playerId: string } | { action: 'lock' | 'unlock' }
+
+// 自由组队：队伍列表 / 加入 / 退出 / 队长管理
+export async function getFreeTeams(roundId: string | number) {
+  return doRequest<{ myTeamId: string | null; selectionLocked: boolean; captainManagementOpen: boolean; teams: FreeTeam[] }>(
+    `/teams/free/list?roundId=${encodeURIComponent(String(roundId))}`
+  )
 }
 export async function joinFreeTeam(roundId: string | number, teamId: string): Promise<any> {
   return doRequest<any>('/teams/free/join', { method: 'POST', body: JSON.stringify({ roundId, teamId }) })
 }
 export async function leaveFreeTeam(roundId: string | number): Promise<any> {
   return doRequest<any>('/teams/free/leave', { method: 'POST', body: JSON.stringify({ roundId }) })
+}
+
+export async function manageFreeTeam(roundId: string, teamId: string, operation: FreeTeamOperation): Promise<void> {
+  await doRequest('/teams/free/manage', { method: 'POST', body: JSON.stringify({ roundId, teamId, ...operation }) })
 }
 
 // 自由组建：管理员预分配「每首歌 → 第几个团」

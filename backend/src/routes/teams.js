@@ -112,7 +112,7 @@ router.use('/:teamId/stage-photo', auth, requireAdmin, createStagePhotoRouter(ge
 router.use('/chat', createTeamChatRouter(getRound))
 router.use('/recruitment', createRecruitmentRouter(getRound))
 
-const rosterWrites = /^\/(?:setup|admin\/(?:manual-assign|random-assign|previous-lineup)|auto-form|free\/(?:join|leave)|draft\/(?:start|pick|reset)|select-song|preference|(?:match|assign)-preferences|invites\/[^/]+\/(?:accept|reject)|[^/]+\/(?:captain|members\/(?:add|remove)|lock|unlock|invite|apply|applications\/[^/]+\/(?:accept|reject)))\/?$/i
+const rosterWrites = /^\/(?:setup|admin\/(?:manual-assign|random-assign|previous-lineup)|auto-form|free\/(?:join|leave|manage)|draft\/(?:start|pick|reset)|select-song|preference|(?:match|assign)-preferences|invites\/[^/]+\/(?:accept|reject)|[^/]+\/(?:captain|members\/(?:add|remove)|lock|unlock|invite|apply|applications\/[^/]+\/(?:accept|reject)))\/?$/i
 
 // 按实际队伍所属轮次锁定名单写入，与公演掷骰串行执行。
 const checkRosterWrite = guardRecruitmentRosterWrite(async req => {
@@ -321,7 +321,7 @@ async function setupTeams(req, res) {
           $set: {
             roundId: team.roundId, roundIndex: rIdx, name: team.name,
             index: team.index, maxMembers: team.maxMembers, updatedAt: now,
-            ...(rebuild && { captainId: null, locked: false })
+            ...(rebuild && { captainId: null, locked: false, lockedByCaptain: false })
           },
           $setOnInsert: { id: team.id, createdAt: now, ...(!rebuild && { captainId: null, locked: false }) }
         },
@@ -659,7 +659,13 @@ router.post('/auto-form', auth, requireAdmin, async (req, res) => {
   }
 })
 
-// ===== 自由组建（free）：选手自行加入队伍 =====
+// ===== 自由组队（free）：选手自行入队，队长管理队伍 =====
+async function freeTeamManagementOpen(round) {
+  if (round?.groupingMode !== 'free' || !round.teamReleased) return false
+  const season = await getCurrentSeason()
+  return Boolean(season && season.id === round.seasonId && season.currentRound === round.index && season.currentStage === 'concurrent')
+}
+
 // GET /api/teams/free/list
 router.get('/free/list', auth, async (req, res) => {
   try {
@@ -668,11 +674,12 @@ router.get('/free/list', auth, async (req, res) => {
     if (!rId) return res.status(400).json({ success: false, error: '未找到轮次', code: 'NO_ROUND' })
     const scope = { roundId: { $in: [...new Set([...(round ? roundIds(round) : [rId]), req.query.roundId].filter(Boolean))] } }
     const myId = req.user.userId
-    const [teams, members, users, selectionLocked] = await Promise.all([
+    const [teams, members, users, selectionLocked, captainManagementOpen] = await Promise.all([
       RoundTeam.find(scope),
       RoundTeamMember.find(scope),
       User.find({}),
-      hasRolledPerformanceRating(round, myId)
+      hasRolledPerformanceRating(round, myId),
+      freeTeamManagementOpen(round)
     ])
     const userMap = {}
     for (const u of users) userMap[u.id] = u
@@ -685,11 +692,11 @@ router.get('/free/list', auth, async (req, res) => {
     }
     const list = teams.sort((a, b) => (a.index || 0) - (b.index || 0)).map(t => ({
       id: t.id, name: t.name, index: t.index, maxMembers: t.maxMembers, captainId: t.captainId,
-      locked: Boolean(t.locked),
+      locked: Boolean(t.locked), lockedByCaptain: Boolean(t.locked && t.lockedByCaptain),
       memberCount: (byTeam[t.id] || []).length,
-      members: (byTeam[t.id] || []).map(m => formatMember(userMap[m.playerId]))
+      members: (byTeam[t.id] || []).map(m => formatMember(userMap[m.playerId]) || { playerId: m.playerId })
     }))
-    res.json({ success: true, data: { roundId: rId, myTeamId, selectionLocked, teams: list } })
+    res.json({ success: true, data: { roundId: rId, myTeamId, selectionLocked, captainManagementOpen, teams: list } })
   } catch (e) {
     console.error('free list error:', e)
     res.status(500).json({ success: false, error: '获取队伍失败', code: 'SERVER_ERROR' })
@@ -762,6 +769,60 @@ router.post('/free/leave', auth, async (req, res) => {
   } catch (e) {
     console.error('free leave error:', e)
     res.status(500).json({ success: false, error: '退出队伍失败', code: 'SERVER_ERROR' })
+  }
+})
+
+router.post('/free/manage', auth, async (req, res) => {
+  try {
+    const { roundId, teamId, action, playerId } = req.body || {}
+    if (typeof roundId !== 'string' || !roundId || typeof teamId !== 'string' || !teamId ||
+        !['kick', 'lock', 'unlock'].includes(action) || (action === 'kick' && (typeof playerId !== 'string' || !playerId))) {
+      return res.status(400).json({ success: false, error: '请选择轮次、队伍和管理操作', code: 'INVALID_PARAMS' })
+    }
+    const round = await getRound(roundId)
+    if (!(await freeTeamManagementOpen(round))) {
+      return res.status(403).json({ success: false, error: '当前未开放自由组队管理', code: 'TEAM_NOT_RELEASED' })
+    }
+    const actorId = req.user.userId
+    const scope = { roundId: { $in: roundIds(round) } }
+    const team = await RoundTeam.findOne({ ...scope, id: teamId })
+    if (!team) return res.status(404).json({ success: false, error: '本轮队伍不存在', code: 'TEAM_NOT_FOUND' })
+    const roster = { ...scope, teamId: team.id }
+    if (!['player', 'captain'].includes(req.user.role) || team.captainId !== actorId ||
+        !(await RoundTeamMember.findOne({ ...roster, playerId: actorId }))) {
+      return res.status(403).json({ success: false, error: '只有本队队长可以管理队伍', code: 'NOT_CAPTAIN' })
+    }
+    if (!(await assertActivePlayer(req, res)) || !(await assertPerformanceSelectionOpen(round, actorId, res))) return
+
+    if (action === 'kick') {
+      if (!assertTeamRosterUnlocked(team, res)) return
+      if (playerId === actorId) {
+        return res.status(400).json({ success: false, error: '队长可以通过退出队伍离队', code: 'CANNOT_KICK_CAPTAIN' })
+      }
+      const membership = { ...roster, playerId }
+      if (!(await RoundTeamMember.findOne(membership))) {
+        return res.status(404).json({ success: false, error: '该选手已不在本队', code: 'MEMBER_NOT_FOUND' })
+      }
+      if (await hasRolledPerformanceRating(round, playerId)) {
+        return res.status(409).json({ success: false, error: '该选手已投掷公演骰子，无法移出队伍', code: 'PERFORMANCE_SELECTION_LOCKED' })
+      }
+      await RoundTeamMember.deleteMany(membership)
+    } else {
+      if (team.locked && !team.lockedByCaptain) {
+        return res.status(403).json({ success: false, error: '队伍已由管理员锁定，请联系管理员解锁', code: 'TEAM_LOCKED' })
+      }
+      const locked = action === 'lock'
+      if (locked !== Boolean(team.locked)) {
+        await getCollection('RoundTeam').updateOne({ id: team.id, roundId: team.roundId }, {
+          $set: { locked, lockedByCaptain: locked }
+        })
+      }
+    }
+
+    res.json({ success: true })
+  } catch (error) {
+    console.error('Free team management failed:', error)
+    res.status(500).json({ success: false, error: '管理队伍失败', code: 'SERVER_ERROR' })
   }
 })
 
@@ -1336,6 +1397,7 @@ router.post('/:teamId/lock', auth, requireAdmin, async (req, res) => {
     const team = await RoundTeam.findOne({ id: req.params.teamId })
     if (!team) return res.status(404).json({ success: false, error: '队伍不存在', code: 'NOT_FOUND' })
     team.locked = true
+    team.lockedByCaptain = false
     await team.save()
     res.json({ success: true, data: { id: team.id, locked: true } })
   } catch (e) {
@@ -1350,6 +1412,7 @@ router.post('/:teamId/unlock', auth, requireAdmin, async (req, res) => {
     const team = await RoundTeam.findOne({ id: req.params.teamId })
     if (!team) return res.status(404).json({ success: false, error: '队伍不存在', code: 'NOT_FOUND' })
     team.locked = false
+    team.lockedByCaptain = false
     await team.save()
     res.json({ success: true, data: { id: team.id, locked: false } })
   } catch (e) {

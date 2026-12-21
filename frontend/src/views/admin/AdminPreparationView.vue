@@ -142,7 +142,7 @@ const groupingModes = [
   { value: 'random', icon: '🎲', name: '随机分组', desc: '管理员一键将全部存活选手随机分入各队' },
   { value: 'balanced', icon: '⚖️', name: '实力均衡分组', desc: '按属性综合分蛇形分配，各队实力尽量均衡' },
   { value: 'captain_draft', icon: '🐍', name: '队长蛇形选人', desc: '队长由系统按实力选出（或管理员指定），蛇形轮流选人' },
-  { value: 'free', icon: '🙋', name: '自由组建', desc: '选手自行加入队伍，满员锁定；首位加入者自动成为队长（选手自主决策）' },
+  { value: 'free', icon: '🙋', name: '自由组队', desc: '选手自行加入队伍，首位加入者自动成为队长，可移除队员和锁定队伍。' },
   ...RECRUITMENT_OPTIONS
 ]
 

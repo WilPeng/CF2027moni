@@ -18,13 +18,13 @@
     <!-- 操作按钮区 -->
     
 
-    <!-- 自由组建：歌曲 → 队伍 预分配 -->
+    <!-- 自由组队：歌曲 → 队伍 预分配 -->
     <div v-if="groupingMode === 'free'" class="free-song-assign section-card">
       <div class="section-header">
-        <span class="section-title">🎵 歌曲 → 队伍分配（自由组建）</span>
+        <span class="section-title">🎵 歌曲 → 队伍分配（自由组队）</span>
         <span class="section-count">{{ freeSongOptions.length }} 首</span>
       </div>
-      <p class="assign-hint">为每首歌指定它属于第几个团，选手进入自由组建后将按歌曲加入对应队伍；首位加入者自动成为队长。</p>
+      <p class="assign-hint">为每首歌指定对应的队伍。选手可按歌曲入队，首位加入者自动成为队长。</p>
       <div v-if="freeSongOptions.length === 0" class="empty-state">
         <span class="empty-text">本轮尚未配置歌曲，请先在「歌曲管理」添加本轮曲目</span>
       </div>
@@ -511,7 +511,7 @@ const groupingMode = ref<GroupingMode>('captain')
 const matchingPreferences = ref(false)
 const preferenceCount = ref(0)
 
-// 自由组建：歌曲 → 队伍 预分配
+// 自由组队：歌曲 → 队伍 预分配
 const freeSongOptions = ref<SongGroupOption[]>([])
 const freeAssignMap = reactive<Record<string, string>>({})
 const assigningSong = ref(false)
