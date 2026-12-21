@@ -7,7 +7,9 @@
         <router-link class="round-inline-link" :to="{ name: 'PlayerTeam', params: { round }, query: { tab: 'lineup' } }">查看队内参演名单</router-link>
       </div>
     </header>
-    <SongBallotPanel :round-id="roundId" readonly />
+    <SongBallotPanel :round-id="roundId" kind="team_show" readonly />
+    <SongBallotPanel :round-id="roundId" kind="x_show" :preceding-kinds="['team_show']" readonly />
+    <SongBallotPanel :round-id="roundId" kind="pk_show" :preceding-kinds="['team_show', 'x_show']" readonly />
     <section class="round-panel">
       <div class="round-panel-head"><h2>团秀曲目</h2></div>
       <p v-if="!teamSong">本队曲目确认后会显示在这里。</p>

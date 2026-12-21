@@ -6,7 +6,8 @@
         :to="{ name: 'AdminRoundPreparation', params: { round }, query: { tab: 'format' } }">修改选歌与派人策略</router-link>
     </header>
     <SongPlanningTabs :round="round" :by-song="route.query.grouping === 'song'" />
-    <SongBallotPanel :round-id="'round-' + round" admin />
+    <SongBallotPanel :round-id="'round-' + round" kind="x_show" admin />
+    <SongBallotPanel :round-id="'round-' + round" kind="pk_show" :preceding-kinds="['x_show']" admin />
     <ShowLineupPanel :round-id="'round-' + round" mode="songs" admin>
       <template #links>
         <router-link class="round-inline-link"

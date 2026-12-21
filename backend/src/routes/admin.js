@@ -25,7 +25,7 @@ const PlayerPerformance = require('../models/PlayerPerformance')
 const Elimination = require('../models/Elimination')
 const RoundCaptain = require('../models/RoundCaptain')
 const { findShowFormat, lockShowRulesForStage, withRoundMutation, roundIds } = require('../services/performanceMutation')
-const { readSongBallot } = require('../services/songBallot')
+const { readSongBallots } = require('../services/songBallot')
 const { guardTeamSongWrite } = require('./songBallot')
 const { eliminationProgressError } = require('../services/eliminationPlan')
 const { normalizeEliminationSteps } = require('../services/eliminationSchedule')
@@ -912,8 +912,8 @@ router.post('/concurrent/publish', auth, requireAdmin, (req, res) => queueTraini
       }
     }
 
-    const ballot = await readSongBallot(round)
-    if (ballot && ballot.status !== 'settled') {
+    const ballots = await readSongBallots(round)
+    if (ballots.some(ballot => ballot.status !== 'settled')) {
       return res.status(409).json({ success: false, error: '请等待本轮全员志愿分配完成后再公布结果', code: 'SONG_BALLOT_ACTIVE' })
     }
 

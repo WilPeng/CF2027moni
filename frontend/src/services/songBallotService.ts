@@ -99,6 +99,9 @@ interface DraftTeam {
   teamName: string
   representative?: DraftPlayer
   members?: DraftPlayer[]
+  value?: number | null
+  completed?: number
+  total?: number
 }
 
 interface DraftAttempt {
@@ -123,17 +126,22 @@ interface DraftChallenge {
   teams: DraftTeam[]
   attempts?: DraftAttempt[]
   ownAttempt?: DraftAttempt
+  ownProgress?: { value: number | null; members: (DraftPlayer & { started: boolean; value: number | null })[] }
   canStart: boolean
   canEditRepresentatives?: boolean
   resumeAttemptId?: string
   order?: (DraftTeam & { value: number | null })[]
 }
 
+export type DraftParticipation = 'representative' | 'all'
+
 export type SongDraft = (DraftChallenge & { challenges?: undefined } | {
   challenges: (DraftChallenge & { kind: BallotKind })[]
 }) & {
   turnMinutes?: number
+  participation?: DraftParticipation
   preferenceMinutes?: number
+  preferenceEligible?: boolean
   ownPreference?: { revision: number; choices: BallotChoice[]; locked: boolean }
   canEditPreference?: boolean
   canLockPreference?: boolean
@@ -183,6 +191,7 @@ export interface SongBallot {
 
 interface BallotPage {
   ballot: SongBallot | null
+  ballots?: SongBallot[]
   previewPools?: BallotPool[]
   canOpen?: boolean
   options?: { kind: BallotKind; pools: BallotPool[]; reason: string }[]
@@ -190,32 +199,36 @@ interface BallotPage {
 
 const path = '/performance/show-format/song-ballot'
 
-export function getSongBallot(roundId: string, preview = false) {
-  return doRequest<BallotPage>(path + '?roundId=' + encodeURIComponent(roundId) + (preview ? '&preview=1' : ''))
+export function getSongBallot(roundId: string, preview = false, kind?: BallotKind) {
+  const query = new URLSearchParams({ roundId })
+  if (preview) query.set('preview', '1')
+  if (kind) query.set('kind', kind)
+  return doRequest<BallotPage>(path + '?' + query)
 }
 
-export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: string, mode: BallotMode, game: DraftGame | Partial<Record<BallotKind, DraftGame>>, minutes: number) {
-  return writeBallot('open', { roundId, kinds, deadline, mode,
-    ...(mode === 'challenge' ? { preferenceMinutes: minutes, ...(typeof game === 'string' ? { game } : { gamesByKind: game }) } :
+export function openSongBallot(roundId: string, kind: BallotKind, deadline: string, mode: BallotMode,
+  game: DraftGame, minutes: number, participation: DraftParticipation) {
+  return writeBallot('open', { roundId, kinds: [kind], deadline, mode,
+    ...(mode === 'challenge' ? { preferenceMinutes: minutes, participation, game } :
       { turnMinutes: minutes }) })
 }
 
-export function submitSongBallot(roundId: string, choices: BallotChoice[], reopenToken?: string) {
-  return writeBallot('submit', { roundId, choices, reopenToken })
+export function submitSongBallot(roundId: string, choices: BallotChoice[], ballotKind: BallotKind, sessionId?: string, reopenToken?: string) {
+  return writeBallot('submit', { roundId, choices, ballotKind, sessionId, reopenToken })
 }
 
-export function cancelSongBallot(roundId: string) {
-  return writeBallot('cancel', { roundId })
+export function cancelSongBallot(roundId: string, ballotKind: BallotKind, sessionId?: string) {
+  return writeBallot('cancel', { roundId, ballotKind, sessionId })
 }
 
-export function closeSongBallot(roundId: string) {
-  return writeBallot('close', { roundId })
+export function closeSongBallot(roundId: string, ballotKind: BallotKind, sessionId?: string) {
+  return writeBallot('close', { roundId, ballotKind, sessionId })
 }
 
-export function withdrawSongAssignments(roundId: string) {
+export function withdrawSongAssignments(roundId: string, ballotKind?: BallotKind, sessionId?: string) {
   return doRequest<{ withdrawn: boolean }>(path + '/withdraw-assignments', {
     method: 'POST',
-    body: JSON.stringify({ roundId })
+    body: JSON.stringify({ roundId, ballotKind, sessionId })
   })
 }
 
@@ -227,8 +240,8 @@ export function rollTeamDice(roundId: string, sessionId: string) {
   return writeBallot('roll', { roundId, sessionId })
 }
 
-export function revokeSongSubmission(roundId: string, sessionId: string | undefined, target: RevokedSubmission) {
-  return writeBallot('revoke', { roundId, sessionId, ...target })
+export function revokeSongSubmission(roundId: string, sessionId: string | undefined, target: RevokedSubmission, ballotKind: BallotKind) {
+  return writeBallot('revoke', { roundId, sessionId, ...target, ballotKind })
 }
 
 export function claimSongStage(roundId: string, sessionId: string, poolId: string, stageId: string) {

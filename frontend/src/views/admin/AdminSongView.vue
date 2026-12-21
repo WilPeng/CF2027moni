@@ -8,7 +8,7 @@
     </div>
 
     <SongPlanningTabs :round="String(route.params.round || seasonStore.currentRoundNumber)" />
-    <SongBallotPanel :round-id="getRoundId()" admin @managed="managedShows = $event" @withdrawn="refreshData" />
+    <SongBallotPanel :round-id="getRoundId()" kind="team_show" admin @managed="managedShows = $event" @withdrawn="refreshData" />
 
     <div class="round-desk">
       <section class="round-panel">

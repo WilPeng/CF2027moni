@@ -3,7 +3,11 @@
     <RoundSections :model-value="section" :sections="sections" label="队伍工作区" @update:model-value="selectSection" />
     <router-view v-if="section === 'grouping'" />
     <TeamChatPanel v-if="chatVisited" v-show="section === 'chat'" :key="workspaceKey" :round-id="roundId" />
-    <SongBallotPanel v-if="section === 'decisions'" :key="workspaceKey" :round-id="roundId" in-chat />
+    <template v-if="section === 'decisions'">
+      <SongBallotPanel :key="workspaceKey + ':team'" :round-id="roundId" kind="team_show" in-chat />
+      <SongBallotPanel :key="workspaceKey + ':x'" :round-id="roundId" kind="x_show" :preceding-kinds="['team_show']" />
+      <SongBallotPanel :key="workspaceKey + ':pk'" :round-id="roundId" kind="pk_show" :preceding-kinds="['team_show', 'x_show']" />
+    </template>
     <ShowLineupPanel v-else-if="section === 'lineup'" :key="workspaceKey" :round-id="roundId" mode="cast" team-workspace />
   </div>
 </template>

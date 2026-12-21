@@ -21,12 +21,24 @@ function draftRevealed(draft) {
   return Boolean(draft.order || draft.revealedAt)
 }
 
+function draftHasTeamScore(draft, teamId) {
+  return (draft.challenges ?? [draft]).some(({ attempts }) =>
+    attempts.some(attempt => attempt.teamId === teamId && attempt.value != null))
+}
+
+function draftTeamScore(attempts, participation) {
+  if (participation !== 'all') return attempts[0]?.value ?? null
+  const values = attempts.filter(attempt => attempt.value != null).map(attempt => attempt.value)
+  if (!values.length) return null
+  return (values.reduce((sum, value) => sum + value, 0) / values.length + Math.max(...values)) / 2
+}
+
 function draftOrder(ballot, { attempts, game, kind } = ballot.draft) {
   const direction = draftGames[game]?.direction === 'asc' ? 1 : -1
   return ballot.teamIds.map(teamId => {
-    const attempt = attempts.find(item => item.teamId === teamId)
+    const value = draftTeamScore(attempts.filter(item => item.teamId === teamId), ballot.draft.participation)
     const tie = kind ? lottery(ballot.seed, 'order', kind, teamId) : lottery(ballot.seed, 'order', teamId)
-    return { teamId, value: attempt?.value ?? null, tie }
+    return { teamId, value, tie }
   }).sort((a, b) => Number(a.value === null) - Number(b.value === null) ||
     direction * ((a.value ?? 0) - (b.value ?? 0)) || a.tie.localeCompare(b.tie))
     .map(({ teamId, value }) => ({ teamId, value }))
@@ -78,4 +90,7 @@ function timeoutSeat(ballot, turn, seats, canSeat = () => true) {
   return chosen.seat
 }
 
-module.exports = { draftGames, isSongDraft, draftChallenge, draftRevealed, draftOrder, totalDraftTurns, draftTurn, openDraftSeats, timeoutSeat }
+module.exports = {
+  draftGames, isSongDraft, draftChallenge, draftRevealed, draftHasTeamScore, draftTeamScore, draftOrder,
+  totalDraftTurns, draftTurn, openDraftSeats, timeoutSeat
+}

@@ -2,7 +2,7 @@
   <div class="draft-board">
     <section class="draft-live" aria-label="轮选进度">
       <ol class="draft-phases" aria-label="当前阶段">
-        <li :aria-current="!draft.revealed ? 'step' : undefined">{{ manual ? '代表挑战' : '等待抽签' }}</li>
+        <li :aria-current="!draft.revealed ? 'step' : undefined">{{ manual ? (allPlayers ? '全员挑战' : '代表挑战') : '等待抽签' }}</li>
         <li :aria-current="draft.turn || (preferencePhase && ballot.status === 'open') ? 'step' : undefined">{{ draft.preferenceMinutes ? '填报意向' : '队伍轮选' }}</li>
         <li :aria-current="ballot.status === 'settled' ? 'step' : undefined">曲目确认</li>
       </ol>
@@ -10,7 +10,7 @@
         <div>
           <h3>{{ headline }}</h3>
           <p v-if="draft.turn">{{ currentPool ? poolName(currentPool) + ' · ' : '' }}第 {{ draft.turn.lap }} 轮 · 第 {{ draft.turn.index + 1 }} / {{ draft.totalTurns }} 席</p>
-          <p v-else-if="manual && !draft.revealed">{{ gameRules?.rule }} · 每队每场一次正式机会</p>
+          <p v-else-if="manual && !draft.revealed">{{ gameRules?.rule }} · {{ allPlayers ? '每人每场一次正式机会' : '每队每场一次正式机会' }}</p>
           <p v-else-if="!draft.revealed">所有队伍等概率排位，揭晓后按签位轮流选曲。</p>
         </div>
         <div v-if="ballot.status === 'open' && timed && !ballot.closedEarlyAt" class="draft-countdown">
@@ -57,25 +57,39 @@
               <option v-for="player in team.members" :key="player.playerId" :value="player.playerId">{{ player.playerName }}</option>
             </select>
           </label>
+          <small v-else-if="allPlayers && !draft.revealed">{{ team.completed }} / {{ team.total }} 人已交成绩</small>
           <small v-else-if="team.playerName">{{ team.playerName }}</small>
           <small v-if="showingCurrentOrder && draft.turn?.teamId === team.teamId" class="live-label">{{ draft.pendingPick ? '已选曲' : '正在选曲' }}</small>
         </li>
       </ol>
-      <p v-if="manual && !draft.revealed" class="draft-rule">同成绩抽签排序。截止时，未交成绩的队伍在已交队伍之后抽签。{{ draft.preferenceMinutes ? `揭榜后有 ${draft.preferenceMinutes} 分钟填报意向。` : '' }}</p>
+      <p v-if="manual && !draft.revealed" class="draft-rule">同成绩抽签排序。截止时，未交成绩的队伍在已交队伍之后抽签。</p>
       <t-button v-if="admin && draft.canReveal && !expired" theme="primary" :loading="saving" @click="reveal">
         {{ manual ? '提前结束挑战并揭榜' : '揭晓签位并开始轮选' }}
       </t-button>
     </section>
 
     <section v-if="!admin && manual && !draft.revealed && draft.ownTeamId" class="draft-section challenge-entry">
-      <h3>本队正式挑战</h3>
+      <h3>{{ allPlayers ? '个人正式挑战' : '本队正式挑战' }}</h3>
+      <template v-if="challenge.ownProgress">
+        <div class="draft-section-head">
+          <h4>本队挑战进度</h4>
+          <span>{{ challenge.ownProgress.members.filter(player => player.value != null).length }} / {{ challenge.ownProgress.members.length }} 人已交成绩</span>
+        </div>
+        <ul class="draft-queue">
+          <li v-for="player in challenge.ownProgress.members" :key="player.playerId">
+            <strong>{{ player.playerName }}</strong>
+            <small>{{ player.value != null ? formatValue(player.value) : player.started ? '挑战中' : '未开始' }}</small>
+          </li>
+        </ul>
+        <p class="draft-rule">队伍成绩 =（已提交成绩的平均值 + 最高值）÷ 2。<template v-if="challenge.ownProgress.value != null"> 当前队伍成绩 {{ formatValue(challenge.ownProgress.value) }}。</template></p>
+      </template>
       <p v-if="challenge.ownRepresentative && challenge.ownAttempt?.value == null">本队出场代表为 {{ challenge.ownRepresentative.playerName }}。</p>
       <p v-if="challenge.ownAttempt?.value != null" class="submission-result">
-        <strong>{{ formatValue(challenge.ownAttempt.value) }}</strong><span>{{ challenge.ownAttempt.playerName }}已为本队提交</span>
+        <strong>{{ formatValue(challenge.ownAttempt.value) }}</strong><span>{{ allPlayers ? '你的成绩已提交' : challenge.ownAttempt.playerName + '已为本队提交' }}</span>
       </p>
       <PlayerPerformanceDrawView v-else-if="canPlay && (expanded || challenge.resumeAttemptId) && gameAdapter" :key="challenge.kind" :stage-game="gameAdapter" />
       <template v-else-if="challenge.canStart && !expired">
-        <p v-if="!challenge.ownRepresentative">队内商量好代表后，由代表开始挑战并提交成绩。</p>
+        <p v-if="!allPlayers && !challenge.ownRepresentative">队内商量好代表后，由代表开始挑战并提交成绩。</p>
         <t-button theme="primary" @click="expanded = true">打开{{ gameRules?.name }}</t-button>
       </template>
       <p v-else-if="expired">挑战已截止，等待揭榜。</p>
@@ -84,10 +98,10 @@
       <p v-else>剩余时间不足以开始正式挑战。</p>
     </section>
 
-    <section v-if="preferencePhase && ballot.status === 'open' && (admin || draft.ownTeamId)" class="draft-section">
+    <section v-if="draft.preferenceMinutes && ballot.status === 'open' && (admin || draft.ownTeamId)" class="draft-section">
       <header class="draft-section-head">
         <h3>{{ admin ? '各队意向提交进度' : '本队选歌意向' }}</h3>
-        <span>{{ expired ? '已截止，等待分配' : admin ? `${draft.preferenceProgress?.filter(team => team.submitted).length ?? 0} / ${draft.preferenceProgress?.length ?? 0} 队已提交` : preferenceStatus }}</span>
+        <span>{{ expired ? (draft.revealed ? '已截止，等待分配' : '等待揭榜') : admin ? `${draft.preferenceProgress?.filter(team => team.submitted).length ?? 0} / ${draft.preferenceProgress?.length ?? 0} 队已提交` : preferenceStatus }}</span>
       </header>
       <p class="draft-rule">截止后，系统按选曲顺序优先分配各队仍有空位的最高意向。可用意向用完后，从剩余席位补分。</p>
       <template v-if="admin">
@@ -97,8 +111,9 @@
             <small>{{ team.locked ? '已锁定' : team.submitted ? '已提交' : '未提交' }}</small>
           </li>
         </ul>
-        <t-button v-if="!expired" theme="primary" :loading="saving" @click="stopPreferences">停止填报并分配</t-button>
+        <t-button v-if="preferencePhase && !expired" theme="primary" :loading="saving" @click="stopPreferences">停止填报并分配</t-button>
       </template>
+      <p v-else-if="!draft.preferenceEligible" class="draft-rule">本队有选手提交挑战成绩后，即可填报选歌意向。</p>
       <template v-else>
         <p v-if="draft.ownPreference?.locked" class="draft-rule">意向已锁定，只有队长可以修改。</p>
         <p v-else class="draft-rule">队员可以修改本队意向，队长可在提交后锁定。</p>
@@ -249,6 +264,7 @@ watch([() => challenge.value.kind, () => challenge.value.resumeAttemptId], ([kin
 })
 const gameRules = computed(() => challenge.value.game && draftGames[challenge.value.game])
 const manual = computed(() => props.ballot.mode === 'challenge')
+const allPlayers = computed(() => props.draft.participation === 'all')
 const preferencePhase = computed(() => !!props.draft.preferenceMinutes && props.draft.revealed)
 const timed = computed(() => !manual.value || !props.draft.revealed || preferencePhase.value)
 const currentPool = computed(() => props.ballot.pools.find(pool => pool.id === props.draft.turn?.poolId))
@@ -262,7 +278,8 @@ const preferenceRevision = ref(0)
 const savedPreference = computed(() => props.draft.ownPreference)
 const preferenceConflict = computed(() => preferenceRevision.value !== (savedPreference.value?.revision ?? 0))
 const canEditPreference = computed(() => props.draft.canEditPreference && !expired.value && !props.saving && !preferenceConflict.value)
-const preferenceStatus = computed(() => savedPreference.value?.locked ? '队长已锁定' : savedPreference.value?.choices.length ? '已提交' : '待提交')
+const preferenceStatus = computed(() => !props.draft.preferenceEligible ? '待提交挑战成绩' :
+  savedPreference.value?.locked ? '队长已锁定' : savedPreference.value?.choices.length ? '已提交' : '待提交')
 const submittedChoices = computed(() => props.ballot.pools.flatMap(({ id: poolId }) => {
   const stageIds = preferenceChoices.value[poolId]
   return stageIds?.length ? [{ poolId, stageIds }] : []
@@ -287,14 +304,17 @@ const headline = computed(() => {
   if (turn) return turn.teamId === ownTeamId ? '轮到本队选曲' : `${turn.teamName}正在选曲`
   return gameRules.value?.name ?? '等候签位揭晓'
 })
-const scoresLocked = computed(() => challenge.value.attempts?.filter(attempt => attempt.value != null).length ?? 0)
+function scoredTeamCount(attempts: typeof challenge.value.attempts) {
+  return new Set(attempts?.filter(attempt => attempt.value != null).map(attempt => attempt.teamId)).size
+}
+const scoresLocked = computed(() => scoredTeamCount(challenge.value.attempts))
 const rankedTeams = computed(() => {
   const { order, teams, attempts } = challenge.value
-  return (order ?? teams.map(team => ({ ...team, value: undefined }))).map(team => {
+  return (order ?? teams).map(team => {
     const attempt = attempts?.find(item => item.teamId === team.teamId)
     return {
-      ...team, value: order ? team.value : attempt?.value,
-      playerName: attempt?.playerName ?? team.representative?.playerName,
+      ...team, value: order || allPlayers.value ? team.value : attempt?.value,
+      playerName: allPlayers.value ? undefined : attempt?.playerName ?? team.representative?.playerName,
       attemptId: attempt?.id,
       attemptPlayerId: attempt?.playerId,
       status: order ? '未交成绩 · 抽签' : attempt ? '挑战进行中' : '待出场',
@@ -378,9 +398,9 @@ function reveal() {
     return
   }
   const missing = props.draft.challenges?.reduce((total, item) =>
-    total + item.teams.length - (item.attempts?.filter(attempt => attempt.value != null).length ?? 0), 0)
+    total + item.teams.length - scoredTeamCount(item.attempts), 0)
     ?? challenge.value.teams.length - scoresLocked.value
-  const next = props.draft.preferenceMinutes ? `揭榜后各队有 ${props.draft.preferenceMinutes} 分钟填报意向。` : '揭榜后开始不限时选曲。'
+  const next = props.draft.preferenceMinutes ? `揭榜后，已提交挑战成绩的队伍还有 ${props.draft.preferenceMinutes} 分钟可填报意向。` : '揭榜后开始不限时选曲。'
   const dialog = DialogPlugin.confirm({
     header: '提前结束挑战并揭榜？',
     body: (missing ? `还有 ${missing} 份队伍成绩未提交。各榜单中，未交成绩的队伍排在已交队伍之后抽签。` : '按已提交的成绩揭榜。') + next,
