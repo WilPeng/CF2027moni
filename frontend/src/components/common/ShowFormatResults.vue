@@ -132,6 +132,7 @@
                   舞台平均魅力 {{ formatWeight(stage.approvalBreakdown.avgCharmPerf) }} · 舞台最高 {{ formatWeight(stage.approvalBreakdown.maxCharmPerf) }}
                   · 同组最高 {{ formatWeight(stage.approvalBreakdown.globalMaxCharmPerf) }} · 团队评级系数 {{ formatWeight(stage.approvalBreakdown.teamWeight) }}
                   <template v-if="show.kind === 'team_show' && stage.approvalBreakdown.maxCharmShare != null">
+                    · 魅力除数 {{ formatWeight(stage.approvalBreakdown.charmDivisor ?? Math.max(1, stage.approvalBreakdown.globalMaxCharmPerf)) }}
                     · 最高魅力占比 {{ stage.approvalBreakdown.maxCharmShare }}% · 评级后放大 ×{{ (1 + (stage.approvalBreakdown.boostPercent ?? 0) / 100).toFixed(2) }}
                   </template>
                 </small>

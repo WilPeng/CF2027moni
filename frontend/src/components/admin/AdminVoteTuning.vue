@@ -6,8 +6,8 @@
         <p>根据已完成的个人掷骰和团队评级试算。保存后，本轮团秀结算将使用这组参数。</p>
       </div>
       <div class="round-toolbar">
-        <t-button variant="outline" :disabled="saving || (maxCharmShare === 50 && boostPercent === 0)" @click="reset">恢复默认</t-button>
-        <t-button theme="primary" :loading="saving" :disabled="!dirty" @click="save">保存本轮参数</t-button>
+        <t-button variant="outline" :disabled="saving || isDefaultTuning" @click="reset">恢复默认</t-button>
+        <t-button theme="primary" :loading="saving" :disabled="!dirty || invalidDivisor" @click="save">保存本轮参数</t-button>
       </div>
     </div>
 
@@ -21,6 +21,18 @@
         <input id="max-charm-share" v-model.number="maxCharmShare" type="range" min="0" max="100"
           :aria-valuetext="`最高魅力 ${maxCharmShare}%，平均魅力 ${100 - maxCharmShare}%`" />
         <div class="control-scale"><span>队内平均 {{ 100 - maxCharmShare }}%</span><span>队内最高 {{ maxCharmShare }}%</span></div>
+      </div>
+      <div class="tuning-control">
+        <div class="control-heading">
+          <label for="charm-divisor">Charm 除数</label>
+          <output for="charm-divisor">{{ invalidDivisor ? '—' : formatCharm(draft.charmDivisor ?? globalMaxCharm) }}</output>
+        </div>
+        <input id="charm-divisor" class="divisor-input" type="number" min="1" step="any"
+          :value="divisorInput" :placeholder="formatCharm(globalMaxCharm)" :aria-invalid="invalidDivisor"
+          aria-describedby="charm-divisor-help" @input="changeDivisor" />
+        <div id="charm-divisor-help" class="control-scale">
+          {{ invalidDivisor ? '请输入大于或等于 1 的数值。' : `留空时使用全场最高 Charm（${formatCharm(globalMaxCharm)}）。` }}
+        </div>
       </div>
       <div class="tuning-control">
         <div class="control-heading">
@@ -62,7 +74,7 @@
         </div>
         <small class="row-breakdown">
           Charm 均值 {{ row.avgCharmPerf.toFixed(1) }} · 最高 {{ row.maxCharmPerf.toFixed(1) }}
-          · {{ row.globalMaxCharmPerf.toFixed(1) }} 归一化基准
+          · 除数 {{ formatCharm(row.divisor) }}
           · 基础 {{ percentage(row.charmRate) }} → 评级后 {{ percentage(row.ratedRate) }}
         </small>
       </article>
@@ -79,22 +91,47 @@ const props = defineProps<{ preview: VoteTuningPreview; roundId: string }>()
 const emit = defineEmits<{ saved: [preview: VoteTuningPreview] }>()
 const maxCharmShare = ref(props.preview.tuning.maxCharmShare)
 const boostPercent = ref(props.preview.tuning.boostPercent)
+const divisorInput = ref(props.preview.tuning.charmDivisor?.toString() ?? '')
+const badDivisorInput = ref(false)
 const saving = ref(false)
 const error = ref('')
-const draft = computed(() => ({ maxCharmShare: maxCharmShare.value, boostPercent: boostPercent.value }))
-const dirty = computed(() => maxCharmShare.value !== props.preview.tuning.maxCharmShare ||
-  boostPercent.value !== props.preview.tuning.boostPercent)
+const globalMaxCharm = computed(() => Math.max(1, ...props.preview.teams.map(team => team.globalMaxCharmPerf)))
+const charmDivisor = computed(() => divisorInput.value === '' ? null : Number(divisorInput.value))
+const invalidDivisor = computed(() => badDivisorInput.value || (charmDivisor.value !== null &&
+  (!Number.isFinite(charmDivisor.value) || charmDivisor.value < 1)))
+const draft = computed<VoteTuning>(() => ({
+  maxCharmShare: maxCharmShare.value,
+  charmDivisor: invalidDivisor.value ? props.preview.tuning.charmDivisor : charmDivisor.value,
+  boostPercent: boostPercent.value
+}))
+const isDefaultTuning = computed(() => maxCharmShare.value === 50 && boostPercent.value === 0 &&
+  divisorInput.value === '' && !badDivisorInput.value)
+const dirty = computed(() => !matchesSavedTuning(props.preview.tuning))
+
+function matchesSavedTuning(tuning: VoteTuning) {
+  return maxCharmShare.value === tuning.maxCharmShare && boostPercent.value === tuning.boostPercent &&
+    !invalidDivisor.value && charmDivisor.value === (tuning.charmDivisor ?? null)
+}
 
 watch(() => props.preview.tuning, (current, previous) => {
-  if (maxCharmShare.value === previous.maxCharmShare && boostPercent.value === previous.boostPercent) {
+  if (matchesSavedTuning(previous)) {
     maxCharmShare.value = current.maxCharmShare
     boostPercent.value = current.boostPercent
+    divisorInput.value = current.charmDivisor?.toString() ?? ''
   }
 })
+
+function changeDivisor(event: Event) {
+  const input = event.target as HTMLInputElement
+  divisorInput.value = input.value
+  badDivisorInput.value = input.validity.badInput
+}
 
 function reset() {
   maxCharmShare.value = 50
   boostPercent.value = 0
+  divisorInput.value = ''
+  badDivisorInput.value = false
 }
 
 function clampRate(value: number) {
@@ -103,10 +140,11 @@ function clampRate(value: number) {
 
 function teamRates(team: VoteTuningTeam, tuning: VoteTuning) {
   const weightedCharm = (team.avgCharmPerf * (100 - tuning.maxCharmShare) + team.maxCharmPerf * tuning.maxCharmShare) / 100
-  const charmRate = weightedCharm / Math.max(1, team.globalMaxCharmPerf)
+  const divisor = tuning.charmDivisor ?? Math.max(1, team.globalMaxCharmPerf)
+  const charmRate = weightedCharm / divisor
   const ratedRate = charmRate * team.teamWeight
   const boostedRate = ratedRate * (1 + tuning.boostPercent / 100)
-  return { charmRate, ratedRate, rate: clampRate(clampRate(boostedRate) + team.eventVotes / props.preview.totalAudience) }
+  return { divisor, charmRate, ratedRate, rate: clampRate(clampRate(boostedRate) + team.eventVotes / props.preview.totalAudience) }
 }
 
 const rows = computed(() => props.preview.teams.map(team => {
@@ -119,8 +157,12 @@ function percentage(value: number) {
   return `${(value * 100).toFixed(1)}%`
 }
 
+function formatCharm(value: number) {
+  return Number(value.toFixed(2)).toString()
+}
+
 async function save() {
-  if (saving.value || !dirty.value) return
+  if (saving.value || !dirty.value || invalidDivisor.value) return
   saving.value = true
   error.value = ''
   try {
@@ -142,6 +184,8 @@ async function save() {
 .control-heading label { font-weight: 600; }
 .control-heading output { color: var(--preview-accent); font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .tuning-control input { display: block; width: 100%; margin: 12px 0 6px; accent-color: var(--preview-accent); }
+.divisor-input { box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--td-component-stroke, #ddd); border-radius: 6px; color: inherit; background: var(--td-bg-color-container, #fff); font: inherit; }
+.divisor-input[aria-invalid="true"] { border-color: var(--td-error-color, #ba2626); }
 .control-scale, .chart-heading p, .vote-row small { color: var(--td-text-color-secondary, #555); font-size: 13px; }
 .chart-heading { flex-wrap: wrap; margin-bottom: 12px; }
 .chart-heading h3, .chart-heading p { margin: 0; }

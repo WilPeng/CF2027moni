@@ -2,6 +2,7 @@ import { doRequest } from './api'
 
 export interface VoteTuning {
   maxCharmShare: number
+  charmDivisor?: number | null
   boostPercent: number
 }
 

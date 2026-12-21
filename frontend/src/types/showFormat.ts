@@ -175,6 +175,7 @@ export interface ShowConfig {
   enabled: boolean
   scoreSource: ShowScoreSource
   includeScore: boolean
+  scoreMultiplier?: number
   winnerBonus: number
   rankBonuses?: number[]
   abstainRange?: { min: number; max: number }
@@ -278,6 +279,7 @@ export interface ScoredStage extends ScheduledStage {
     teamWeight: number
     globalMaxCharmPerf: number
     maxCharmShare?: number
+    charmDivisor?: number | null
     boostPercent?: number
   } | null
   visibility?: ScoreVisibility
@@ -374,6 +376,7 @@ export interface AdminShowFormatState {
   published: boolean
   locked: boolean
   rulesLocked: boolean
+  concurrentScoringEditable: boolean
   lineupPlansEditable: boolean
   pkParticipationEditable: boolean
   lineupPlanLocks: Partial<Record<ShowKind, string>>

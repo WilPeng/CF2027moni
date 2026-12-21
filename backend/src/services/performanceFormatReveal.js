@@ -1,5 +1,5 @@
 const { showSafety } = require('./performanceSafety')
-const { SHOW_LABELS, byTeamName, rankBy } = require('./performanceFormat')
+const { SHOW_LABELS, byTeamName, rankBy, weightedScore } = require('./performanceFormat')
 
 const revealReelDuration = 2240
 
@@ -276,7 +276,7 @@ function liveFormatStandings(format, teams = [], now = Date.now()) {
         const members = visible.filter(member => (member.teamId ?? stage.teamId) === credit.teamId)
         const scoreVisible = config?.includeScore && (ready || members.length > 0)
         if (!scoreVisible && !withBonuses) continue
-        const score = ready ? credit.scorePoints ?? 0 : members.reduce((sum, member) => sum + member.votes, 0)
+        const score = ready ? credit.scorePoints ?? 0 : weightedScore(members.reduce((sum, member) => sum + member.votes, 0), config)
         addPoints(credit, stage, show.kind, scoreVisible ? score : 0, withBonuses ? credit.bonusPoints ?? 0 : 0)
       }
     }

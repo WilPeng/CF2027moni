@@ -60,6 +60,10 @@ function normalizeShows(input) {
       throw formatError(`${label}的名次奖励最多支持 20 个名次`)
     }
     const winnerBonus = readPoints(show.winnerBonus ?? 0, `${label}胜方加分`)
+    const scoreMultiplier = show.scoreMultiplier === undefined ? 1 : show.scoreMultiplier
+    if (typeof scoreMultiplier !== 'number' || !Number.isFinite(scoreMultiplier) || scoreMultiplier < 0.01 || scoreMultiplier > 100) {
+      throw formatError(`${label}的总榜计分倍率须为 0.01 至 100`)
+    }
     const rankBonuses = (show.rankBonuses ?? (winnerBonus > 0 ? [winnerBonus] : []))
       .map((points, index) => readPoints(points, `${label}第 ${index + 1} 名加分`))
     const lineupStrategy = normalizeLineupStrategy(show.kind, show.lineupStrategy, formatError)
@@ -100,7 +104,8 @@ function normalizeShows(input) {
     if (new Set(entries.map(entry => entry[key])).size !== entries.length) throw formatError(`${label}有重复的舞台`)
     return {
       kind: show.kind, enabled: show.enabled, scoreSource: show.scoreSource,
-      includeScore: show.includeScore, winnerBonus: rankBonuses[0] ?? 0,
+      includeScore: show.includeScore, scoreMultiplier: Math.round(scoreMultiplier * 100) / 100,
+      winnerBonus: rankBonuses[0] ?? 0,
       tieAward: show.tieAward, entries, abstainRange: { min, max },
       ...(stageCount !== undefined && { stageCount }),
       ...(lineupStrategy && { lineupStrategy }),
@@ -213,6 +218,11 @@ function scoreStage(show, entry, context) {
 
 function bonusSchedule(show) {
   return show.rankBonuses ?? [show.winnerBonus ?? 0]
+}
+
+function weightedScore(score, show) {
+  const multiplier = Math.round((show.scoreMultiplier ?? 1) * 100)
+  return Math.round(Math.round(score * 100) * multiplier / 100) / 100
 }
 
 function stageCredits(stage, show) {
@@ -332,11 +342,11 @@ function calculateShow(show, context) {
     teamAwards.push(...awards)
     for (const stage of ranked) {
       const credits = stage.credits.map(credit => {
-        return { ...credit, scorePoints: show.includeScore ? credit.score : 0,
+        return { ...credit, scorePoints: show.includeScore ? weightedScore(credit.score, show) : 0,
           bonusPoints: bonusByStageAndTeam.get(JSON.stringify([stage.id, credit.teamId])) ?? 0 }
       })
       stages.push({
-        ...stage, credits, scorePoints: show.includeScore ? stage.score : 0,
+        ...stage, credits, scorePoints: Math.round(credits.reduce((sum, credit) => sum + credit.scorePoints * 100, 0)) / 100,
         bonusPoints: Math.round(credits.reduce((sum, credit) => sum + credit.bonusPoints * 100, 0)) / 100
       })
     }
@@ -379,5 +389,6 @@ function calculateFormat(shows, context, settledShows = []) {
 }
 
 module.exports = {
-  SHOW_LABELS, formatError, normalizeShows, showEntries, calculateShow, calculateFormat, byTeamName, rankBy, rankShowTeamsByGroup, rankShowTeamsForSafety
+  SHOW_LABELS, formatError, normalizeShows, showEntries, calculateShow, calculateFormat, weightedScore,
+  byTeamName, rankBy, rankShowTeamsByGroup, rankShowTeamsForSafety
 }

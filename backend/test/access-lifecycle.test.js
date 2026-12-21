@@ -1141,15 +1141,29 @@ test('optional shows support multiple team representatives, separate reveals, an
   })).status, 409)
   assert.equal((await request('/season/next', { token: admin, method: 'POST' })).status, 409)
 
+  const phase = stage => request('/season/set', { token: admin, method: 'POST', body: { round: 1, stage } })
+  assert.equal((await phase('concurrent')).status, 200)
   const preShow = await write('/settle-show', { revision: 1, kind: 'pre_show' })
   assert.equal(preShow.status, 200)
   assert.equal(preShow.json.data.stageResults.length, 1)
   const revised = structuredClone(shows)
   revised[0].entries[0].score = 999
   assert.equal((await write('', { revision: 2, shows: revised }, admin, 'PUT')).status, 409)
-  assert.equal((await write('/open-reveal', { revision: 2, kind: 'pre_show' })).status, 200)
+  const rankSafety = [{ source: 'pk_show', top: 2 }]
+  const updateScoring = (shows, safetyRules = rankSafety) =>
+    write('', { revision: 2, shows, safetyRules }, admin, 'PUT')
+  const withPkWeight = shows.map(show => show.kind === 'pk_show' ? { ...show, includeScore: true, scoreMultiplier: 1.5 } : show)
+  assert.equal((await updateScoring(withPkWeight, [...rankSafety, { source: 'pre_show', top: 1 }])).status, 409)
+  assert.equal((await updateScoring(withPkWeight.map(show => show.kind === 'pre_show' ? { ...show, scoreMultiplier: 2 } : show))).status, 409)
+  const weighted = await updateScoring(withPkWeight)
+  assert.equal(weighted.status, 200, weighted.json.error)
+  assert.deepEqual(weighted.json.data.safetyRules, rankSafety)
+  assert.equal(weighted.json.data.concurrentScoringEditable, true)
+  const { revision } = weighted.json.data
+  assert.equal((await phase('performance')).status, 200)
+  assert.equal((await write('/open-reveal', { revision, kind: 'pre_show' })).status, 200)
   for (const digit of [2, 1, 0]) {
-    assert.equal((await write('/reveal-score', { revision: 2, kind: 'pre_show', targetId: '预演 A', digit })).status, 200)
+    assert.equal((await write('/reveal-score', { revision, kind: 'pre_show', targetId: '预演 A', digit })).status, 200)
   }
   const preProgress = data.RoundShowFormat.find(format => format._id === 'show-round').scoreReveals[0]
   for (const digit of preProgress.digits) preProgress.startsAt[digit] = Date.now() - 4000
@@ -1158,27 +1172,28 @@ test('optional shows support multiple team representatives, separate reveals, an
     ['a', 16, 1], ['b', 0, 2]
   ])
   assert.ok(withOneStage.shows[0].stages.every(stage => stage.rank === null))
-  assert.equal((await write('/publish', { revision: 2, kind: 'pre_show' })).status, 200)
+  assert.equal((await write('/publish', { revision, kind: 'pre_show' })).status, 200)
   const livePreShow = (await request(url, { token: player })).json.data
   assert.equal(livePreShow.shows.length, 1)
   assert.deepEqual(livePreShow.liveStandings.standings.map(({ teamId, points, rank }) => [teamId, points, rank]), [
     ['a', 16, 1], ['b', 4, 2]
   ])
-  assert.equal((await write('/reopen', { revision: 2 })).status, 409)
+  assert.equal((await write('/reopen', { revision })).status, 409)
 
   const preview = (await request(path + '/preview?roundId=round-1', { token: admin })).json.data
   assert.deepEqual(preview.result.standings.map(({ teamId, points, rank }) => [teamId, points, rank]), [
-    ['a', 101, 1], ['b', 99, 2]
+    ['a', 116, 1], ['b', 112.5, 2]
   ])
   const manualPk = preview.result.shows.find(show => show.kind === 'pk_show')
+  assert.deepEqual(manualPk.stages.map(({ score, scorePoints }) => [score, scorePoints]), [[10, 15], [9, 13.5]])
   assert.deepEqual(manualPk.teamAwards.map(({ stageId, rank, bonusPoints }) => [stageId, rank, bonusPoints]), [
     ['PK A', 1, 5], ['PK B', 1, 5]
   ])
-  assert.deepEqual(manualPk.safeTeams.map(team => team.teamId), ['a'])
-  const settled = await write('/settle', { revision: 2 })
+  assert.deepEqual(manualPk.safeTeams.map(team => team.teamId), ['a', 'b'])
+  const settled = await write('/settle', { revision })
   assert.equal(settled.status, 200, settled.json.error)
   assert.deepEqual(settled.json.data.result, preview.result)
-  assert.deepEqual((await write('/settle', { revision: 2 })).json.data.result, preview.result)
+  assert.deepEqual((await write('/settle', { revision })).json.data.result, preview.result)
   assert.equal(data.TeamPerformance.length, 2)
   assert.equal(data.PlayerPerformance.length, 3)
   assert.equal(data.AudienceVoteSession.length, 1)
@@ -1187,7 +1202,10 @@ test('optional shows support multiple team representatives, separate reveals, an
     token: admin, method: 'POST', body: { roundId: 'round-1' }
   })).status, 409)
 
-  assert.equal((await write('/publish', { revision: 2, kind: 'all' })).status, 200)
+  assert.equal((await write('/publish', { revision, kind: 'pk_show' })).status, 200)
+  const livePk = (await request(url, { token: player })).json.data
+  assert.deepEqual(livePk.liveStandings.standings.map(({ teamId, points }) => [teamId, points]), [['a', 36], ['b', 22.5]])
+  assert.equal((await write('/publish', { revision, kind: 'all' })).status, 200)
   const published = (await request(url, { token: player })).json.data
   assert.deepEqual(published.standings, preview.result.standings)
   assert.equal(published.shows.find(show => show.kind === 'x_show').stages.find(stage => stage.teamId === 'a').members.length, 2)
@@ -2377,7 +2395,8 @@ test('vote tuning opens after the last rating and is used in each team settlemen
       const formatPath = '/performance/show-format'
       const readTuning = (token = admin) => request(tuningPath + '?roundId=' + roundId, { token })
       const write = (route, body, method = 'POST') => request(route, { token: admin, method, body: { roundId, ...body } })
-      const draft = { maxCharmShare: 80, boostPercent: 20 }
+      const weights = { maxCharmShare: 80, boostPercent: 20 }
+      const draft = { ...weights, charmDivisor: 160.5 }
       if (path !== 'legacy') {
         const shows = ['team_show', 'x_show', 'pk_show', 'pre_show', 'captain_show'].map(kind => ({
           kind, enabled: kind === 'team_show', includeScore: true, scoreSource: 'approval', winnerBonus: 0,
@@ -2397,23 +2416,33 @@ test('vote tuning opens after the last rating and is used in each team settlemen
       assert.equal((await write(tuningPath, draft, 'PUT')).status, 409)
       assert.equal((await write('/performance/roll-rating-admin', { playerId: 'member' })).status, 200)
       const initial = (await readTuning()).json.data
-      assert.deepEqual(initial.tuning, { maxCharmShare: 50, boostPercent: 0 })
+      assert.deepEqual(initial.tuning, { maxCharmShare: 50, boostPercent: 0, charmDivisor: null })
       assert.equal((await write(tuningPath, { ...draft, boostPercent: 51 }, 'PUT')).status, 400)
+      assert.equal((await write(tuningPath, { ...draft, charmDivisor: 0 }, 'PUT')).status, 400)
+      assert.equal((await write(tuningPath, { ...draft, charmDivisor: '160.5' }, 'PUT')).status, 400)
+      assert.equal((await write(tuningPath, draft, 'PUT')).status, 200)
+      assert.equal((await write(tuningPath, weights, 'PUT')).json.data.tuning.charmDivisor, draft.charmDivisor)
+      assert.equal((await write(tuningPath, { ...draft, charmDivisor: null }, 'PUT')).json.data.tuning.charmDivisor, null)
       assert.equal((await write(tuningPath, draft, 'PUT')).status, 200)
       const preview = (await readTuning()).json.data
       assert.deepEqual(preview.tuning, draft)
       const [team] = preview.teams
       const expected = approvalProbability(team, team.globalMaxCharmPerf, preview.totalAudience, draft)
-      assert.ok(expected > approvalProbability(team, team.globalMaxCharmPerf))
+      assert.ok(expected < approvalProbability(team, team.globalMaxCharmPerf, preview.totalAudience, weights))
 
       const result = path === 'legacy'
         ? await write('/performance/calculate', {})
         : await write(formatPath + '/' + path, { revision: 1, kind: 'team_show' })
       assert.equal(result.status, 200, result.json.error)
-      const settledRate = path === 'legacy'
-        ? result.json.data.teamResults[0].audienceYesRate
-        : (result.json.data.result?.shows ?? result.json.data.stageResults)[0].stages[0].voteProbability
-      assert.equal(settledRate, expected)
+      if (path === 'legacy') {
+        const [settled] = result.json.data.teamResults
+        assert.equal(settled.audienceYesRate, expected)
+        assert.equal(settled.charmDivisor, draft.charmDivisor)
+      } else {
+        const [settled] = (result.json.data.result?.shows ?? result.json.data.stageResults)[0].stages
+        assert.equal(settled.voteProbability, expected)
+        assert.equal(settled.approvalBreakdown.charmDivisor, draft.charmDivisor)
+      }
       assert.equal((await readTuning()).json.data.reason, 'TEAM_SHOW_SETTLED')
       assert.equal((await write(tuningPath, draft, 'PUT')).status, 409)
     })

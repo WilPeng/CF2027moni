@@ -193,8 +193,9 @@ function lineupView(format, context, round, actor, ballot, teamWorkspace = false
   }
 }
 
-function ruleSettings(shows) {
-  return shows.map(({ entries, stageCount, lineupStrategy, singleStagePerPlayer, ...rules }) => rules)
+function ruleSettings(shows, canEditOverallScoring) {
+  return shows.map(({ entries, stageCount, lineupStrategy, singleStagePerPlayer, includeScore, scoreMultiplier, ...rules }) =>
+    canEditOverallScoring ? rules : { ...rules, includeScore, scoreMultiplier })
 }
 
 function canEditLineupPlans(format, context) {
@@ -233,7 +234,7 @@ function canEditMatchups(format, season, roundIndex) {
     ['concurrent', 'teaming', 'song_select', 'training', 'performance_draw', 'performance'].includes(season.currentStage))
 }
 
-function canEditConcurrentPkPlans(format, season, roundIndex) {
+function canEditConcurrentFormat(format, season, roundIndex) {
   return Boolean(format && !format.result && season?.currentRound === roundIndex && season.currentStage === 'concurrent')
 }
 
@@ -297,13 +298,14 @@ function adminState(format, context, ballot) {
     liveStandings: format ? liveFormatStandings(format, context.teams) : null,
     standingsColumns: format ? formatStandingColumns(format, settled, context.songsById) : [],
     rulesLocked: !canEditShowRules(format, context.season, context.roundIndex),
+    concurrentScoringEditable: canEditConcurrentFormat(format, context.season, context.roundIndex),
     lineupPlansEditable: canEditLineupPlans(format, context),
     pkParticipationEditable: canEditLineupPlans(format, context) && !settled.some(show => show.kind === 'pk_show'),
     lineupPlanLocks: Object.fromEntries((format?.shows ?? []).filter(show => show.kind !== 'team_show')
       .map(show => [show.kind, lineupPlanLock(show, format, context, ballot)])),
     xShowCastSizeLock: xShow ? xShowCastSizeLock(xShow, format, context) : '',
     matchupsEditable: canEditMatchups(format, context.season, context.roundIndex),
-    concurrentPkPlansEditable: canEditConcurrentPkPlans(format, context.season, context.roundIndex),
+    concurrentPkPlansEditable: canEditConcurrentFormat(format, context.season, context.roundIndex),
     safetyRules: readSafetyRules(format?.safetyRules), safeTeams: showSafety(format, true),
     teams: context.teams.map(team => ({
       ...team, players: team.players.map(({ id, name }) => ({ id, name }))
@@ -711,6 +713,7 @@ function createPerformanceFormatRouter(resolveRound) {
     const previousPkRules = previousSafety.filter(isMatchup)
     const previousRankRules = previousSafety.filter(rule => !isMatchup(rule))
     const canEditRules = canEditShowRules(format, context.season, round.index)
+    const canEditConcurrentScoring = canEditConcurrentFormat(format, context.season, round.index)
     if (req.body.matchupPlans !== undefined && !canEditRules) {
       throw formatError('PK 场次和名额须在预先准备阶段设置', 409)
     }
@@ -721,11 +724,12 @@ function createPerformanceFormatRouter(resolveRound) {
     const pkRules = req.body.matchupPlans === undefined ? previousPkRules
       : await updatePkPlans(round, req.body.matchupPlans, previousPkRules, format)
     const safetyRules = normalizeSafetyRules([...requestedRules, ...pkRules], shows)
+    const rankRules = safetyRules.filter(rule => !isMatchup(rule))
     const performing = context.season.currentRound === round.index && context.season.currentStage === 'performance'
     if (!canEditRules && (!previousShows ||
-        JSON.stringify(ruleSettings(previousShows)) !== JSON.stringify(ruleSettings(shows)) ||
-        JSON.stringify(previousRankRules) !== JSON.stringify(safetyRules.filter(rule => !isMatchup(rule))))) {
-      throw formatError('本轮赛制已锁定。秀型、计分和安全规则须在预先准备阶段设置', 409)
+        JSON.stringify(ruleSettings(previousShows, canEditConcurrentScoring)) !== JSON.stringify(ruleSettings(shows, canEditConcurrentScoring)) ||
+        (!canEditConcurrentScoring && JSON.stringify(previousRankRules) !== JSON.stringify(rankRules)))) {
+      throw formatError('本轮赛制已锁定。排名安全资格和总榜计分可在预先准备或并发行动时设置', 409)
     }
     for (const previous of previousShows ?? []) {
       if (previous.kind === 'team_show') continue
@@ -756,6 +760,9 @@ function createPerformanceFormatRouter(resolveRound) {
       }
     }
     for (const show of format?.stageResults ?? []) {
+      if (previousRankRules.find(rule => rule.source === show.kind)?.top !== rankRules.find(rule => rule.source === show.kind)?.top) {
+        throw formatError(`${SHOW_LABELS[show.kind]}已结算，排名安全资格已锁定`, 409)
+      }
       const current = previousShows.find(item => item.kind === show.kind)
       const updated = shows.find(item => item.kind === show.kind)
       if (JSON.stringify(current) !== JSON.stringify(updated)) {
@@ -778,7 +785,7 @@ function createPerformanceFormatRouter(resolveRound) {
     const [format, context, ballot] = await Promise.all([findShowFormat(round), loadContext(round), readSongBallot(round)])
     requireRevision(format, req.body.revision)
     await requireEditable(round, format, context.season)
-    if (!canEditConcurrentPkPlans(format, context.season, round.index)) {
+    if (!canEditConcurrentFormat(format, context.season, round.index)) {
       throw formatError('请在预先准备中保存公演赛制，或在本轮并发行动中调整已保存的 PK 赛制', 409)
     }
     const rules = readSafetyRules(format.safetyRules)

@@ -2,7 +2,7 @@ const { createHash } = require('node:crypto')
 const { showGameKey } = require('./showStageGameConfig')
 
 const SHOW_JUDGE_COUNT = 1000
-const DEFAULT_VOTE_TUNING = Object.freeze({ maxCharmShare: 50, boostPercent: 0 })
+const DEFAULT_VOTE_TUNING = Object.freeze({ maxCharmShare: 50, charmDivisor: null, boostPercent: 0 })
 const AUDIENCE_MODES = ['approval', 'choice', 'stage_choice']
 const DEFAULT_TEAM_RATING_WEIGHTS = { S: 1, A: 0.9, B: 0.8, C: 0.7, D: 0.6 }
 const ATTRIBUTE_NAMES = ['vocal', 'dance', 'charm']
@@ -14,10 +14,11 @@ function clamp(value, lower, upper) {
 }
 
 function approvalProbability(team, globalMaxCharmPerf, totalAudience = SHOW_JUDGE_COUNT, tuning = DEFAULT_VOTE_TUNING) {
-  const { maxCharmShare, boostPercent } = tuning
+  const { maxCharmShare, charmDivisor, boostPercent } = tuning
   const weightedCharm = ((team.avgCharmPerf || 0) * (100 - maxCharmShare) +
     (team.maxCharmPerf || 0) * maxCharmShare) / 100
-  const baseRate = weightedCharm / Math.max(1, globalMaxCharmPerf) * (team.teamWeight ?? 1) * (1 + boostPercent / 100)
+  const divisor = charmDivisor ?? Math.max(1, globalMaxCharmPerf)
+  const baseRate = weightedCharm / divisor * (team.teamWeight ?? 1) * (1 + boostPercent / 100)
   return clamp(clamp(baseRate, 0.05, 0.95) + (team.eventVotes || 0) / totalAudience, 0.05, 0.95)
 }
 

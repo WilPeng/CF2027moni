@@ -267,7 +267,7 @@
                   <div class="calc-line team">
                     加权得票率 = ({{ round2(activeTeam.avgCharmPerf) }} × {{ 100 - (activeTeam.maxCharmShare ?? 50) }}%
                     + {{ round2(activeTeam.maxCharmPerf) }} × {{ activeTeam.maxCharmShare ?? 50 }}%)
-                    ÷ {{ round2(activeTeam.globalMaxCharmPerf) }}
+                    ÷ {{ round2(activeTeam.charmDivisor ?? Math.max(1, activeTeam.globalMaxCharmPerf ?? 1)) }}
                     × {{ activeTeam.teamRatingWeight ?? 1 }}
                     × {{ (1 + (activeTeam.boostPercent ?? 0) / 100).toFixed(2) }}
                   </div>

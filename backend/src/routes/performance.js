@@ -601,10 +601,13 @@ async function voteTuningEndpoint(req, res) {
     const round = await resolveRound(req)
     if (!round) throw scoringError('NO_ROUND', '轮次不存在', 404)
     const saving = req.method === 'PUT'
-    const { maxCharmShare, boostPercent } = req.body ?? {}
+    const { maxCharmShare, charmDivisor, boostPercent } = req.body ?? {}
     if (saving && (!Number.isInteger(maxCharmShare) || maxCharmShare < 0 || maxCharmShare > 100 ||
       !Number.isInteger(boostPercent) || boostPercent < 0 || boostPercent > 50)) {
       throw scoringError('INVALID_VOTE_TUNING', '最高魅力占比须为 0–100%，放大幅度须为 0–50%', 400)
+    }
+    if (saving && charmDivisor != null && (!Number.isFinite(charmDivisor) || charmDivisor < 1)) {
+      throw scoringError('INVALID_VOTE_TUNING', '魅力除数须为大于或等于 1 的数值', 400)
     }
 
     return await withRoundMutation(round, async () => {
@@ -617,7 +620,10 @@ async function voteTuningEndpoint(req, res) {
         return res.set('Cache-Control', 'no-store').json({ success: true, data: preview })
       }
 
-      const tuning = saving ? { maxCharmShare, boostPercent } : savedState?.teamVoteTuning ?? DEFAULT_VOTE_TUNING
+      const savedTuning = { ...DEFAULT_VOTE_TUNING, ...savedState?.teamVoteTuning }
+      const tuning = saving
+        ? { maxCharmShare, charmDivisor: charmDivisor === undefined ? savedTuning.charmDivisor : charmDivisor, boostPercent }
+        : savedTuning
       if (saving) {
         const state = savedState ?? new PerformanceRoundState({ id: generateId(), roundId: round.id, roundIndex: round.index })
         state.teamVoteTuning = tuning
@@ -816,6 +822,7 @@ router.post('/calculate', auth, requireAdmin, async (req, res) => {
           teamRatingWeight: o.teamRatingWeight ?? 1,
           globalMaxCharmPerf: o.globalMaxCharmPerf ?? 0,
           maxCharmShare: o.maxCharmShare,
+          charmDivisor: o.charmDivisor,
           boostPercent: o.boostPercent,
           audienceYesRate: o.audienceYesRate ?? 0,
           songWeights: o.songWeights || { vocal: 0.34, dance: 0.33, charm: 0.33 },

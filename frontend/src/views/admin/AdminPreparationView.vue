@@ -119,7 +119,8 @@ const teamScoringSummary = computed(() => {
   if (!show) return ''
   const bonuses = (show.rankBonuses ?? [show.winnerBonus]).flatMap((points, index) =>
     points > 0 ? ['第 ' + (index + 1) + ' 名 +' + points + ' 分'] : [])
-  return [scoreSourceLabels[show.scoreSource], show.includeScore ? '原始成绩计入总榜' : '原始成绩单独展示', ...bonuses].join(' · ')
+  return [scoreSourceLabels[show.scoreSource], show.includeScore
+    ? '原始成绩按 ' + (show.scoreMultiplier ?? 1) + ' 倍计入总榜' : '原始成绩单独展示', ...bonuses].join(' · ')
 })
 
 async function viewTeamScoring() {

@@ -4,12 +4,12 @@
       <div class="round-panel-head">
         <div>
           <h2>第 {{ roundNumber }} 公{{ planMode ? '赛制' : '结算与揭晓' }}</h2>
-          <p>{{ planMode ? '确定秀型、舞台数量、计分和安全资格。并发行动期间仍可调整使用未结算成绩的 PK 场次。' : '按秀查看舞台、录入成绩和揭晓。' }}</p>
+          <p>{{ planMode ? '设置秀型、舞台数量、计分和安全资格。' : '按秀查看舞台、录入成绩和揭晓。' }}</p>
         </div>
         <div class="round-toolbar">
-          <t-tag v-if="state.rulesLocked" variant="light">计分规则已锁定</t-tag>
+          <t-tag v-if="state.rulesLocked" variant="light">秀型和计分方式已锁定</t-tag>
           <t-button v-if="planMode && state.shows && !state.rulesLocked && !state.locked" variant="text" :disabled="busy" @click="restoreLegacy">使用原有团秀流程</t-button>
-          <t-button v-if="(canSaveChanges || canSaveLineupPlans) && (planMode || showDirty)" theme="primary" :loading="pending === 'save'"
+          <t-button v-if="(canSaveChanges || canSaveLineupPlans || canEditRankingSettings) && (planMode || showDirty)" theme="primary" :loading="pending === 'save'"
             :disabled="busy"
             @click="save">{{ saveLabel }}</t-button>
           <t-button v-if="!planMode && !isPkSection && state.shows && !state.result" variant="outline"
@@ -19,10 +19,11 @@
       <p v-if="!state.shows && state.locked" class="round-inline-note">本轮已按原有团秀流程结算。</p>
       <p v-else-if="!state.shows" class="round-inline-note">
         {{ planMode && !state.rulesLocked ? '保存赛制后，本轮将使用下方设置。' :
-          planMode ? '本轮使用原有团秀流程。设置 PK 场次需要已保存的公演赛制。' : '本轮当前使用原有团秀流程。' }}
+          planMode ? '本轮使用原有团秀流程。总榜倍率、排名安全资格和 PK 场次适用于已保存的多秀赛制。' : '本轮当前使用原有团秀流程。' }}
       </p>
       <div v-if="planMode && state.shows && state.rulesLocked" class="round-toolbar">
-        <p class="round-inline-note">秀型、计分和安全规则已锁定。{{ state.lineupPlansEditable ? '未分配的舞台仍可调整选歌与派人策略。' : '' }}</p>
+        <p class="round-inline-note">{{ canEditRankingSettings ? '并发行动期间可调整尚未结算来源的排名安全资格、总榜计分和 PK 场次。' :
+          '排名安全资格和总榜计分已锁定。' }}{{ state.lineupPlansEditable ? '未分配的舞台仍可调整选歌与派人策略。' : '' }}</p>
       </div>
       <div v-if="!planMode && !isPkSection" class="round-toolbar">
         <router-link class="round-inline-link"
@@ -34,7 +35,7 @@
         extraShows.some(show => show.kind === 'pre_show' && show.enabled) && !settledKinds.has('pre_show')" class="round-inline-note">
         赛前秀结算前，管理员可在「额外秀参演名单」补派选手，也可在「额外秀选歌」补录曲目。
       </p>
-      <p v-if="state.shows && (canSaveChanges || canSaveLineupPlans) && dirty" class="round-inline-note">有未保存的修改。</p>
+      <p v-if="state.shows && (canSaveChanges || canSaveLineupPlans || canEditRankingSettings) && dirty" class="round-inline-note">有未保存的修改。</p>
       <div v-if="planMode" class="round-toolbar" role="group" aria-label="额外秀开关">
         <t-button v-for="show in extraShows" :key="show.kind" size="small"
           :variant="show.enabled ? 'base' : 'outline'" :theme="show.enabled ? 'primary' : 'default'"
@@ -57,30 +58,53 @@
       </div>
     </ShowOverallBoard>
 
-    <section v-if="planMode" class="round-panel">
+    <section v-if="planMode" id="rank-safety-settings" tabindex="-1" class="round-panel">
       <div class="round-panel-head">
         <div><h3>排名安全资格</h3><p>可按公演总榜或已开启的秀设置前几名队伍全员安全，并列在名次线内的队伍一同安全。</p></div>
-        <t-button variant="outline" :disabled="busy || !canSaveChanges || !unusedSources.length" @click="addSafetyRule">添加安全规则</t-button>
+        <t-button variant="outline" :disabled="busy || !canEditRankingSettings || !unusedSources.length" @click="addSafetyRule">添加安全规则</t-button>
       </div>
       <p v-if="!safetyRules.length" class="round-inline-note">尚未设置排名安全规则。</p>
-      <fieldset v-else :disabled="busy || !canSaveChanges" class="format-fields">
+      <fieldset v-else :disabled="busy || !canEditRankingSettings" class="format-fields">
         <div v-for="(rule, index) in safetyRules" :key="index" class="format-fields-row">
           <label>排名来源
-            <select v-model="rule.source">
+            <select v-model="rule.source" :disabled="settledSources.includes(rule.source)">
               <option v-for="source in sourcesFor(index)" :key="source" :value="source">{{ source === 'overall' ? '公演总榜' : showLabels[source] }}</option>
             </select>
           </label>
           <label>前几名队伍全员安全
-            <input v-model.number="rule.top" type="number" min="1" :max="teamCount || 200" step="1" />
+            <input v-model.number="rule.top" type="number" min="1" :max="teamCount || 200" step="1"
+              :disabled="settledSources.includes(rule.source)" />
           </label>
-          <div class="round-toolbar"><t-button variant="text" theme="danger" @click="safetyRules.splice(index, 1)">移除规则</t-button></div>
+          <div class="round-toolbar">
+            <span v-if="settledSources.includes(rule.source)" class="round-inline-note">已结算</span>
+            <t-button v-else variant="text" theme="danger" :disabled="busy || !canEditRankingSettings" @click="safetyRules.splice(index, 1)">移除规则</t-button>
+          </div>
         </div>
       </fieldset>
       <p v-if="invalidRankSafety" class="format-error" role="alert">{{ invalidRankSafety }}</p>
     </section>
 
+    <section v-if="planMode" class="round-panel">
+      <div class="round-panel-head">
+        <div><h3>总榜计分倍率</h3><p>勾选后，原始票数或舞台分乘以倍率计入队伍总榜，再加上固定的名次奖励。</p></div>
+      </div>
+      <fieldset :disabled="busy || !canEditRankingSettings" class="format-fields">
+        <div v-for="show in draft.filter(show => show.enabled)" :key="show.kind" class="format-fields-row">
+          <label class="inline-field">
+            <input v-model="show.includeScore" type="checkbox" :disabled="settledKinds.has(show.kind)" />
+            {{ showLabels[show.kind] }}成绩计入总榜
+          </label>
+          <label>{{ showLabels[show.kind] }}倍率{{ settledKinds.has(show.kind) ? '（已结算）' : '' }}
+            <input v-model.number="show.scoreMultiplier" type="number" min="0.01" max="100" step="0.01"
+              :disabled="settledKinds.has(show.kind)" :aria-invalid="!validScoreMultiplier(show.scoreMultiplier)" />
+          </label>
+        </div>
+      </fieldset>
+      <p v-if="invalidScoreMultiplier" class="format-error" role="alert">总榜计分倍率须为 0.01 至 100。</p>
+    </section>
+
     <SafetyPkPlan v-if="planMode" id="pk-safety-plan" tabindex="-1"
-      v-model="matchupPlans" :sources="editableMatchupSources" :locked-sources="lockedMatchupSources"
+      v-model="matchupPlans" :sources="editableMatchupSources" :locked-sources="settledSources"
       :editable="canSaveChanges || canSaveConcurrentPkPlans" :busy="busy" :error="invalidPkPlan">
       <t-button v-if="canSaveConcurrentPkPlans" theme="primary" :loading="pending === 'save-pk-plans'"
         :disabled="busy || !planDirty || Boolean(invalidPkPlan)" @click="saveConcurrentPkPlans">保存 PK 场次</t-button>
@@ -89,7 +113,7 @@
     </SafetyPkPlan>
 
     <template v-else-if="state.shows && isPkSection">
-      <SafetyPkEditor v-model="matchups" :teams="state.teams" :locked-sources="lockedMatchupSources"
+      <SafetyPkEditor v-model="matchups" :teams="state.teams" :locked-sources="settledSources"
         :editable="canEditPk" :busy="busy" :dirty="pkDirty" :error="showDirty ? '请先保存舞台分，再保存 PK 对阵。' : invalidPk">
         <template #actions>
           <t-button v-if="canEditPk && matchups.length" theme="primary" :loading="pending === 'save-pk'"
@@ -204,7 +228,6 @@
               : '1000 位评审在同组各选一个舞台，也可以弃权。适合 X 秀的小组对决。' }}
           </p>
           <div class="format-switches">
-            <label class="inline-field"><input v-model="show.includeScore" type="checkbox" /> {{ usesVotes(show) ? '原始票数' : '舞台分' }}累加到队伍总榜</label>
             <label class="inline-field"><input v-model="show.filmEnabled" type="checkbox" /> 在揭晓页显示赛前小片</label>
           </div>
           <div class="rank-rules">
@@ -331,15 +354,15 @@ const props = defineProps<{ state: AdminShowFormatState; roundId: string; roundN
 const emit = defineEmits<{ update: [state: AdminShowFormatState] }>()
 const route = useRoute()
 watch(() => route.hash, async hash => {
-  if (!props.planMode || hash !== '#pk-safety-plan') return
+  if (!props.planMode || !['#pk-safety-plan', '#rank-safety-settings'].includes(hash)) return
   await nextTick()
-  const section = document.getElementById('pk-safety-plan')
+  const section = document.getElementById(hash.slice(1))
   section?.focus({ preventScroll: true })
   section?.scrollIntoView({ block: 'start' })
 }, { immediate: true })
 const planSectionIds: Partial<Record<ShowKind, string>> = { team_show: 'team-show-scoring', pk_show: 'pk-show-settings' }
 type AbstainRange = NonNullable<ShowConfig['abstainRange']>
-type DraftShow = ShowConfig & { rankBonuses: number[]; abstainRange: AbstainRange }
+type DraftShow = ShowConfig & { rankBonuses: number[]; abstainRange: AbstainRange; scoreMultiplier: number }
 const abstainBounds = [{ key: 'min', label: '下限' }, { key: 'max', label: '上限' }] as const
 const draft = ref<DraftShow[]>([])
 const workSection = ref<'overall' | ShowKind | 'pk-safety'>('overall')
@@ -358,7 +381,10 @@ const savedPlans = computed<MatchupPlan[]>(() => savedMatchups.value.map((rule, 
 })))
 const pkDirty = computed(() => !props.planMode && JSON.stringify(matchups.value) !== JSON.stringify(savedMatchups.value))
 const planDirty = computed(() => props.planMode && JSON.stringify(matchupPlans.value) !== JSON.stringify(savedPlans.value))
-const saveLabel = computed(() => props.planMode ? (props.state.rulesLocked ? '保存选歌与派人策略' : '保存赛制') : '保存舞台分')
+const saveLabel = computed(() => {
+  if (!props.planMode) return '保存舞台分'
+  return props.state.rulesLocked && !canEditRankingSettings.value ? '保存选歌与派人策略' : '保存赛制'
+})
 const original = ref('')
 const error = ref('')
 const pending = ref('')
@@ -376,6 +402,9 @@ const invalidLineup = computed(() => props.planMode ? draft.value.filter(show =>
 const invalidAbstainRange = computed(() => props.planMode && !props.state.rulesLocked && draft.value.some(show =>
   show.enabled && singleChoice(show) && !validAbstainRange(show.abstainRange)))
 const canSaveChanges = computed(() => !props.state.locked && (props.planMode ? !props.state.rulesLocked : Boolean(props.state.shows)))
+const canEditRankingSettings = computed(() => props.planMode && !props.state.locked &&
+  (!props.state.rulesLocked || props.state.concurrentScoringEditable))
+const invalidScoreMultiplier = computed(() => canEditRankingSettings.value && draft.value.some(show => !validScoreMultiplier(show.scoreMultiplier)))
 const canSaveConcurrentPkPlans = computed(() => props.planMode && !props.state.locked && props.state.concurrentPkPlansEditable)
 const canEditXCastSize = computed(() => !props.state.locked && props.state.lineupPlansEditable && !props.state.xShowCastSizeLock)
 const canEditPkParticipation = computed(() => !props.state.locked && props.state.pkParticipationEditable)
@@ -384,21 +413,21 @@ const canSaveLineupPlans = computed(() => props.planMode && draft.value.some(sho
     (show.kind === 'pk_show' && canEditPkParticipation.value))))
 const canEditPk = computed(() => !props.planMode && canSaveChanges.value && props.state.matchupsEditable)
 const activeSources = computed(() => safetySources(draft.value))
-const lockedMatchupSources = computed<SafetySource[]>(() => props.state.result
+const settledSources = computed<SafetySource[]>(() => props.state.result
   ? ['overall', ...props.state.result.shows.map(show => show.kind)]
   : props.state.stageResults.map(show => show.kind))
-const editableMatchupSources = computed(() => activeSources.value.filter(source => !lockedMatchupSources.value.includes(source)))
+const editableMatchupSources = computed(() => activeSources.value.filter(source => !settledSources.value.includes(source)))
 const invalidPk = computed(() => canEditPk.value && pkDirty.value
-  ? matchupError(matchups.value, props.state.teams, lockedMatchupSources.value) : '')
+  ? matchupError(matchups.value, props.state.teams, settledSources.value) : '')
 const invalidPkPlan = computed(() => props.planMode && (canSaveChanges.value || canSaveConcurrentPkPlans.value)
   ? matchupPlanError(matchupPlans.value, activeSources.value) : '')
 const pkResults = computed(() => [
   ...(props.state.result?.matchupResults ?? []),
   ...(props.state.result?.shows ?? props.state.stageResults).flatMap(show => show.matchupResults ?? [])
 ].sort((a, b) => a.matchNumber - b.matchNumber))
-const unusedSources = computed(() => activeSources.value.filter(source => !safetyRules.value.some(rule => rule.source === source)))
+const unusedSources = computed(() => editableMatchupSources.value.filter(source => !safetyRules.value.some(rule => rule.source === source)))
 const invalidRankSafety = computed(() => {
-  if (!props.planMode || !canSaveChanges.value) return ''
+  if (!canEditRankingSettings.value) return ''
   for (const { source, top } of safetyRules.value) {
     if (!activeSources.value.includes(source)) {
       return source === 'overall' ? '使用公演总榜判定安全前，请设置至少一个计入总榜的环节。' : '排名安全规则引用的秀须开启。'
@@ -524,6 +553,7 @@ watch([() => props.roundId, () => props.state.revision, () => Boolean(props.stat
   }
   const shows = savedShows.map(show => ({
     ...show,
+    scoreMultiplier: show.scoreMultiplier ?? 1,
     abstainRange: { ...savedAbstainRange(show) },
     gameMode: show.gameMode ?? 'none',
     filmEnabled: show.filmEnabled ?? true,
@@ -592,9 +622,13 @@ function canRunShow(kind: ShowKind) {
   return props.canSettle || (kind === 'pre_show' && props.canRunPreShow)
 }
 
+function validScoreMultiplier(value: number) {
+  return Number.isFinite(value) && value >= 0.01 && value <= 100
+}
+
 function ruleSummary(show: DraftShow) {
   const parts = []
-  if (show.includeScore) parts.push((usesVotes(show) ? '原始票数' : '各场舞台分') + '计入所属队伍总榜')
+  if (show.includeScore) parts.push((usesVotes(show) ? '原始票数' : '各场舞台分') + '按 ' + show.scoreMultiplier + ' 倍计入队伍总榜')
   const bonuses = show.rankBonuses.flatMap((points, index) => points > 0 ? ['第 ' + (index + 1) + ' 名加 ' + points + ' 分'] : [])
   if (bonuses.length) parts.push((show.kind === 'pk_show' ? '每个舞台' : '每组') + bonuses.join('、'))
   return parts.length ? parts.join('，') + '。' : '本环节只展示成绩和名次。'
@@ -616,6 +650,7 @@ async function perform(action: string, operation: () => Promise<void>) {
 
 function save() {
   const validation = invalidRankSafety.value || (canSaveChanges.value && invalidPkPlan.value) || invalidLineup.value ||
+    (invalidScoreMultiplier.value ? '总榜计分倍率须为 0.01 至 100。' : '') ||
     (invalidAbstainRange.value ? '请检查弃权概率区间。' : '') ||
     (invalidStageCount.value ? '舞台数量须为 1 至 200 的整数。' : '')
   if (validation) {
@@ -639,9 +674,9 @@ function save() {
         }))
       }
     })
-    const rules = props.planMode && canSaveChanges.value ? safetyRules.value : undefined
+    const rules = canEditRankingSettings.value ? safetyRules.value : undefined
     const plans = props.planMode && canSaveChanges.value && planDirty.value ? matchupPlans.value : undefined
-    const successMessage = props.planMode ? (props.state.rulesLocked ? '选歌与派人策略已保存' : '本轮赛制已保存') : '舞台分已保存'
+    const successMessage = props.planMode ? '本轮赛制已保存' : '舞台分已保存'
     emit('update', await saveShowFormat(props.roundId, props.state.revision, shows, rules, plans))
     await nextTick()
     MessagePlugin.success(successMessage)

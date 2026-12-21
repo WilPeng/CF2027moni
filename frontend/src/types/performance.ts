@@ -90,6 +90,7 @@ export interface TeamPerformanceResult {
   globalMaxCharmPerf?: number
   teamRatingWeight?: number
   maxCharmShare?: number
+  charmDivisor?: number | null
   boostPercent?: number
   rank: number
   status: 'pending' | 'calculated' | 'confirmed' | string
