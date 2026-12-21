@@ -370,17 +370,26 @@ async function loadScoringContext(round, format, context) {
 
 async function previewTeamShowVotes(round, format) {
   const show = format.shows.find(show => show.kind === 'team_show' && show.enabled && show.scoreSource === 'approval')
-  if (!show || settledShows(format).some(result => result.kind === show.kind)) return null
+  if (!show) return { reason: 'NO_APPROVAL_VOTE', message: '本轮团秀须使用大众评审赞成票赛制才能试算得票率。' }
   const context = await loadContext(round)
   const entries = showEntries(show, context)
-  if (!entries.length) return null
+  if (!entries.length) return { reason: 'NO_TEAMS', message: '请先为本轮团秀安排参演队伍。' }
   const { scoring } = await loadScoringContext(round, format, context)
-  if (entries.some(entry => entry.playerIds.some(id => !scoring.teamShowRatings.has(id)))) return null
-  const result = calculateShow(show, scoring)
-  return result.stages.map(stage => ({
-    teamId: stage.teamId, teamName: stage.teamName, teamRating: stage.teamRating,
-    ...stage.approvalBreakdown, eventVotes: 0
-  }))
+  const requiredIds = new Set(entries.flatMap(entry => entry.playerIds))
+  const pending = [...requiredIds].filter(id => !scoring.teamShowRatings.has(id)).length
+  if (pending) {
+    return { reason: 'MISSING_PLAYER_RATINGS', message: `还有 ${pending} 位参演选手未完成个人评级掷骰。` }
+  }
+  try {
+    const result = calculateShow(show, scoring)
+    return { teams: result.stages.map(stage => ({
+      teamId: stage.teamId, teamName: stage.teamName, teamRating: stage.teamRating,
+      ...stage.approvalBreakdown, eventVotes: 0
+    })) }
+  } catch (error) {
+    if (error.status) return { reason: 'INVALID_SHOW', message: error.message }
+    throw error
+  }
 }
 
 function settleShowSafety(show, format, context) {

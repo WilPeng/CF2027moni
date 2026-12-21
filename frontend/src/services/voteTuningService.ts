@@ -22,10 +22,15 @@ export interface VoteTuningPreview {
   totalAudience: number
 }
 
+export interface VoteTuningUnavailable {
+  reason: string
+  message: string
+}
+
 const route = '/performance/vote-tuning'
 
 export function getVoteTuning(roundId: string) {
-  return doRequest<VoteTuningPreview | null>(route + '?roundId=' + encodeURIComponent(roundId))
+  return doRequest<VoteTuningPreview | VoteTuningUnavailable | null>(route + '?roundId=' + encodeURIComponent(roundId))
 }
 
 export function saveVoteTuning(roundId: string, tuning: VoteTuning) {

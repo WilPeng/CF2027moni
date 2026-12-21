@@ -2237,10 +2237,14 @@ test('vote tuning opens after the last rating and is used in each team settlemen
         assert.equal((await write(formatPath, { revision: 0, shows }, 'PUT')).status, 200)
       }
 
+      assert.equal((await readTuning()).json.data.reason, 'NOT_CURRENT_PERFORMANCE')
       assert.equal((await write('/season/set', { round: 1, stage: 'performance' })).status, 200)
       assert.equal((await readTuning(player)).status, 403)
       assert.equal((await write('/performance/roll-rating-admin', { playerId: 'player' })).status, 200)
-      assert.equal((await readTuning()).json.data, null)
+      const waiting = (await readTuning()).json.data
+      assert.equal(waiting.reason, 'MISSING_PLAYER_RATINGS')
+      assert.match(waiting.message, /还有 1 位参演选手/)
+      assert.equal(waiting.teams, undefined)
       assert.equal((await write(tuningPath, draft, 'PUT')).status, 409)
       assert.equal((await write('/performance/roll-rating-admin', { playerId: 'member' })).status, 200)
       const initial = (await readTuning()).json.data
@@ -2261,7 +2265,7 @@ test('vote tuning opens after the last rating and is used in each team settlemen
         ? result.json.data.teamResults[0].audienceYesRate
         : (result.json.data.result?.shows ?? result.json.data.stageResults)[0].stages[0].voteProbability
       assert.equal(settledRate, expected)
-      assert.equal((await readTuning()).json.data, null)
+      assert.equal((await readTuning()).json.data.reason, 'TEAM_SHOW_SETTLED')
       assert.equal((await write(tuningPath, draft, 'PUT')).status, 409)
     })
   }

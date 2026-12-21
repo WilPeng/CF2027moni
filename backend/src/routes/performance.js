@@ -579,14 +579,19 @@ async function scoreLegacyPerformance(round, seasonCfg, { silent = false } = {})
 }
 
 async function getVoteTuningPreview(round, season, format) {
-  if (season?.currentRound !== round.index || season.currentStage !== 'performance') return null
+  const settled = format
+    ? settledShows(format).some(show => show.kind === 'team_show')
+    : Boolean(await TeamPerformance.findOne(buildRoundFilter(round)))
+  if (settled) return { reason: 'TEAM_SHOW_SETTLED', message: '本轮团秀已结算，试算已关闭。' }
+  if (season?.currentRound !== round.index || season.currentStage !== 'performance') {
+    return { reason: 'NOT_CURRENT_PERFORMANCE', message: '本轮进入公演阶段后，参演选手全部完成个人评级掷骰即可试算。' }
+  }
   if (format) return previewTeamShowVotes(round, format)
-  if (await teamShowSettled(round)) return null
   try {
     const { teamsData, globalMaxCharmPerf } = await scoreLegacyPerformance(round, season, { silent: true })
-    return teamsData.map(team => ({ ...team, globalMaxCharmPerf }))
+    return { teams: teamsData.map(team => ({ ...team, globalMaxCharmPerf })) }
   } catch (error) {
-    if (error.status) return null
+    if (error.status) return { reason: error.code, message: error.message }
     throw error
   }
 }
@@ -606,10 +611,10 @@ async function voteTuningEndpoint(req, res) {
       const [season, format, savedState] = await Promise.all([
         Season.findOne({ id: round.seasonId }), findShowFormat(round), PerformanceRoundState.findOne(buildRoundFilter(round))
       ])
-      const teams = await getVoteTuningPreview(round, season, format)
-      if (!teams?.length) {
-        if (saving) throw scoringError('VOTE_TUNING_UNAVAILABLE', '参演选手须完成个人掷骰，且团秀尚未结算')
-        return res.set('Cache-Control', 'no-store').json({ success: true, data: null })
+      const preview = await getVoteTuningPreview(round, season, format)
+      if (preview.reason) {
+        if (saving) throw scoringError('VOTE_TUNING_UNAVAILABLE', preview.message)
+        return res.set('Cache-Control', 'no-store').json({ success: true, data: preview })
       }
 
       const tuning = saving ? { maxCharmShare, boostPercent } : savedState?.teamVoteTuning ?? DEFAULT_VOTE_TUNING
@@ -619,7 +624,7 @@ async function voteTuningEndpoint(req, res) {
         await state.save()
       }
       return res.set('Cache-Control', 'no-store').json({
-        success: true, data: { tuning, teams, totalAudience: SHOW_JUDGE_COUNT }
+        success: true, data: { tuning, teams: preview.teams, totalAudience: SHOW_JUDGE_COUNT }
       })
     })
   } catch (error) {

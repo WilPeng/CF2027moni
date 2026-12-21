@@ -228,7 +228,8 @@
       </div>
       <t-empty v-else :description="teamStore.loading ? '正在读取队伍' : '暂无队伍'" />
     </section>
-    <AdminPerformanceDice v-else-if="teamView === 'ratings' && currentRoundId" :key="currentRoundId" :round-id="currentRoundId" />
+    <AdminPerformanceDice v-else-if="teamView === 'ratings' && currentRoundId" :key="currentRoundId"
+      :round-id="currentRoundId" :round-number="roundFromRoute || seasonStore.currentRoundNumber" />
     <AdminTeamChat v-else-if="teamView === 'chat' && currentRoundId" :key="currentRoundId" :round-id="currentRoundId" />
     <AdminSafetyPk v-else-if="teamView === 'team-pk' && currentRoundId" :key="currentRoundId"
       :round-id="currentRoundId" :round-number="roundFromRoute || seasonStore.currentRoundNumber" />

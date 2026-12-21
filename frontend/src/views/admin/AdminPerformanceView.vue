@@ -10,6 +10,24 @@
     </header>
     <div class="page-tabs">
       <RoundSections v-model="activeTab" :sections="visibleWorkAreas" label="公演工作区" />
+      <section v-if="activeTab !== 'vote-tuning' && (currentRoundNumber === seasonStore.currentRoundNumber || route.query.tab === 'vote-tuning')"
+        class="round-panel vote-tuning-entry" aria-labelledby="vote-tuning-entry-title">
+        <div>
+          <h2 id="vote-tuning-entry-title">得票率试算</h2>
+          <p role="status">{{ voteTuningMessage }}</p>
+        </div>
+        <div class="round-toolbar">
+          <t-button v-if="voteTuning" theme="primary" variant="outline" @click="activeTab = 'vote-tuning'">打开试算</t-button>
+          <template v-else>
+            <router-link v-if="voteTuningUnavailable?.reason === 'MISSING_PLAYER_RATINGS' && customFormat"
+              class="round-inline-link" :to="{ name: 'AdminRoundTeam', params: { round: currentRoundNumber }, query: { tab: 'ratings' } }">查看公演骰子</router-link>
+            <t-button v-else-if="voteTuningUnavailable?.reason === 'MISSING_PLAYER_RATINGS' && activeTab !== 'ratings'"
+              variant="outline" @click="activeTab = 'ratings'">查看个人评级</t-button>
+            <t-button v-if="voteTuningUnavailable?.reason !== 'TEAM_SHOW_SETTLED'"
+              variant="text" :loading="voteTuningLoading" @click="refreshVoteTuning">刷新状态</t-button>
+          </template>
+        </div>
+      </section>
       <ShowOverallBoard v-if="activeTab !== 'format' && activeTab !== 'vote-tuning' && formatState?.liveStandings" :key="currentRoundIdComputed"
         :columns="formatState.standingsColumns" :standings="formatState.liveStandings.standings" :scored="formatState.liveStandings.scored"
         :published="formatState.published" />
@@ -458,7 +476,7 @@ import { getAdminRehearsalPreview } from '../../services/adminRehearsalFilmServi
 import type { AdminRehearsalFilm } from '../../services/adminRehearsalFilmService'
 import { getAdminShowFormat, runShowFormatAction } from '../../services/showFormatService'
 import type { AdminShowFormatState } from '../../types/showFormat'
-import { getVoteTuning, type VoteTuningPreview } from '../../services/voteTuningService'
+import { getVoteTuning, type VoteTuningPreview, type VoteTuningUnavailable } from '../../services/voteTuningService'
 
 const router = useRouter()
 const route = useRoute()
@@ -489,6 +507,14 @@ watch(() => route.query.tab, tab => {
 })
 const formatState = ref<AdminShowFormatState | null>(null)
 const voteTuning = ref<VoteTuningPreview | null>(null)
+const voteTuningUnavailable = ref<VoteTuningUnavailable | null>(null)
+const voteTuningLoading = ref(true)
+const voteTuningMessage = computed(() => {
+  if (voteTuning.value) return '个人评级已齐，可以在结算前试算各队得票率。'
+  if (voteTuningUnavailable.value) return voteTuningUnavailable.value.message
+  if (voteTuningLoading.value) return '正在读取试算开放状态…'
+  return '本轮进入公演阶段、所有参演选手完成个人评级掷骰后，试算页签会开放。'
+})
 const formatError = ref('')
 const customFormat = computed(() => Boolean(formatState.value?.shows))
 const visibleWorkAreas = computed(() => workAreas.filter(area => {
@@ -541,30 +567,36 @@ let voteTuningRequest = 0
 function updateVoteTuning(preview: VoteTuningPreview) {
   ++voteTuningRequest
   voteTuning.value = preview
+  voteTuningUnavailable.value = null
+  voteTuningLoading.value = false
 }
 
 async function refreshVoteTuning() {
   const request = ++voteTuningRequest
   const roundId = currentRoundIdComputed.value
-  if (!canRunPerformance.value) {
-    voteTuning.value = null
-    return
-  }
+  voteTuningLoading.value = true
   try {
-    const preview = await getVoteTuning(roundId)
+    const result = await getVoteTuning(roundId)
     if (request !== voteTuningRequest || roundId !== currentRoundIdComputed.value) return
     const wasAvailable = Boolean(voteTuning.value)
-    voteTuning.value = preview
-    if (preview && !wasAvailable && route.query.tab === 'vote-tuning') activeTab.value = 'vote-tuning'
+    voteTuning.value = result && 'teams' in result ? result : null
+    voteTuningUnavailable.value = result && 'reason' in result ? result : null
+    if (voteTuning.value && !wasAvailable && route.query.tab === 'vote-tuning') activeTab.value = 'vote-tuning'
   } catch (error) {
+    if (request !== voteTuningRequest || roundId !== currentRoundIdComputed.value) return
+    voteTuningUnavailable.value = { reason: 'READ_FAILED', message: '读取得票率试算状态失败，请刷新重试。' }
     console.warn('读取得票率试算失败', error)
+  } finally {
+    if (request === voteTuningRequest) voteTuningLoading.value = false
   }
 }
 
-watch([currentRoundIdComputed, canRunPerformance], () => {
+watch(currentRoundIdComputed, () => {
   voteTuning.value = null
+  voteTuningUnavailable.value = null
   void refreshVoteTuning()
 })
+watch(canRunPerformance, refreshVoteTuning)
 watch(voteTuning, preview => {
   if (!preview && activeTab.value === 'vote-tuning') activeTab.value = customFormat.value ? 'format' : 'ratings'
 })
@@ -1181,6 +1213,20 @@ onMounted(async () => {
 </script>
 
 <style lang="scss" scoped>
+.vote-tuning-entry {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding-block: 12px;
+}
+
+.vote-tuning-entry p {
+  margin: 4px 0 0;
+  font-size: .9rem;
+}
+
 .restart-modes {
   display: grid;
   gap: 12px;

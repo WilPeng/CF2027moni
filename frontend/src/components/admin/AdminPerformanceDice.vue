@@ -2,7 +2,11 @@
   <section class="round-panel dice-panel" aria-label="公演骰子投掷情况" :aria-busy="loading">
     <div class="round-panel-head">
       <h2>投掷情况</h2>
-      <t-button variant="outline" :loading="loading" @click="loadRatings">刷新</t-button>
+      <div class="round-toolbar">
+        <router-link class="round-inline-link"
+          :to="{ name: 'AdminRoundPerformance', params: { round: roundNumber }, query: { tab: 'vote-tuning' } }">得票率试算</router-link>
+        <t-button variant="outline" :loading="loading" @click="loadRatings">刷新</t-button>
+      </div>
     </div>
 
     <p v-if="error" role="alert">{{ error }}</p>
@@ -55,7 +59,7 @@ import { useSfRefresh } from '../../composables/useSfRefresh'
 import { getRatingOverview, type PlayerRatingOverviewRow } from '../../services/api'
 import { ratingGrades } from '../../utils/songDifficulty'
 
-const props = defineProps<{ roundId: string }>()
+const props = defineProps<{ roundId: string; roundNumber: number }>()
 const ratings = ref<PlayerRatingOverviewRow[]>()
 const error = ref('')
 const loading = ref(false)
