@@ -15,9 +15,8 @@
           </button>
         </div>
       </header>
-      <div ref="viewport" class="stage-viewport" :tabindex="fitCast ? undefined : 0"
-        :aria-label="fitCast ? undefined : '舞台阵容，可左右滚动'">
-        <ol class="stage-lineup" :aria-label="fitCast ? '舞台阵容' : undefined" :style="lineupStyle">
+      <div ref="viewport" class="stage-viewport" tabindex="0" role="region" aria-label="舞台阵容，可左右滚动">
+        <ol class="stage-lineup" :style="{ '--cast': state.players.length }">
           <li v-for="(player, index) in state.players" :key="index" class="stage-panel"
             :data-outcome="isRevealed(index) ? player.outcome : undefined"
             :data-color="isSettled(index) ? player.outcome : undefined"
@@ -68,7 +67,6 @@ const props = defineProps<{
 }>()
 const screen = ref<HTMLElement | null>(null)
 const viewport = ref<HTMLElement | null>(null)
-const viewportSize = ref({ width: 0, height: 0 })
 const embeddedHeight = ref<number>()
 const fullscreenButton = ref<HTMLButtonElement | null>(null)
 const nativeFullscreen = ref(false)
@@ -85,40 +83,15 @@ const themeStyle = computed(() => ({
   '--stage-farewell': props.theme?.farewell || DEFAULT_STAGE_THEME.farewell,
   '--stage-embedded-height': embeddedHeight.value === undefined ? undefined : `${embeddedHeight.value}px`
 }))
-const lineupStyle = computed(() => {
-  const count = props.state.players.length
-  if (!props.fitCast) return { '--cast': count }
-
-  const { width, height } = viewportSize.value
-  let cardHeight = 0
-  let columns = 0
-  for (let candidate = count; candidate > 0; candidate -= 1) {
-    const rows = Math.ceil(count / candidate)
-    const fittedHeight = Math.floor(Math.min(width / candidate * 16 / 9, height / rows))
-    if (fittedHeight > cardHeight) {
-      cardHeight = fittedHeight
-      columns = candidate
-    }
-  }
-  const cardWidth = cardHeight * 9 / 16
-  return { '--stage-card-width': `${cardWidth}px`, width: `${cardWidth * columns}px` }
-})
-
 watch([viewport, () => props.fitCast], ([element, fitCast], _, onCleanup) => {
   if (!element || !fitCast) return
 
   const workspace = element.closest('.work-main')
-  const observer = new ResizeObserver(entries => {
-    for (const { target, contentRect } of entries) {
-      if (target === element) {
-        viewportSize.value = { width: contentRect.width, height: contentRect.height }
-      } else {
-        embeddedHeight.value = contentRect.height
-      }
-    }
+  if (!workspace) return
+  const observer = new ResizeObserver(([entry]) => {
+    if (entry) embeddedHeight.value = entry.contentRect.height
   })
-  observer.observe(element)
-  if (workspace) observer.observe(workspace)
+  observer.observe(workspace)
   onCleanup(() => observer.disconnect())
 }, { flush: 'post' })
 
@@ -202,7 +175,7 @@ onUnmounted(() => {
 })
 
 function followCurrentPlayer() {
-  if (props.preview || props.fitCast) return
+  if (props.preview) return
   const strip = viewport.value
   const card = strip?.querySelector<HTMLElement>('[data-current]')
   if (!strip || !card || strip.scrollWidth === strip.clientWidth) return
@@ -264,7 +237,7 @@ watch(() => props.state.revealedCount, followCurrentPlayer, { flush: 'post' })
 }
 .stage-button:focus-visible, .stage-viewport:focus-visible { outline: 2px solid #ffe6a3; outline-offset: -2px; }
 .stage-viewport { overflow-x: auto; scrollbar-color: #9c79ad #19101f; }
-.stage-screen:is(:fullscreen, .stage-viewport-fullscreen) .stage-viewport {
+.stage-screen:is(:fullscreen, .stage-viewport-fullscreen, .stage-fit-cast) .stage-viewport {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
@@ -296,22 +269,23 @@ watch(() => props.state.revealedCount, followCurrentPlayer, { flush: 'post' })
   height: min(76svh, calc(2.4 * var(--panel-width)));
 }
 .stage-fit-cast .stage-viewport {
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  place-items: center;
-  overflow: hidden;
+  grid-template-rows: minmax(0, 1fr);
+  overflow-y: hidden;
 }
 .stage-fit-cast .stage-lineup {
+  container-type: size;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: safe center;
+  height: 100%;
   max-width: none;
   border: 0;
 }
 .stage-fit-cast .stage-panel {
   box-sizing: border-box;
   flex: none;
-  width: var(--stage-card-width);
+  width: min(100cqw, 56.25cqh);
   height: auto;
   aspect-ratio: 9 / 16;
   border: 0;
