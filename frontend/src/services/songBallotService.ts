@@ -94,11 +94,16 @@ interface DraftPlayer {
   playerName: string
 }
 
+interface DraftMember extends DraftPlayer {
+  started: boolean
+  value: number | null
+}
+
 interface DraftTeam {
   teamId: string
   teamName: string
   representative?: DraftPlayer
-  members?: DraftPlayer[]
+  members?: DraftMember[]
   value?: number | null
   completed?: number
   total?: number
@@ -126,7 +131,7 @@ interface DraftChallenge {
   teams: DraftTeam[]
   attempts?: DraftAttempt[]
   ownAttempt?: DraftAttempt
-  ownProgress?: { value: number | null; members: (DraftPlayer & { started: boolean; value: number | null })[] }
+  ownProgress?: { value: number | null; members: DraftMember[] }
   canStart: boolean
   canEditRepresentatives?: boolean
   resumeAttemptId?: string
@@ -145,7 +150,7 @@ export type SongDraft = (DraftChallenge & { challenges?: undefined } | {
   ownPreference?: { revision: number; choices: BallotChoice[]; locked: boolean }
   canEditPreference?: boolean
   canLockPreference?: boolean
-  preferenceProgress?: { teamId: string; teamName: string; submitted: boolean; locked: boolean }[]
+  preferenceProgress?: { teamId: string; teamName: string; submitted: boolean; locked: boolean; choices: BallotChoice[] }[]
   ownTeamId?: string
   revealed: boolean
   canPick: boolean

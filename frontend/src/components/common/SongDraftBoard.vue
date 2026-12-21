@@ -33,22 +33,26 @@
       </select>
     </label>
 
-    <section v-if="draft.revealed || admin" class="draft-section" :aria-label="draft.revealed ? '起始选曲顺序' : '队伍准备情况'">
+    <section v-if="draft.revealed || admin" class="draft-section">
       <header class="draft-section-head">
-        <h3>{{ draft.revealed ? '起始选曲顺序' : '队伍准备情况' }}</h3>
+        <h3>{{ admin && manual ? (draft.revealed ? '队伍排位与意向' : '队伍挑战与意向') : draft.revealed ? '起始选曲顺序' : '队伍准备情况' }}</h3>
         <span v-if="!draft.revealed && manual">{{ scoresLocked }} / {{ challenge.teams.length }} 队已交成绩</span>
         <span v-else-if="draft.revealed && draft.totalTurns > challenge.teams.length">
           {{ (challenge.kind ?? draft.turn?.kind) === 'pk_show' ? '每轮按榜单顺序，每队选一首' : '每队每次选一席' }}
         </span>
+        <span v-if="admin && draft.preferenceProgress">{{ submittedTeamCount }} / {{ draft.preferenceProgress.length }} 队已交意向</span>
       </header>
-      <ol class="draft-ranks">
+      <ol class="draft-ranks" :class="{ 'draft-ranks-admin': admin && manual }">
         <li v-for="(team, index) in rankedTeams" :key="team.teamId" :class="{ 'rank-active': showingCurrentOrder && draft.turn?.teamId === team.teamId, 'rank-own': draft.ownTeamId === team.teamId }">
           <div class="rank-line">
             <span v-if="draft.revealed" class="rank-number">{{ String(index + 1).padStart(2, '0') }}</span>
             <strong>{{ team.teamName }}</strong>
             <span v-if="draft.ownTeamId === team.teamId" class="team-pill">本队</span>
           </div>
-          <span v-if="manual" class="rank-value" :class="{ 'rank-scored': team.value != null }">{{ team.value != null ? formatValue(team.value) : team.status }}</span>
+          <div v-if="manual" class="rank-line">
+            <small v-if="admin && team.value != null">{{ draft.revealed ? '最终成绩' : '当前成绩' }}</small>
+            <span class="rank-value" :class="{ 'rank-scored': team.value != null }">{{ team.value != null ? formatValue(team.value) : team.status }}</span>
+          </div>
           <label v-if="admin && challenge.canEditRepresentatives && team.value == null" class="draft-representative">
             <span>出场代表</span>
             <select :value="team.representative?.playerId ?? team.attemptPlayerId ?? ''" :disabled="saving || expired"
@@ -57,8 +61,24 @@
               <option v-for="player in team.members" :key="player.playerId" :value="player.playerId">{{ player.playerName }}</option>
             </select>
           </label>
-          <small v-else-if="allPlayers && !draft.revealed">{{ team.completed }} / {{ team.total }} 人已交成绩</small>
+          <small v-else-if="admin && allPlayers">{{ team.completed }} / {{ team.total }} 人已交成绩</small>
           <small v-else-if="team.playerName">{{ team.playerName }}</small>
+          <small v-if="team.preference">{{ team.preference.locked ? '意向已锁定' : team.preference.submitted ? '意向已提交' : '意向未提交' }}</small>
+          <details v-if="admin && ((allPlayers && team.members?.length) || team.preference?.submitted)" class="draft-team-details">
+            <summary>{{ allPlayers ? (team.preference?.submitted ? '查看队员成绩与意向' : '查看队员成绩') : '查看已提交意向' }}</summary>
+            <ul v-if="allPlayers" class="draft-member-results" aria-label="队员成绩">
+              <li v-for="player in team.members" :key="player.playerId">
+                <span>{{ player.playerName }}</span>
+                <small>{{ memberResult(player) }}</small>
+              </li>
+            </ul>
+            <div v-for="pool in team.preference?.pools" :key="pool.id" class="draft-team-choices">
+              <strong>{{ pool.name }}</strong>
+              <ol aria-label="意向顺序">
+                <li v-for="stage in pool.stages" :key="stage.id">{{ stage.label }}</li>
+              </ol>
+            </div>
+          </details>
           <small v-if="showingCurrentOrder && draft.turn?.teamId === team.teamId" class="live-label">{{ draft.pendingPick ? '已选曲' : '正在选曲' }}</small>
         </li>
       </ol>
@@ -66,6 +86,8 @@
       <t-button v-if="admin && draft.canReveal && !expired" theme="primary" :loading="saving" @click="reveal">
         {{ manual ? '提前结束挑战并揭榜' : '揭晓签位并开始轮选' }}
       </t-button>
+      <t-button v-if="admin && preferencePhase && ballot.status === 'open' && !expired"
+        theme="primary" :loading="saving" @click="stopPreferences">停止填报并分配</t-button>
     </section>
 
     <section v-if="!admin && manual && !draft.revealed && draft.ownTeamId" class="draft-section challenge-entry">
@@ -78,7 +100,7 @@
         <ul class="draft-queue">
           <li v-for="player in challenge.ownProgress.members" :key="player.playerId">
             <strong>{{ player.playerName }}</strong>
-            <small>{{ player.value != null ? formatValue(player.value) : player.started ? '挑战中' : '未开始' }}</small>
+            <small>{{ memberResult(player) }}</small>
           </li>
         </ul>
         <p class="draft-rule">队伍成绩 =（已提交成绩的平均值 + 最高值）÷ 2。<template v-if="challenge.ownProgress.value != null"> 当前队伍成绩 {{ formatValue(challenge.ownProgress.value) }}。</template></p>
@@ -98,22 +120,13 @@
       <p v-else>剩余时间不足以开始正式挑战。</p>
     </section>
 
-    <section v-if="draft.preferenceMinutes && ballot.status === 'open' && (admin || draft.ownTeamId)" class="draft-section">
+    <section v-if="draft.preferenceMinutes && ballot.status === 'open' && !admin && draft.ownTeamId" class="draft-section">
       <header class="draft-section-head">
-        <h3>{{ admin ? '各队意向提交进度' : '本队选歌意向' }}</h3>
-        <span>{{ expired ? (draft.revealed ? '已截止，等待分配' : '等待揭榜') : admin ? `${draft.preferenceProgress?.filter(team => team.submitted).length ?? 0} / ${draft.preferenceProgress?.length ?? 0} 队已提交` : preferenceStatus }}</span>
+        <h3>本队选歌意向</h3>
+        <span>{{ expired ? (draft.revealed ? '已截止，等待分配' : '等待揭榜') : preferenceStatus }}</span>
       </header>
       <p class="draft-rule">截止后，系统按选曲顺序优先分配各队仍有空位的最高意向。可用意向用完后，从剩余席位补分。</p>
-      <template v-if="admin">
-        <ul class="draft-queue">
-          <li v-for="team in draft.preferenceProgress" :key="team.teamId">
-            <strong>{{ team.teamName }}</strong>
-            <small>{{ team.locked ? '已锁定' : team.submitted ? '已提交' : '未提交' }}</small>
-          </li>
-        </ul>
-        <t-button v-if="preferencePhase && !expired" theme="primary" :loading="saving" @click="stopPreferences">停止填报并分配</t-button>
-      </template>
-      <p v-else-if="!draft.preferenceEligible" class="draft-rule">本队有选手提交挑战成绩后，即可填报选歌意向。</p>
+      <p v-if="!draft.preferenceEligible" class="draft-rule">本队有选手提交挑战成绩后，即可填报选歌意向。</p>
       <template v-else>
         <p v-if="draft.ownPreference?.locked" class="draft-rule">意向已锁定，只有队长可以修改。</p>
         <p v-else class="draft-rule">队员可以修改本队意向，队长可在提交后锁定。</p>
@@ -131,7 +144,7 @@
                 <option value="">请选择曲目</option>
                 <option v-for="stage in pool.stages" :key="stage.id" :value="stage.id"
                   :disabled="preferenceChoices[pool.id]?.some((id, rank) => id === stage.id && rank !== index - 1)">
-                  {{ stage.name === stage.songName ? stage.songName : stage.name + ' · ' + stage.songName }}
+                  {{ stageLabel(stage) }}
                 </option>
               </select>
             </label>
@@ -225,7 +238,7 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { draftGames, saveDraftScore, startDraftGame } from '../../services/songBallotService'
-import type { BallotChoice, BallotKind, BallotPool, SongBallot, SongDraft, StageClaim } from '../../services/songBallotService'
+import type { BallotChoice, BallotKind, BallotPool, BallotStage, SongBallot, SongDraft, StageClaim } from '../../services/songBallotService'
 import { showLabels } from '../../types/showFormat'
 import type { ShowStageGameAdapter } from '../../types/showStageExperience'
 import type { Attrs } from '../../utils/songRating'
@@ -308,12 +321,31 @@ function scoredTeamCount(attempts: typeof challenge.value.attempts) {
   return new Set(attempts?.filter(attempt => attempt.value != null).map(attempt => attempt.teamId)).size
 }
 const scoresLocked = computed(() => scoredTeamCount(challenge.value.attempts))
+const submittedTeamCount = computed(() => props.draft.preferenceProgress?.filter(team => team.submitted).length ?? 0)
+const preferencesByTeam = computed(() => {
+  const pools = new Map(props.ballot.pools.map(pool => [pool.id, pool]))
+  return new Map(props.draft.preferenceProgress?.map(({ teamId, choices, submitted, locked }) => [
+    teamId, { submitted, locked, pools: choices.map(({ poolId, stageIds }) => {
+      const pool = pools.get(poolId)
+      return {
+        id: poolId, name: pool ? poolName(pool) : poolId,
+        stages: stageIds.map(id => {
+          const stage = pool?.stages.find(item => item.id === id)
+          return { id, label: stage ? stageLabel(stage) : id }
+        }),
+      }
+    }) },
+  ]))
+})
 const rankedTeams = computed(() => {
   const { order, teams, attempts } = challenge.value
-  return (order ?? teams).map(team => {
+  const teamsById = new Map(teams.map(team => [team.teamId, team]))
+  return (order ?? teams).map(entry => {
+    const team = { ...teamsById.get(entry.teamId), ...entry }
     const attempt = attempts?.find(item => item.teamId === team.teamId)
     return {
       ...team, value: order || allPlayers.value ? team.value : attempt?.value,
+      preference: preferencesByTeam.value.get(team.teamId),
       playerName: allPlayers.value ? undefined : attempt?.playerName ?? team.representative?.playerName,
       attemptId: attempt?.id,
       attemptPlayerId: attempt?.playerId,
@@ -374,8 +406,16 @@ const gameAdapter = computed<ShowStageGameAdapter | undefined>(() => {
 function formatValue(value: number) {
   return `${value.toLocaleString('zh-CN')} ${gameRules.value?.unit ?? ''}`
 }
+function memberResult({ value, started }: { value: number | null; started: boolean }) {
+  if (value != null) return formatValue(value)
+  if (!started) return '未开始'
+  return props.draft.revealed || expired.value ? '未交成绩' : '挑战中'
+}
 function poolName(pool: BallotPool) {
   return showLabels[pool.kind] + (pool.number ? ` · 分区 ${pool.number}` : '')
+}
+function stageLabel(stage: BallotStage) {
+  return stage.name === stage.songName ? stage.songName : stage.name + ' · ' + stage.songName
 }
 function stagePicks(poolId: string, stageId: string) {
   return props.draft.picks.filter(pick => pick.poolId === poolId && pick.stageId === stageId)
@@ -499,7 +539,8 @@ progress { display: block; width: 100%; height: .55rem; min-width: 1rem; accent-
 .draft-section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem .75rem; margin-bottom: .65rem; }
 .draft-section-head > span, .draft-rule { color: var(--ink-muted); font-size: .83rem; }
 .draft-ranks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .45rem; }
-.draft-ranks li, .draft-queue li { display: grid; gap: .24rem; align-content: start; padding: .65rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); overflow-wrap: anywhere; }
+.draft-ranks-admin { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.draft-ranks > li, .draft-queue li { display: grid; gap: .24rem; align-content: start; padding: .65rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); overflow-wrap: anywhere; }
 .draft-ranks li.rank-active, .draft-queue li[aria-current] { border-color: #9272ed; box-shadow: inset 0 3px #9272ed; }
 .draft-ranks li.rank-own { border-style: dashed; }
 .draft-representative { display: grid; gap: .25rem; font-size: .83rem; }
@@ -509,6 +550,13 @@ progress { display: block; width: 100%; height: .55rem; min-width: 1rem; accent-
 .rank-value { font-size: .85rem; color: var(--ink-muted); }
 .rank-scored { font-size: 1.2rem; font-weight: 700; color: inherit; }
 .rank-line strong, .draft-queue strong { line-height: 1.2; }
+.draft-team-details { margin-top: .2rem; font-size: .85rem; }
+.draft-team-details summary { cursor: pointer; color: var(--td-brand-color); }
+.draft-member-results { list-style: none; margin: .45rem 0 0; padding: 0; }
+.draft-member-results li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .5rem; padding-block: .2rem; }
+.draft-team-choices { margin-top: .5rem; }
+.draft-team-choices ol { list-style: decimal; margin: .2rem 0 0; padding-inline-start: 1.35rem; }
+.draft-team-choices li { padding-block: .1rem; }
 .live-label { color: var(--td-brand-color) !important; font-weight: 700; }
 .draft-section > .t-button { margin-top: .6rem; }
 .draft-preference-pool { border: 1px solid var(--line); border-radius: 9px; min-inline-size: 0; margin: .65rem 0; padding: .5rem .65rem; }

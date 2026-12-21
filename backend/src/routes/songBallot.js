@@ -82,6 +82,10 @@ function ballotView(ballot, context, actor, format) {
         accepting && ownsTurn)
     const currentTeam = canAdvance && canPick ? context.teamsById.get(turn.teamId) : undefined
     const describePlayer = ({ id, name }) => ({ playerId: id, playerName: name })
+    const describeMemberProgress = (members, attempts) => members.map(player => {
+      const attempt = attempts.find(item => item.playerId === player.id)
+      return { ...describePlayer(player), started: Boolean(attempt), value: attempt?.value ?? null }
+    })
     const captain = currentTeam?.players.find(player => player.id === currentTeam.captainId)
     const describeAttempt = ({ id, teamId, playerId, value }) => ({
       teamId, value: value ?? null, ...(admin && { id, playerId }),
@@ -104,23 +108,20 @@ function ballotView(ballot, context, actor, format) {
         teams: ballot.teamIds.map(teamId => {
           const team = describeSeat({ teamId })
           if (!admin || mode !== 'challenge') return team
+          const teamAttempts = attempts.filter(attempt => attempt.teamId === teamId)
+          const members = describeMemberProgress(context.teamsById.get(teamId)?.players ?? [], teamAttempts)
           if (allPlayers) {
-            const teamAttempts = attempts.filter(attempt => attempt.teamId === teamId)
-            return { ...team, value: draftTeamScore(teamAttempts, participation),
+            return { ...team, members, value: draftTeamScore(teamAttempts, participation),
               completed: teamAttempts.filter(attempt => attempt.value != null).length,
-              total: context.teamsById.get(teamId)?.players.length ?? 0 }
+              total: members.length }
           }
-          return { ...team, representative: describeRepresentative(teamId),
-            members: context.teamsById.get(teamId)?.players.map(describePlayer) ?? [] }
+          return { ...team, representative: describeRepresentative(teamId), members }
         }),
         ownAttempt: ownAttempt && describeAttempt(ownAttempt),
         ...(allPlayers && ownTeam && {
           ownProgress: {
             value: draftTeamScore(ownAttempts, participation),
-            members: ownTeam.players.map(player => {
-              const attempt = ownAttempts.find(item => item.playerId === player.id)
-              return { ...describePlayer(player), started: Boolean(attempt), value: attempt?.value ?? null }
-            })
+            members: describeMemberProgress(ownTeam.players, ownAttempts)
           }
         }),
         ...(admin && { attempts: attempts.map(describeAttempt), canEditRepresentatives: challengeOpen && !allPlayers }),
@@ -143,7 +144,8 @@ function ballotView(ballot, context, actor, format) {
         canLockPreference,
         ...(admin && { preferenceProgress: ballot.teamIds.map(teamId => {
           const preference = preferences.find(item => item.teamId === teamId)
-          return { ...describeSeat({ teamId }), submitted: Boolean(preference?.choices.length), locked: Boolean(preference?.locked) }
+          const choices = preference?.choices ?? []
+          return { ...describeSeat({ teamId }), choices, submitted: Boolean(choices.length), locked: Boolean(preference?.locked) }
         }) })
       }),
       canReveal: admin && status === 'open' && !revealed,
