@@ -141,7 +141,7 @@ const tasks = computed(() => {
         title: ballot.mode === 'challenge' ? '挑战排位选歌' : '抽签轮选',
         detail: draft.pendingPick ? `${draft.pendingPick.teamName}已选曲，等待管理员确认` :
           draft.turn ? (draft.canPick ? '轮到本队选曲' : `当前轮到${draft.turn.teamName}`) :
-          draft.game ? '每队一名代表挑战，按成绩排序' : '查看签位和队伍选曲顺序',
+          ballot.mode === 'challenge' ? '派代表挑战，按成绩排序' : '查看签位和队伍选曲顺序',
         to: base.value + '/song-selection',
         done: ballot.status === 'settled',
         open: ballot.status === 'open',

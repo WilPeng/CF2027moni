@@ -1832,35 +1832,22 @@ async function findTeamsForRound(rId, roundId) {
   return RoundTeam.find({ roundId: { $in: [rId, roundId].filter((v, i, arr) => v && arr.indexOf(v) === i) } })
 }
 
-// 根据队伍创建顺序建立 歌→队 映射：优先采用管理员显式分配（RoundSong.assignedTeamId），其余按顺序配对
-async function buildSongTeamMapping(rId, roundId) {
-  const round = await getRound(roundId)
-  const roundIdx = round ? round.index : null
-  const frontRoundId = `round-${roundIdx}`
-  const songPoolIds = round && Array.isArray(round.songPoolIds) ? round.songPoolIds : []
-
-  // 获取本轮所有轮次歌曲（用于选歌展示）
-  let roundSongs = []
-  if (round && round.id) {
-    roundSongs = await RoundSong.find({ roundId: { $in: [round.id, frontRoundId] } })
-  }
-
-  const teams = await RoundTeam.find({ roundId: { $in: round ? roundIds(round) : [rId, roundId] } })
+// 自由组队只展示已分配的曲目，按歌分组仍按顺序补齐未预分配的歌曲。
+async function buildSongTeamMapping(round) {
+  const free = round.groupingMode === 'free'
+  const scope = { roundId: { $in: roundIds(round) } }
+  const [roundSongs, teams, teamSongs] = await Promise.all([
+    RoundSong.find(scope), RoundTeam.find(scope), free ? TeamSong.find(scope) : []
+  ])
   teams.sort((a, b) => (a.index || 0) - (b.index || 0))
-  // 歌曲按 pool 顺序排列；不足则用 RoundSong 补充
-  const orderedSongIds = [...songPoolIds]
-  for (const rs of roundSongs) {
-    if (!orderedSongIds.includes(rs.songId)) orderedSongIds.push(rs.songId)
-  }
+  const songPoolIds = Array.isArray(round.songPoolIds) ? round.songPoolIds : []
+  const orderedSongIds = [...new Set([...songPoolIds, ...roundSongs.map(row => row.songId), ...teamSongs.map(row => row.songId)])]
 
-  // 显式分配优先：管理员在歌曲管理页为某首歌指定了队伍，则该歌绑定该队
-  const roundSongBySong = {}
-  for (const rs of roundSongs) if (!roundSongBySong[rs.songId]) roundSongBySong[rs.songId] = rs
+  const assignedTeamBySong = new Map(teamSongs.map(row => [row.songId, row.teamId]))
   const songTeamMap = {}
   const usedTeamIds = new Set()
   for (const songId of orderedSongIds) {
-    const rs = roundSongBySong[songId]
-    const assignedId = rs && rs.assignedTeamId
+    const assignedId = assignedTeamBySong.get(songId) || findRoundSong(roundSongs, round.id, songId)?.assignedTeamId
     if (assignedId && !usedTeamIds.has(assignedId)) {
       const team = teams.find(t => t.id === assignedId)
       if (team) {
@@ -1869,21 +1856,14 @@ async function buildSongTeamMapping(rId, roundId) {
       }
     }
   }
-  // 未显式分配的歌按顺序配对剩余队伍
-  const freeTeams = teams.filter(t => !usedTeamIds.has(t.id))
-  let fi = 0
-  for (const songId of orderedSongIds) {
-    if (songTeamMap[songId]) continue
-    if (fi < freeTeams.length) {
-      songTeamMap[songId] = freeTeams[fi]
-      usedTeamIds.add(freeTeams[fi].id)
-      fi++
-    } else {
-      songTeamMap[songId] = null
+  if (!free) {
+    const unassignedTeams = teams.filter(team => !usedTeamIds.has(team.id))
+    for (const songId of orderedSongIds) {
+      if (!songTeamMap[songId] && unassignedTeams.length) songTeamMap[songId] = unassignedTeams.shift()
     }
   }
 
-  return { teams, orderedSongIds, songTeamMap, round, frontRoundId }
+  return { orderedSongIds, songTeamMap, roundSongs }
 }
 
 // ===== GET /api/teams/song-options - 获取本轮可选的歌曲（按歌分组模式） =====
@@ -1893,15 +1873,11 @@ router.get('/song-options', auth, async (req, res) => {
     if (!roundId) return res.status(400).json({ success: false, error: 'roundId 必填', code: 'MISSING_ROUND_ID' })
     const round = await getRound(roundId)
     if (!round) return res.status(400).json({ success: false, error: '轮次不存在', code: 'ROUND_NOT_FOUND' })
-    const rId = round.id
-    const frontRoundId = `round-${round.index}`
-
-    const { orderedSongIds, teams, songTeamMap } = await buildSongTeamMapping(rId, roundId)
+    const { orderedSongIds, songTeamMap, roundSongs } = await buildSongTeamMapping(round)
     const allSongs = await Song.find({})
     const songMap = {}
     for (const s of allSongs) songMap[s.id] = s
 
-    const roundSongs = await RoundSong.find({ roundId: { $in: [rId, frontRoundId] } })
     const releasedIds = new Set(roundSongs.filter(rs => rs.released).map(rs => rs.songId))
 
     // 队伍容量统计
@@ -1956,13 +1932,12 @@ router.post('/select-song', auth, async (req, res) => {
     const roundFilter = { $in: roundIds(round) }
 
     // 释放校验（自由组建模式与自由加入一致，不额外受选歌释放限制）
-    const roundDoc = await Round.findOne({ id: rId })
-    const isFreeMode = roundDoc && roundDoc.groupingMode === 'free'
-    if (!isFreeMode && !roundDoc.teamReleased && !roundDoc.songReleased) {
+    const isFreeMode = round.groupingMode === 'free'
+    if (!isFreeMode && !round.teamReleased && !round.songReleased) {
       return res.status(403).json({ success: false, error: '选歌尚未开放', code: 'TEAM_NOT_RELEASED' })
     }
 
-    const { orderedSongIds, songTeamMap } = await buildSongTeamMapping(rId, roundId)
+    const { orderedSongIds, songTeamMap } = await buildSongTeamMapping(round)
     if (!orderedSongIds.includes(songId)) return res.status(404).json({ success: false, error: '该歌曲不在本轮选歌池', code: 'SONG_NOT_IN_POOL' })
     const team = songTeamMap[songId]
     if (!team) return res.status(404).json({ success: false, error: '该歌曲对应的队伍不存在', code: 'TEAM_NOT_FOUND' })

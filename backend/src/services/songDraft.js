@@ -12,12 +12,21 @@ function isSongDraft(mode) {
   return mode === 'challenge' || mode === 'draw'
 }
 
-function draftOrder(ballot) {
-  const { attempts, game } = ballot.draft
+function draftChallenge(draft, kind) {
+  if (draft.challenges) return draft.challenges.find(challenge => challenge.kind === kind)
+  return kind === undefined ? draft : undefined
+}
+
+function draftRevealed(draft) {
+  return Boolean(draft.order || draft.revealedAt)
+}
+
+function draftOrder(ballot, { attempts, game, kind } = ballot.draft) {
   const direction = draftGames[game]?.direction === 'asc' ? 1 : -1
   return ballot.teamIds.map(teamId => {
     const attempt = attempts.find(item => item.teamId === teamId)
-    return { teamId, value: attempt?.value ?? null, tie: lottery(ballot.seed, 'order', teamId) }
+    const tie = kind ? lottery(ballot.seed, 'order', kind, teamId) : lottery(ballot.seed, 'order', teamId)
+    return { teamId, value: attempt?.value ?? null, tie }
   }).sort((a, b) => Number(a.value === null) - Number(b.value === null) ||
     direction * ((a.value ?? 0) - (b.value ?? 0)) || a.tie.localeCompare(b.tie))
     .map(({ teamId, value }) => ({ teamId, value }))
@@ -28,16 +37,31 @@ function totalDraftTurns(ballot) {
 }
 
 function draftTurn(ballot, index = ballot.draft.picks.length) {
-  const order = ballot.draft.order
-  if (!order || index >= totalDraftTurns(ballot)) return null
-  const lap = Math.floor(index / order.length)
-  const slot = index % order.length
-  return { index, lap: lap + 1, teamId: order[lap % 2 ? order.length - 1 - slot : slot].teamId }
+  if (!draftRevealed(ballot.draft) || index >= totalDraftTurns(ballot)) return null
+  let offset = index
+  let pool
+  if (ballot.draft.poolTurns) {
+    for (const candidate of ballot.pools) {
+      const turns = candidate.quota * ballot.teamIds.length
+      if (offset < turns) {
+        pool = candidate
+        break
+      }
+      offset -= turns
+    }
+  }
+  const order = draftChallenge(ballot.draft, ballot.draft.challenges ? pool.kind : undefined).order
+  const lap = Math.floor(offset / order.length)
+  const slot = offset % order.length
+  const reverse = lap % 2 && pool?.kind !== 'pk_show'
+  return { index, lap: lap + 1, teamId: order[reverse ? order.length - 1 - slot : slot].teamId,
+    ...(pool && { poolId: pool.id, kind: pool.kind }) }
 }
 
-function openDraftSeats(ballot, teamId, canSeat = () => true) {
+function openDraftSeats(ballot, { teamId, poolId }, canSeat = () => true) {
   const picks = ballot.draft.picks
   return ballot.pools.flatMap(pool => {
+    if (poolId && pool.id !== poolId) return []
     if (picks.filter(pick => pick.poolId === pool.id && pick.teamId === teamId).length >= pool.quota) return []
     return pool.stages.filter(stage => {
       const seats = picks.filter(pick => pick.poolId === pool.id && pick.stageId === stage.id)
@@ -53,4 +77,4 @@ function timeoutSeat(ballot, turn, seats) {
     .sort((a, b) => a.tie.localeCompare(b.tie))[0].seat
 }
 
-module.exports = { draftGames, isSongDraft, draftOrder, totalDraftTurns, draftTurn, openDraftSeats, timeoutSeat }
+module.exports = { draftGames, isSongDraft, draftChallenge, draftRevealed, draftOrder, totalDraftTurns, draftTurn, openDraftSeats, timeoutSeat }

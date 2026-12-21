@@ -2,43 +2,54 @@
   <div class="draft-board">
     <section class="draft-live" aria-label="轮选进度">
       <ol class="draft-phases" aria-label="当前阶段">
-        <li :aria-current="!draft.order ? 'step' : undefined">{{ draft.game ? '代表挑战' : '等待抽签' }}</li>
+        <li :aria-current="!draft.revealed ? 'step' : undefined">{{ manual ? '代表挑战' : '等待抽签' }}</li>
         <li :aria-current="draft.turn ? 'step' : undefined">队伍轮选</li>
         <li :aria-current="ballot.status === 'settled' ? 'step' : undefined">曲目确认</li>
       </ol>
       <div class="draft-live-main">
         <div>
           <h3>{{ headline }}</h3>
-          <p v-if="draft.turn">第 {{ draft.turn.lap }} 轮 · 第 {{ draft.turn.index + 1 }} / {{ draft.totalTurns }} 席</p>
-          <p v-else-if="draft.game && !draft.order">{{ gameRules?.rule }} · 每队一次正式机会</p>
-          <p v-else-if="!draft.order">所有队伍等概率排位，揭晓后按签位轮流选曲。</p>
+          <p v-if="draft.turn">{{ currentPool ? poolName(currentPool) + ' · ' : '' }}第 {{ draft.turn.lap }} 轮 · 第 {{ draft.turn.index + 1 }} / {{ draft.totalTurns }} 席</p>
+          <p v-else-if="manual && !draft.revealed">{{ gameRules?.rule }} · 每队每场一次正式机会</p>
+          <p v-else-if="!draft.revealed">所有队伍等概率排位，揭晓后按签位轮流选曲。</p>
         </div>
         <div v-if="ballot.status === 'open' && timed" class="draft-countdown">
-          <span>{{ draft.turn ? '本席剩余' : draft.game ? '挑战剩余' : '距计划揭签' }}</span>
+          <span>{{ draft.turn ? '本席剩余' : manual ? '挑战剩余' : '距计划揭签' }}</span>
           <strong>{{ timeLeft }}</strong>
         </div>
       </div>
-      <div v-if="draft.order" class="draft-progress">
+      <div v-if="draft.revealed" class="draft-progress">
         <progress :value="draft.picks.length" :max="draft.totalTurns" aria-label="已分配席位"></progress>
         <span>{{ draft.picks.length }} / {{ draft.totalTurns }} 席已确认</span>
       </div>
     </section>
 
-    <section v-if="draft.order || admin" class="draft-section" :aria-label="draft.order ? '起始选曲顺序' : '队伍准备情况'">
+    <label v-if="draft.challenges" class="draft-challenge-select">
+      <span>{{ draft.revealed ? '查看榜单' : '选择排位挑战' }}</span>
+      <select :value="challenge.kind" @change="selectedChallenge = ($event.target as HTMLSelectElement).value as BallotKind">
+        <option v-for="item in draft.challenges" :key="item.kind" :value="item.kind">
+          {{ showLabels[item.kind] }}{{ item.game ? ' · ' + draftGames[item.game].name : '' }}{{ !draft.revealed && item.ownAttempt?.value != null ? '（已交成绩）' : '' }}
+        </option>
+      </select>
+    </label>
+
+    <section v-if="draft.revealed || admin" class="draft-section" :aria-label="draft.revealed ? '起始选曲顺序' : '队伍准备情况'">
       <header class="draft-section-head">
-        <h3>{{ draft.order ? '起始选曲顺序' : '队伍准备情况' }}</h3>
-        <span v-if="!draft.order && draft.game">{{ scoresLocked }} / {{ draft.teams.length }} 队已交成绩</span>
-        <span v-else-if="draft.order && draft.totalTurns > draft.teams.length">下一轮反向，同一队每次选一席</span>
+        <h3>{{ draft.revealed ? '起始选曲顺序' : '队伍准备情况' }}</h3>
+        <span v-if="!draft.revealed && manual">{{ scoresLocked }} / {{ challenge.teams.length }} 队已交成绩</span>
+        <span v-else-if="draft.revealed && draft.totalTurns > challenge.teams.length">
+          {{ (challenge.kind ?? draft.turn?.kind) === 'pk_show' ? '每轮按榜单顺序，每队选一首' : '每队每次选一席' }}
+        </span>
       </header>
       <ol class="draft-ranks">
-        <li v-for="(team, index) in rankedTeams" :key="team.teamId" :class="{ 'rank-active': draft.turn?.teamId === team.teamId, 'rank-own': draft.ownTeamId === team.teamId }">
+        <li v-for="(team, index) in rankedTeams" :key="team.teamId" :class="{ 'rank-active': showingCurrentOrder && draft.turn?.teamId === team.teamId, 'rank-own': draft.ownTeamId === team.teamId }">
           <div class="rank-line">
-            <span v-if="draft.order" class="rank-number">{{ String(index + 1).padStart(2, '0') }}</span>
+            <span v-if="draft.revealed" class="rank-number">{{ String(index + 1).padStart(2, '0') }}</span>
             <strong>{{ team.teamName }}</strong>
             <span v-if="draft.ownTeamId === team.teamId" class="team-pill">本队</span>
           </div>
-          <span v-if="draft.game" class="rank-value" :class="{ 'rank-scored': team.value != null }">{{ team.value != null ? formatValue(team.value) : team.status }}</span>
-          <label v-if="admin && draft.canEditRepresentatives && team.value == null" class="draft-representative">
+          <span v-if="manual" class="rank-value" :class="{ 'rank-scored': team.value != null }">{{ team.value != null ? formatValue(team.value) : team.status }}</span>
+          <label v-if="admin && challenge.canEditRepresentatives && team.value == null" class="draft-representative">
             <span>出场代表</span>
             <select :value="team.representative?.playerId ?? team.attemptPlayerId ?? ''" :disabled="saving || expired"
               :aria-label="`${team.teamName}出场代表`" @change="changeRepresentative(team, $event)">
@@ -47,29 +58,29 @@
             </select>
           </label>
           <small v-else-if="team.playerName">{{ team.playerName }}</small>
-          <small v-if="draft.turn?.teamId === team.teamId" class="live-label">{{ draft.pendingPick ? '已选曲' : '正在选曲' }}</small>
+          <small v-if="showingCurrentOrder && draft.turn?.teamId === team.teamId" class="live-label">{{ draft.pendingPick ? '已选曲' : '正在选曲' }}</small>
         </li>
       </ol>
-      <p v-if="draft.game && !draft.order" class="draft-rule">同成绩抽签排序。截止时，未交成绩的队伍在已交队伍之后抽签。</p>
+      <p v-if="manual && !draft.revealed" class="draft-rule">同成绩抽签排序。截止时，未交成绩的队伍在已交队伍之后抽签。</p>
       <t-button v-if="admin && draft.canReveal && !expired" theme="primary" :loading="saving" @click="reveal">
         {{ manual ? '提前结束挑战并揭榜' : '揭晓签位并开始轮选' }}
       </t-button>
     </section>
 
-    <section v-if="!admin && draft.game && !draft.order && draft.ownTeamId" class="draft-section challenge-entry">
+    <section v-if="!admin && manual && !draft.revealed && draft.ownTeamId" class="draft-section challenge-entry">
       <h3>本队正式挑战</h3>
-      <p v-if="draft.ownRepresentative && draft.ownAttempt?.value == null">本队出场代表为 {{ draft.ownRepresentative.playerName }}。</p>
-      <p v-if="draft.ownAttempt?.value != null" class="submission-result">
-        <strong>{{ formatValue(draft.ownAttempt.value) }}</strong><span>{{ draft.ownAttempt.playerName }}已为本队提交</span>
+      <p v-if="challenge.ownRepresentative && challenge.ownAttempt?.value == null">本队出场代表为 {{ challenge.ownRepresentative.playerName }}。</p>
+      <p v-if="challenge.ownAttempt?.value != null" class="submission-result">
+        <strong>{{ formatValue(challenge.ownAttempt.value) }}</strong><span>{{ challenge.ownAttempt.playerName }}已为本队提交</span>
       </p>
-      <PlayerPerformanceDrawView v-else-if="canPlay && (expanded || draft.resumeAttemptId) && gameAdapter" :stage-game="gameAdapter" />
-      <template v-else-if="draft.canStart && !expired">
-        <p v-if="!draft.ownRepresentative">队内商量好代表后，由代表开始挑战并提交成绩。</p>
+      <PlayerPerformanceDrawView v-else-if="canPlay && (expanded || challenge.resumeAttemptId) && gameAdapter" :key="challenge.kind" :stage-game="gameAdapter" />
+      <template v-else-if="challenge.canStart && !expired">
+        <p v-if="!challenge.ownRepresentative">队内商量好代表后，由代表开始挑战并提交成绩。</p>
         <t-button theme="primary" @click="expanded = true">打开{{ gameRules?.name }}</t-button>
       </template>
       <p v-else-if="expired">挑战已截止，等待揭榜。</p>
-      <p v-else-if="draft.ownAttempt">{{ draft.ownAttempt.playerName }}已开始，等待成绩。</p>
-      <p v-else-if="draft.ownRepresentative && draft.ownRepresentative.playerId !== authStore.currentUser?.id">等待本队代表开始挑战。</p>
+      <p v-else-if="challenge.ownAttempt">{{ challenge.ownAttempt.playerName }}已开始，等待成绩。</p>
+      <p v-else-if="challenge.ownRepresentative && challenge.ownRepresentative.playerId !== authStore.currentUser?.id">等待本队代表开始挑战。</p>
       <p v-else>剩余时间不足以开始正式挑战。</p>
     </section>
 
@@ -81,7 +92,7 @@
       </header>
       <ol class="draft-queue">
         <li v-for="turn in [draft.turn, ...draft.nextTurns]" :key="turn.index" :aria-current="turn.index === draft.turn.index ? 'step' : undefined">
-          <small>第 {{ turn.index + 1 }} 席</small><strong>{{ turn.teamName }}</strong>
+          <small>{{ turn.kind ? showLabels[turn.kind] + ' · ' : '' }}第 {{ turn.index + 1 }} 席</small><strong>{{ turn.teamName }}</strong>
         </li>
       </ol>
       <fieldset v-if="admin && draft.pickAccess" class="draft-pick-access" :disabled="saving">
@@ -149,7 +160,7 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { draftGames, saveDraftScore, startDraftGame } from '../../services/songBallotService'
-import type { BallotPool, SongBallot, SongDraft, StageClaim } from '../../services/songBallotService'
+import type { BallotKind, BallotPool, SongBallot, SongDraft, StageClaim } from '../../services/songBallotService'
 import { showLabels } from '../../types/showFormat'
 import type { ShowStageGameAdapter } from '../../types/showStageExperience'
 import type { Attrs } from '../../utils/songRating'
@@ -164,24 +175,35 @@ const emit = defineEmits<{
   refresh: []; reveal: [sessionId: string]; pick: [sessionId: string, turnIndex: number, poolId: string, stageId: string]
   advance: [sessionId: string, turnIndex: number, expectedPickId: string | null]
   'pick-access': [sessionId: string, turnIndex: number, playerId: string, allowed: boolean]
-  representative: [sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null]
+  representative: [sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null, kind?: BallotKind]
 }>()
 const authStore = useAuthStore()
 const expanded = ref(false)
-let attemptId: string | undefined
-watch(() => props.draft.resumeAttemptId, (current, previous) => {
-  if (previous && current !== previous) {
+const selectedChallenge = ref<BallotKind>()
+const attemptIds = new Map<BallotKind | undefined, string>()
+const challenge = computed(() => {
+  const { draft } = props
+  if (!draft.challenges) return draft
+  return draft.challenges.find(item => item.kind === selectedChallenge.value) ?? draft.challenges[0]!
+})
+watch(() => props.draft.turn?.kind, kind => {
+  if (kind) selectedChallenge.value = kind
+}, { immediate: true })
+watch([() => challenge.value.kind, () => challenge.value.resumeAttemptId], ([kind, resumeId], [previousKind, previousId]) => {
+  if (kind !== previousKind || (previousId && resumeId !== previousId)) {
     expanded.value = false
-    attemptId = undefined
+    if (kind === previousKind) attemptIds.delete(kind)
   }
 })
-const gameRules = computed(() => props.draft.game && draftGames[props.draft.game])
+const gameRules = computed(() => challenge.value.game && draftGames[challenge.value.game])
 const manual = computed(() => props.ballot.mode === 'challenge')
-const timed = computed(() => !manual.value || !props.draft.order)
+const timed = computed(() => !manual.value || !props.draft.revealed)
+const currentPool = computed(() => props.ballot.pools.find(pool => pool.id === props.draft.turn?.poolId))
+const showingCurrentOrder = computed(() => !props.draft.challenges || props.draft.turn?.kind === challenge.value.kind)
 const lastTurn = computed(() => props.draft.turn?.index === props.draft.totalTurns - 1)
 const secondsLeft = computed(() => Math.max(0, Math.ceil((Date.parse(props.ballot.deadline) - props.now) / 1000)))
 const expired = computed(() => timed.value && secondsLeft.value === 0)
-const canPlay = computed(() => !expired.value && (props.draft.canStart || !!props.draft.resumeAttemptId))
+const canPlay = computed(() => !expired.value && (challenge.value.canStart || !!challenge.value.resumeAttemptId))
 const timeLeft = computed(() => {
   const seconds = secondsLeft.value
   const hours = Math.floor(seconds / 3600)
@@ -196,17 +218,20 @@ const headline = computed(() => {
   if (turn) return turn.teamId === ownTeamId ? '轮到本队选曲' : `${turn.teamName}正在选曲`
   return gameRules.value?.name ?? '等候签位揭晓'
 })
-const scoresLocked = computed(() => props.draft.attempts?.filter(attempt => attempt.value != null).length ?? 0)
-const rankedTeams = computed(() => (props.draft.order ?? props.draft.teams.map(team => ({ ...team, value: undefined }))).map(team => {
-  const attempt = props.draft.attempts?.find(item => item.teamId === team.teamId)
-  return {
-    ...team, value: props.draft.order ? team.value : attempt?.value,
-    playerName: attempt?.playerName ?? team.representative?.playerName,
-    attemptId: attempt?.id,
-    attemptPlayerId: attempt?.playerId,
-    status: props.draft.order ? '未交成绩 · 抽签' : attempt ? '挑战进行中' : '待出场',
-  }
-}))
+const scoresLocked = computed(() => challenge.value.attempts?.filter(attempt => attempt.value != null).length ?? 0)
+const rankedTeams = computed(() => {
+  const { order, teams, attempts } = challenge.value
+  return (order ?? teams.map(team => ({ ...team, value: undefined }))).map(team => {
+    const attempt = attempts?.find(item => item.teamId === team.teamId)
+    return {
+      ...team, value: order ? team.value : attempt?.value,
+      playerName: attempt?.playerName ?? team.representative?.playerName,
+      attemptId: attempt?.id,
+      attemptPlayerId: attempt?.playerId,
+      status: order ? '未交成绩 · 抽签' : attempt ? '挑战进行中' : '待出场',
+    }
+  })
+})
 
 function changeRepresentative(team: (typeof rankedTeams.value)[number], event: Event) {
   const select = event.target as HTMLSelectElement
@@ -214,7 +239,8 @@ function changeRepresentative(team: (typeof rankedTeams.value)[number], event: E
   select.value = team.representative?.playerId ?? team.attemptPlayerId ?? ''
   const { sessionId } = props.ballot
   if (!sessionId) return
-  const submit = () => emit('representative', sessionId, team.teamId, playerId, team.attemptId ?? null)
+  const { kind } = challenge.value
+  const submit = () => emit('representative', sessionId, team.teamId, playerId, team.attemptId ?? null, kind)
   if (!team.attemptPlayerId || team.attemptPlayerId === playerId) {
     submit()
     return
@@ -229,7 +255,7 @@ function changeRepresentative(team: (typeof rankedTeams.value)[number], event: E
 }
 
 const gameAdapter = computed<ShowStageGameAdapter | undefined>(() => {
-  const { game } = props.draft
+  const { game, kind, resumeAttemptId } = challenge.value
   const { sessionId } = props.ballot
   const { roundId } = props
   if (!game || !sessionId) return
@@ -238,16 +264,20 @@ const gameAdapter = computed<ShowStageGameAdapter | undefined>(() => {
     mode: game,
     load: async () => ({ mode: game, open: canPlay.value, value: null, score: null }),
     start: async () => {
-      attemptId = props.draft.resumeAttemptId ?? attemptId ??
+      const attemptId = resumeAttemptId ?? attemptIds.get(kind) ??
         Array.from(window.crypto.getRandomValues(new Uint8Array(18)), byte => byte.toString(16).padStart(2, '0')).join('')
-      await startDraftGame(roundId, sessionId, attemptId)
+      attemptIds.set(kind, attemptId)
+      await startDraftGame(roundId, sessionId, attemptId, kind)
       emit('refresh')
     },
     save: async (value) => {
+      const attemptId = attemptIds.get(kind) ?? resumeAttemptId
       if (!attemptId) throw new Error('请先开始本队的正式挑战')
-      const { ballot } = await saveDraftScore(roundId, sessionId, attemptId, value)
+      const { ballot } = await saveDraftScore(roundId, sessionId, attemptId, value, kind)
       emit('refresh')
-      return { mode: game, open: false, value: ballot?.draft?.ownAttempt?.value ?? value, score: null }
+      const draft = ballot?.draft
+      const saved = draft?.challenges ? draft.challenges.find(item => item.kind === kind) : draft
+      return { mode: game, open: false, value: saved?.ownAttempt?.value ?? value, score: null }
     },
   }
 })
@@ -276,10 +306,13 @@ function reveal() {
     emit('reveal', sessionId)
     return
   }
-  const missing = props.draft.teams.length - scoresLocked.value
+  const missing = props.draft.challenges?.reduce((total, item) =>
+    total + item.teams.length - (item.attempts?.filter(attempt => attempt.value != null).length ?? 0), 0)
+    ?? challenge.value.teams.length - scoresLocked.value
   const dialog = DialogPlugin.confirm({
     header: '提前结束挑战并揭榜？',
-    body: missing ? `还有 ${missing} 队未提交成绩，将排在已交成绩的队伍之后抽签。揭榜后开始不限时选曲。` : '按已提交的成绩揭榜，开始不限时选曲。',
+    body: missing ? `还有 ${missing} 份队伍成绩未提交。各榜单中，未交成绩的队伍排在已交队伍之后抽签。揭榜后开始不限时选曲。` :
+      '按已提交的成绩揭榜，开始不限时选曲。',
     onConfirm: () => { dialog.destroy(); emit('reveal', sessionId) },
     onClose: () => dialog.destroy(),
   })
@@ -334,6 +367,8 @@ progress { display: block; width: 100%; height: .55rem; min-width: 1rem; accent-
 .draft-progress progress { flex: 1; accent-color: #c3a9ff; }
 .draft-section { border: 1px solid var(--line); border-radius: 12px; padding: .85rem; min-width: 0; }
 .draft-section h3 { font-size: 1rem; margin: 0; }
+.draft-challenge-select { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.draft-challenge-select select { max-width: 100%; }
 .draft-section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem .75rem; margin-bottom: .65rem; }
 .draft-section-head > span, .draft-rule { color: var(--ink-muted); font-size: .83rem; }
 .draft-ranks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .45rem; }

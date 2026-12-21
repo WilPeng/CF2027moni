@@ -111,12 +111,13 @@ interface DraftAttempt {
 interface DraftTurn extends DraftTeam {
   index: number
   lap: number
+  poolId?: string
+  kind?: BallotKind
 }
 
-export interface SongDraft {
+interface DraftChallenge {
+  kind?: BallotKind
   game?: DraftGame
-  turnMinutes?: number
-  ownTeamId?: string
   ownRepresentative?: DraftPlayer
   teams: DraftTeam[]
   attempts?: DraftAttempt[]
@@ -124,10 +125,18 @@ export interface SongDraft {
   canStart: boolean
   canEditRepresentatives?: boolean
   resumeAttemptId?: string
+  order?: (DraftTeam & { value: number | null })[]
+}
+
+export type SongDraft = (DraftChallenge & { challenges?: undefined } | {
+  challenges: (DraftChallenge & { kind: BallotKind })[]
+}) & {
+  turnMinutes?: number
+  ownTeamId?: string
+  revealed: boolean
   canPick: boolean
   canAdvance: boolean
   canReveal: boolean
-  order?: (DraftTeam & { value: number | null })[]
   turn: DraftTurn | null
   nextTurns: DraftTurn[]
   totalTurns: number
@@ -179,8 +188,9 @@ export function getSongBallot(roundId: string, preview = false) {
   return doRequest<BallotPage>(path + '?roundId=' + encodeURIComponent(roundId) + (preview ? '&preview=1' : ''))
 }
 
-export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: string, mode: BallotMode, game: DraftGame, turnMinutes: number) {
-  return writeBallot('open', { roundId, kinds, deadline, mode, ...(mode === 'challenge' ? { game } : { turnMinutes }) })
+export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: string, mode: BallotMode, game: DraftGame | Partial<Record<BallotKind, DraftGame>>, turnMinutes: number) {
+  return writeBallot('open', { roundId, kinds, deadline, mode,
+    ...(mode === 'challenge' ? (typeof game === 'string' ? { game } : { gamesByKind: game }) : { turnMinutes }) })
 }
 
 export function submitSongBallot(roundId: string, choices: BallotChoice[], reopenToken?: string) {
@@ -193,6 +203,13 @@ export function cancelSongBallot(roundId: string) {
 
 export function closeSongBallot(roundId: string) {
   return writeBallot('close', { roundId })
+}
+
+export function withdrawSongAssignments(roundId: string) {
+  return doRequest<{ withdrawn: boolean }>(path + '/withdraw-assignments', {
+    method: 'POST',
+    body: JSON.stringify({ roundId })
+  })
 }
 
 export function saveTeamPlan(roundId: string, sessionId: string, revision: number, bids: StageBid[]) {
@@ -211,16 +228,16 @@ export function claimSongStage(roundId: string, sessionId: string, poolId: strin
   return writeBallot('claim', { roundId, sessionId, poolId, stageId })
 }
 
-export function startDraftGame(roundId: string, sessionId: string, attemptId: string) {
-  return writeBallot('draft-start', { roundId, sessionId, attemptId })
+export function startDraftGame(roundId: string, sessionId: string, attemptId: string, kind?: BallotKind) {
+  return writeBallot('draft-start', { roundId, sessionId, attemptId, kind })
 }
 
-export function saveDraftScore(roundId: string, sessionId: string, attemptId: string, value: number) {
-  return writeBallot('draft-score', { roundId, sessionId, attemptId, value })
+export function saveDraftScore(roundId: string, sessionId: string, attemptId: string, value: number, kind?: BallotKind) {
+  return writeBallot('draft-score', { roundId, sessionId, attemptId, value, kind })
 }
 
-export function setDraftRepresentative(roundId: string, sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null) {
-  return writeBallot('draft-representative', { roundId, sessionId, teamId, playerId, expectedAttemptId })
+export function setDraftRepresentative(roundId: string, sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null, kind?: BallotKind) {
+  return writeBallot('draft-representative', { roundId, sessionId, teamId, playerId, expectedAttemptId, kind })
 }
 
 export function pickDraftSong(roundId: string, sessionId: string, turnIndex: number, poolId: string, stageId: string) {

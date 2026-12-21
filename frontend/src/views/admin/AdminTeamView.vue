@@ -21,12 +21,12 @@
     <!-- 自由组队：歌曲 → 队伍 预分配 -->
     <div v-if="groupingMode === 'free'" class="free-song-assign section-card">
       <div class="section-header">
-        <span class="section-title">🎵 歌曲 → 队伍分配（自由组队）</span>
+        <span class="section-title">预分配曲目（可选）</span>
         <span class="section-count">{{ freeSongOptions.length }} 首</span>
       </div>
-      <p class="assign-hint">为每首歌指定对应的队伍。选手可按歌曲入队，首位加入者自动成为队长。</p>
+      <p class="assign-hint">选手可先自由入队。需要统一选歌时，可在队伍组好后到「选歌管理」开放选歌决策。</p>
       <div v-if="freeSongOptions.length === 0" class="empty-state">
-        <span class="empty-text">本轮尚未配置歌曲，请先在「歌曲管理」添加本轮曲目</span>
+        <span class="empty-text">本轮还未导入曲目，可以先开放组队。</span>
       </div>
       <div v-else class="assign-list">
         <div v-for="opt in freeSongOptions" :key="opt.songId" class="assign-row">

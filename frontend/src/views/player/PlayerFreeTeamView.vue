@@ -3,6 +3,7 @@
     <div class="page-header">
       <h1>自由组队</h1>
       <p>第{{ currentRound }}公演 · 自选队伍，首位加入者自动成为队长</p>
+      <p v-if="!songOptions.length">可以先入队，曲目在选歌环节确定。</p>
     </div>
 
     <div v-if="myTeam" class="my-team-banner">
@@ -17,10 +18,10 @@
     <p v-if="selectionLocked" role="status">本轮已投掷公演骰子，队伍和歌曲已锁定。</p>
     <p v-else-if="myTeam?.locked" role="status">你的队伍已锁定。{{ myTeam.lockedByCaptain ? '队长或管理员' : '管理员' }}解锁后才能退出。</p>
 
-    <div class="round-list-control"><t-input v-model="teamSearch" class="round-search" clearable placeholder="搜索队伍或歌曲" aria-label="搜索队伍或歌曲" /><t-checkbox v-model="availableOnly">只看有空位</t-checkbox></div>
-    <!-- 按歌曲选择（管理员已为每首歌指定队伍） -->
+    <div class="round-list-control"><t-input v-model="teamSearch" class="round-search" clearable :placeholder="searchLabel" :aria-label="searchLabel" /><t-checkbox v-model="availableOnly">只看有空位</t-checkbox></div>
+    <!-- 已有曲目的队伍可按歌曲查找 -->
     <div v-if="songOptions.length > 0" class="song-section">
-      <div class="section-title">🎵 按歌曲选择队伍</div>
+      <div class="section-title">已分配曲目的队伍</div>
       <div class="teams-grid">
         <div
           v-for="opt in visibleSongOptions"
@@ -59,8 +60,8 @@
               theme="primary"
               :disabled="selectionLocked"
               :loading="busy"
-              @click="handleJoinSong(opt.songId)"
-            >选择此歌</t-button>
+              @click="handleJoin(opt.teamId)"
+            >加入</t-button>
             <t-button v-else theme="default" disabled>
               {{ opt.teamId && opt.memberCount >= opt.maxMembers ? '已满员' : '已加入其他队' }}
             </t-button>
@@ -69,10 +70,7 @@
       </div>
     </div>
 
-    <!-- 队伍列表（无歌曲映射时可直接加入） -->
-    <div class="section-title" style="margin-top: 20px">
-      {{ songOptions.length > 0 ? '队伍一览' : '可加入的队伍' }}
-    </div>
+    <div class="section-title" style="margin-top: 20px">队伍一览</div>
     <div class="teams-grid">
       <div
         v-for="t in visibleTeamOptions"
@@ -102,14 +100,14 @@
           <t-button v-if="t.locked" theme="default" disabled>队伍已锁定</t-button>
           <t-button v-else-if="t.id === myTeamId" theme="danger" variant="outline" :disabled="selectionLocked" :loading="busy" @click="handleLeave">退出队伍</t-button>
           <t-button
-            v-else-if="songOptions.length === 0 && !myTeamId && t.memberCount < t.maxMembers"
+            v-else-if="!myTeamId && t.memberCount < t.maxMembers"
             theme="primary"
             :disabled="selectionLocked"
             :loading="busy"
             @click="handleJoin(t.id)"
           >加入</t-button>
           <t-button v-else theme="default" disabled>
-            {{ t.memberCount >= t.maxMembers ? '已满员' : (songOptions.length > 0 ? '按歌曲选择' : '已加入其他队') }}
+            {{ t.memberCount >= t.maxMembers ? '已满员' : '已加入其他队' }}
           </t-button>
         </div>
       </div>
@@ -122,7 +120,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { getFreeTeams, joinFreeTeam, leaveFreeTeam, manageFreeTeam, getSongGroupOptions, selectSongForGroup } from '../../services/api'
+import { getFreeTeams, joinFreeTeam, leaveFreeTeam, manageFreeTeam, getSongGroupOptions } from '../../services/api'
 import type { FreeTeam, FreeTeamOperation, SongGroupOption } from '../../services/api'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useAuthStore } from '../../stores/authStore'
@@ -141,6 +139,7 @@ const captainManagementOpen = ref(false)
 const busy = ref(false)
 const teamSearch = ref('')
 const availableOnly = ref(false)
+const searchLabel = computed(() => songOptions.value.length ? '搜索队伍或歌曲' : '搜索队伍')
 const matchTeam = (name: string) => name.toLocaleLowerCase().includes(teamSearch.value.trim().toLocaleLowerCase())
 const visibleSongOptions = computed(() => songOptions.value.filter(option =>
   (matchTeam(option.songName) || matchTeam(option.teamName || '')) &&
@@ -197,19 +196,6 @@ async function handleJoin(teamId: string) {
   }
 }
 
-async function handleJoinSong(songId: string) {
-  busy.value = true
-  try {
-    await selectSongForGroup(roundId.value, songId)
-    MessagePlugin.success('已加入该歌曲对应的队伍')
-    await load()
-  } catch (e: any) {
-    MessagePlugin.error(e?.message || '加入失败')
-  } finally {
-    busy.value = false
-  }
-}
-
 async function handleLeave() {
   busy.value = true
   try {
@@ -237,7 +223,7 @@ async function handleManagement(operation: FreeTeamOperation) {
   }
 }
 
-useSfRefresh(load, '/teams|/concurrent|/season|/performance/roll-rating|/performance/restart')
+useSfRefresh(load, '/teams|/songs|/concurrent|/season|/performance/roll-rating|/performance/restart|/song-ballot')
 watch(roundId, () => {
   teams.value = []
   songOptions.value = []

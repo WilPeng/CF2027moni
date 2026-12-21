@@ -29,6 +29,7 @@
     <div class="action-bar">
       <t-button theme="primary" :loading="loading" @click="loadAll">刷新</t-button>
       <PreviousLineupDialog :round="currentRound" @changed="loadAll" />
+      <WithdrawSongAssignmentsButton :round-id="`round-${currentRound}`" :disabled="loading" @withdrawn="loadAll" />
       <t-tag v-if="songReleased" theme="success" variant="light">选歌已开放</t-tag>
       <t-tag v-else theme="default" variant="light">选歌未开放</t-tag>
     </div>
@@ -76,6 +77,7 @@ import { useSfRefresh } from '../../composables/useSfRefresh'
 import SongPlanningTabs from '../../components/admin/SongPlanningTabs.vue'
 import StagePhotoDialog from '../../components/admin/StagePhotoDialog.vue'
 import PreviousLineupDialog from '../../components/admin/PreviousLineupDialog.vue'
+import WithdrawSongAssignmentsButton from '../../components/admin/WithdrawSongAssignmentsButton.vue'
 import { useTeamStore } from '../../stores/teamStore'
 import { getSongGroupOptions, getConcurrentReleaseStatus } from '../../services/api'
 import type { SongGroupOption } from '../../services/api'
@@ -135,7 +137,7 @@ async function loadAll() {
 watch(currentRound, loadAll, { immediate: true })
 
 // websocket：管理员释放歌曲、选手选歌/入组后实时刷新
-useSfRefresh(() => { void loadAll() }, /\/(?:songs|teams|concurrent)\//)
+useSfRefresh(() => { void loadAll() }, /\/(?:songs|teams|concurrent|performance\/show-format\/song-ballot)\//)
 </script>
 
 <style scoped lang="scss">

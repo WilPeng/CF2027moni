@@ -203,7 +203,7 @@ useSfRefresh(() => {
   loadReleaseStatus()
   loadSongOptions()
   loadAll()
-}, '/teams|/songs|/concurrent|/performance/roll-rating|/performance/restart')
+}, '/teams|/songs|/concurrent|/performance/roll-rating|/performance/restart|/song-ballot')
 
 onMounted(async () => {
   await Promise.all([
