@@ -314,7 +314,7 @@ async function loadRatingInfo() {
     }
   } catch { /* ignore */ }
 }
-useSfRefresh(loadRatingInfo, '/performance/reset-rating')
+useSfRefresh(loadRatingInfo, '/performance/reset-rating|/performance/roll-rating-admin')
 
 async function handleFinishTraining() {
   if (finishing.value || poolDrawing.value || !isTrainingReleased.value) return

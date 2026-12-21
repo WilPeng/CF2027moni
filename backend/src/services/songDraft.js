@@ -71,10 +71,11 @@ function openDraftSeats(ballot, { teamId, poolId }, canSeat = () => true) {
   })
 }
 
-function timeoutSeat(ballot, turn, seats) {
-  if (!seats.length) throw formatError('当前队伍没有可用席位，请核对本轮曲库和赛制', 409)
-  return seats.map(seat => ({ seat, tie: lottery(ballot.seed, 'timeout', turn.index, seat.poolId, seat.stageId) }))
-    .sort((a, b) => a.tie.localeCompare(b.tie))[0].seat
+function timeoutSeat(ballot, turn, seats, canSeat = () => true) {
+  const chosen = seats.map(seat => ({ seat, tie: lottery(ballot.seed, 'timeout', turn.index, seat.poolId, seat.stageId) }))
+    .sort((a, b) => a.tie.localeCompare(b.tie)).find(({ seat }) => canSeat(seat))
+  if (!chosen) throw formatError('当前队伍没有可用席位，请核对本轮曲库和赛制', 409)
+  return chosen.seat
 }
 
 module.exports = { draftGames, isSongDraft, draftChallenge, draftRevealed, draftOrder, totalDraftTurns, draftTurn, openDraftSeats, timeoutSeat }

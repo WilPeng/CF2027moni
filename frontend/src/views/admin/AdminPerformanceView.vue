@@ -82,10 +82,10 @@
             <p>每位参演选手都须完成本轮掷骰。未完成时，可以在这里代投。</p>
           </div>
           <div class="round-toolbar">
-            <t-button variant="outline" :loading="ratingsLoading" @click="loadRatings">刷新评级</t-button>
+            <t-button variant="outline" :loading="ratingsLoading" :disabled="rollingAll" @click="loadRatings">刷新评级</t-button>
             <t-button theme="primary" :loading="rollingAll"
-              :disabled="!eligiblePendingCount || hasCalculated || !!ratingSavingId"
-              @click="rollAllPending">为未投掷选手代理掷骰</t-button>
+              :disabled="!eligiblePendingCount || ratingsLoading || hasCalculated || !!ratingSavingId"
+              @click="rollAllPending">一键补齐本轮骰子</t-button>
           </div>
         </div>
         <dl class="round-metrics rating-metrics">
@@ -456,7 +456,7 @@ import { usePerformanceStore } from '../../stores/performanceStore'
 import { useSeasonStore } from '../../stores/seasonStore'
 import { useSfRealtimeStore } from '../../stores/sfRealtimeStore'
 import type { TeamAudienceMatrixSeat, PerformanceGenerationMode, TeamPerformanceResult } from '../../types/performance'
-import { getRoundTeams, getPerformanceRoundStatus, startPerformance, getRatingOverview, adminRollRating, revealVoteDigit, savePerformanceRevealOrder, restartPerformance, getRevealedTeams, setTeamMatrixVisibility } from '../../services/api'
+import { getRoundTeams, getPerformanceRoundStatus, startPerformance, getRatingOverview, adminRollRating, adminRollPendingRatings, revealVoteDigit, savePerformanceRevealOrder, restartPerformance, getRevealedTeams, setTeamMatrixVisibility } from '../../services/api'
 import RoundSections from '../../components/common/RoundSections.vue'
 import AdminRoundTeamRatingRules from '../../components/admin/AdminRoundTeamRatingRules.vue'
 import VoteRevealDigits from '../../components/common/VoteRevealDigits.vue'
@@ -837,7 +837,7 @@ async function loadRatings() {
 
 useSfRefresh(() => {
   if (!hasCalculated.value && !rollingAll.value && !ratingSavingId.value) return loadRatings()
-}, /\/performance\/(?:roll-rating(?:-admin)?|reset-rating)(?:$|\?)/)
+}, /\/performance\/(?:roll-rating(?:-admin)?|reset-rating)(?:\/|\?|$)/)
 
 async function proxyRoll(player: any) {
   if (ratingSavingId.value || rollingAll.value || hasCalculated.value) return
@@ -855,23 +855,16 @@ async function proxyRoll(player: any) {
 }
 
 async function rollAllPending() {
-  if (rollingAll.value || ratingSavingId.value || hasCalculated.value) return
-  const pending = pendingRequiredRatings.value.filter(item => item.hasTeam && item.hasSong)
-  if (!pending.length) return
+  if (rollingAll.value || ratingsLoading.value || ratingSavingId.value || hasCalculated.value || !eligiblePendingCount.value) return
   rollingAll.value = true
-  let saved = 0
-  let failed = 0
   try {
-    for (const item of pending) {
-      try {
-        const result = await adminRollRating(item.playerId, currentRoundIdComputed.value, true)
-        if (!result.alreadyRated) saved++
-      } catch { failed++ }
-    }
-    await loadRatings()
-    if (failed) MessagePlugin.warning('已代投 ' + saved + ' 人，' + failed + ' 人失败，请核对名单')
-    else MessagePlugin.success('已代投 ' + saved + ' 人')
+    const { generatedCount } = await adminRollPendingRatings(currentRoundIdComputed.value)
+    MessagePlugin.success(generatedCount ? `已为 ${generatedCount} 位选手生成公演骰子` : '本轮暂无可补投的选手')
+    void refreshVoteTuning()
+  } catch (error) {
+    MessagePlugin.error(error instanceof Error ? error.message : '批量生成公演骰子失败')
   } finally {
+    await loadRatings()
     rollingAll.value = false
   }
 }

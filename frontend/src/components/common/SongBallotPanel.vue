@@ -17,7 +17,8 @@
       <SongDraftBoard :key="ballot.sessionId" :ballot="ballot" :draft="ballot.draft" :round-id="roundId"
         :now="now" :admin="admin" :saving="saving" :attributes="admin ? undefined : playerAttributes"
         @refresh="load()" @reveal="reveal" @pick="draftPick" @advance="advanceTurn"
-        @pick-access="updateDraftPicker" @representative="assignDraftRepresentative" />
+        @pick-access="updateDraftPicker" @representative="assignDraftRepresentative"
+        @preference="updateDraftPreference" @stop-preferences="stopPreferences" />
       <div v-if="admin && ballot.status !== 'settled'" class="ballot-budget">
         <t-button v-if="ballot.status === 'settling' && ballot.error" variant="outline" :loading="saving" @click="reveal()">重试写入</t-button>
         <t-button v-if="ballot.status === 'open'" theme="danger" variant="outline" :loading="saving" @click="cancel">取消本轮决策</t-button>
@@ -223,11 +224,11 @@
       <label class="ballot-field"><span>{{ mode === 'challenge' ? '挑战截止时间' : '计划揭签时间' }}（本地时间）</span>
         <input v-model="deadline" type="datetime-local" required :disabled="!page.canOpen || saving" />
       </label>
-      <label v-if="mode === 'draw'" class="ballot-field"><span>每席可用时间（分钟）</span>
-        <input v-model.number="turnMinutes" type="number" min="1" max="120" step="1" required :disabled="!page.canOpen || saving" />
+      <label class="ballot-field"><span>{{ mode === 'challenge' ? '揭榜后意向填报时长' : '每席可用时间' }}（分钟）</span>
+        <input v-model.number="selectionMinutes" type="number" min="1" max="120" step="1" required :disabled="!page.canOpen || saving" />
       </label>
-      <p v-else class="round-inline-note">揭榜后，每席选歌不限时，由管理员推进。</p>
-      <t-button type="submit" theme="primary" :disabled="!page.canOpen || !selectedKinds.length || !deadline || (mode === 'draw' && !validTurnMinutes)" :loading="saving">
+      <p v-if="mode === 'challenge'" class="round-inline-note">揭榜后，各队可提交并修改意向。填报截止后按排位和意向直接分配。</p>
+      <t-button type="submit" theme="primary" :disabled="!page.canOpen || !selectedKinds.length || !deadline || !validSelectionMinutes" :loading="saving">
         {{ mode === 'challenge' ? '开放排位挑战' : '建立抽签场' }}
       </t-button>
     </form>
@@ -239,8 +240,8 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { showLabels } from '../../types/showFormat'
-import { advanceDraftTurn, cancelSongBallot, claimSongStage, closeSongBallot, draftGames, getSongBallot, openSongBallot, pickDraftSong, revokeSongSubmission, rollTeamDice, saveTeamPlan, setDraftPicker, setDraftRepresentative, submitSongBallot } from '../../services/songBallotService'
-import type { BallotKind, BallotMode, BallotPool, BallotStage, DraftGame, RevokedSubmission, StageBid } from '../../services/songBallotService'
+import { advanceDraftTurn, cancelSongBallot, claimSongStage, closeSongBallot, draftGames, getSongBallot, openSongBallot, pickDraftSong, revokeSongSubmission, rollTeamDice, saveDraftPreference, saveTeamPlan, setDraftPicker, setDraftRepresentative, stopDraftPreferences, submitSongBallot } from '../../services/songBallotService'
+import type { BallotChoice, BallotKind, BallotMode, BallotPool, BallotStage, DraftGame, RevokedSubmission, StageBid } from '../../services/songBallotService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useAuthStore } from '../../stores/authStore'
 import WithdrawSongAssignmentsButton from '../admin/WithdrawSongAssignmentsButton.vue'
@@ -263,8 +264,8 @@ const mode = ref<'challenge' | 'draw'>('challenge')
 const game = ref<DraftGame>('math')
 const rankingScope = ref<'shared' | 'per-show'>('shared')
 const gamesByKind = ref<Record<BallotKind, DraftGame>>({ team_show: 'math', x_show: 'math', pk_show: 'math' })
-const turnMinutes = ref(5)
-const validTurnMinutes = computed(() => Number.isInteger(turnMinutes.value) && turnMinutes.value >= 1 && turnMinutes.value <= 120)
+const selectionMinutes = ref(5)
+const validSelectionMinutes = computed(() => Number.isInteger(selectionMinutes.value) && selectionMinutes.value >= 1 && selectionMinutes.value <= 120)
 const draft = ref<Record<string, string[]>>({})
 const bids = ref<StageBid[]>([])
 const bidsDirty = ref(false)
@@ -398,7 +399,7 @@ function refreshAfterWithdrawal() {
 }
 function open() {
   const games = separateRankings.value ? Object.fromEntries(selectedKinds.value.map(kind => [kind, gamesByKind.value[kind]])) : game.value
-  void write(() => openSongBallot(props.roundId, selectedKinds.value, new Date(deadline.value).toISOString(), mode.value, games, turnMinutes.value))
+  void write(() => openSongBallot(props.roundId, selectedKinds.value, new Date(deadline.value).toISOString(), mode.value, games, selectionMinutes.value))
 }
 function reveal(sessionId?: string) {
   if (sessionId && sessionId !== ballot.value?.sessionId) return
@@ -416,6 +417,12 @@ function advanceTurn(sessionId: string, turnIndex: number, expectedPickId: strin
 function assignDraftRepresentative(sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null, kind?: BallotKind) {
   if (sessionId !== ballot.value?.sessionId) return
   void write(() => setDraftRepresentative(props.roundId, sessionId, teamId, playerId, expectedAttemptId, kind))
+}
+function updateDraftPreference(sessionId: string, revision: number, change: { choices: BallotChoice[] } | { locked: boolean }) {
+  if (sessionId === ballot.value?.sessionId) void write(() => saveDraftPreference(props.roundId, sessionId, revision, change))
+}
+function stopPreferences(sessionId: string) {
+  if (sessionId === ballot.value?.sessionId) void write(() => stopDraftPreferences(props.roundId, sessionId))
 }
 function send() {
   void write(() => submitSongBallot(props.roundId, choices.value, ballot.value?.reopenToken))
@@ -476,7 +483,7 @@ let lastDeadlineRefresh = 0
 const timer = window.setInterval(() => {
   now.value = Date.now()
   if (ballot.value && ballot.value.status !== 'settled' && deadlineReached.value &&
-      !(ballot.value.mode === 'challenge' && ballot.value.status === 'open' && ballot.value.draft?.revealed) &&
+      !(ballot.value.mode === 'challenge' && ballot.value.status === 'open' && ballot.value.draft?.revealed && !ballot.value.draft.preferenceMinutes) &&
       !loading.value && now.value - lastDeadlineRefresh >= 4000) {
     lastDeadlineRefresh = now.value
     void load()

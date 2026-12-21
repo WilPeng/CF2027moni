@@ -3,7 +3,7 @@
     <section class="draft-live" aria-label="轮选进度">
       <ol class="draft-phases" aria-label="当前阶段">
         <li :aria-current="!draft.revealed ? 'step' : undefined">{{ manual ? '代表挑战' : '等待抽签' }}</li>
-        <li :aria-current="draft.turn ? 'step' : undefined">队伍轮选</li>
+        <li :aria-current="draft.turn || (preferencePhase && ballot.status === 'open') ? 'step' : undefined">{{ draft.preferenceMinutes ? '填报意向' : '队伍轮选' }}</li>
         <li :aria-current="ballot.status === 'settled' ? 'step' : undefined">曲目确认</li>
       </ol>
       <div class="draft-live-main">
@@ -13,8 +13,8 @@
           <p v-else-if="manual && !draft.revealed">{{ gameRules?.rule }} · 每队每场一次正式机会</p>
           <p v-else-if="!draft.revealed">所有队伍等概率排位，揭晓后按签位轮流选曲。</p>
         </div>
-        <div v-if="ballot.status === 'open' && timed" class="draft-countdown">
-          <span>{{ draft.turn ? '本席剩余' : manual ? '挑战剩余' : '距计划揭签' }}</span>
+        <div v-if="ballot.status === 'open' && timed && !ballot.closedEarlyAt" class="draft-countdown">
+          <span>{{ preferencePhase ? '填报剩余' : draft.turn ? '本席剩余' : manual ? '挑战剩余' : '距计划揭签' }}</span>
           <strong>{{ timeLeft }}</strong>
         </div>
       </div>
@@ -61,7 +61,7 @@
           <small v-if="showingCurrentOrder && draft.turn?.teamId === team.teamId" class="live-label">{{ draft.pendingPick ? '已选曲' : '正在选曲' }}</small>
         </li>
       </ol>
-      <p v-if="manual && !draft.revealed" class="draft-rule">同成绩抽签排序。截止时，未交成绩的队伍在已交队伍之后抽签。</p>
+      <p v-if="manual && !draft.revealed" class="draft-rule">同成绩抽签排序。截止时，未交成绩的队伍在已交队伍之后抽签。{{ draft.preferenceMinutes ? `揭榜后有 ${draft.preferenceMinutes} 分钟填报意向。` : '' }}</p>
       <t-button v-if="admin && draft.canReveal && !expired" theme="primary" :loading="saving" @click="reveal">
         {{ manual ? '提前结束挑战并揭榜' : '揭晓签位并开始轮选' }}
       </t-button>
@@ -82,6 +82,56 @@
       <p v-else-if="challenge.ownAttempt">{{ challenge.ownAttempt.playerName }}已开始，等待成绩。</p>
       <p v-else-if="challenge.ownRepresentative && challenge.ownRepresentative.playerId !== authStore.currentUser?.id">等待本队代表开始挑战。</p>
       <p v-else>剩余时间不足以开始正式挑战。</p>
+    </section>
+
+    <section v-if="preferencePhase && ballot.status === 'open' && (admin || draft.ownTeamId)" class="draft-section">
+      <header class="draft-section-head">
+        <h3>{{ admin ? '各队意向提交进度' : '本队选歌意向' }}</h3>
+        <span>{{ expired ? '已截止，等待分配' : admin ? `${draft.preferenceProgress?.filter(team => team.submitted).length ?? 0} / ${draft.preferenceProgress?.length ?? 0} 队已提交` : preferenceStatus }}</span>
+      </header>
+      <p class="draft-rule">截止后，系统按选曲顺序优先分配各队仍有空位的最高意向。可用意向用完后，从剩余席位补分。</p>
+      <template v-if="admin">
+        <ul class="draft-queue">
+          <li v-for="team in draft.preferenceProgress" :key="team.teamId">
+            <strong>{{ team.teamName }}</strong>
+            <small>{{ team.locked ? '已锁定' : team.submitted ? '已提交' : '未提交' }}</small>
+          </li>
+        </ul>
+        <t-button v-if="!expired" theme="primary" :loading="saving" @click="stopPreferences">停止填报并分配</t-button>
+      </template>
+      <template v-else>
+        <p v-if="draft.ownPreference?.locked" class="draft-rule">意向已锁定，只有队长可以修改。</p>
+        <p v-else class="draft-rule">队员可以修改本队意向，队长可在提交后锁定。</p>
+        <div v-if="preferenceConflict" class="draft-preference-actions" role="status">
+          <span>本队意向已有更新。</span>
+          <t-button size="small" variant="outline" :disabled="saving" @click="syncPreferences">载入最新版</t-button>
+        </div>
+        <form @submit.prevent="submitPreference">
+          <fieldset v-for="pool in ballot.pools" :key="pool.id" class="draft-preference-pool" :disabled="!canEditPreference">
+            <legend>{{ poolName(pool) }} · 每队 {{ pool.quota }} 席</legend>
+            <label v-for="index in Math.min(pool.limit, pool.stages.length, (preferenceChoices[pool.id]?.length ?? 0) + Number(!!draft.canEditPreference && !expired))"
+              :key="index" class="draft-preference-choice">
+              <span>第 {{ index }} 意向</span>
+              <select :value="preferenceChoices[pool.id]?.[index - 1] ?? ''" @change="setPreference(pool.id, index - 1, $event)">
+                <option value="">请选择曲目</option>
+                <option v-for="stage in pool.stages" :key="stage.id" :value="stage.id"
+                  :disabled="preferenceChoices[pool.id]?.some((id, rank) => id === stage.id && rank !== index - 1)">
+                  {{ stage.name === stage.songName ? stage.songName : stage.name + ' · ' + stage.songName }}
+                </option>
+              </select>
+            </label>
+          </fieldset>
+          <div class="draft-preference-actions">
+            <t-button v-if="draft.canEditPreference" type="submit" theme="primary" :disabled="!canEditPreference || !preferenceDirty" :loading="saving">
+              提交意向
+            </t-button>
+            <t-button v-if="draft.canLockPreference && draft.ownPreference?.choices.length" type="button" variant="outline"
+              :disabled="expired || saving || preferenceDirty || preferenceConflict" @click="togglePreferenceLock">
+              {{ draft.ownPreference.locked ? '解锁意向' : '锁定意向' }}
+            </t-button>
+          </div>
+        </form>
+      </template>
     </section>
 
     <section v-if="draft.turn" class="draft-section" aria-label="接下来的选曲轮次">
@@ -132,7 +182,7 @@
             </div>
             <div v-if="stagePicks(pool.id, stage.id).length" class="seat-owners">
               <span v-for="pick in stagePicks(pool.id, stage.id)" :key="pick.id" class="team-pill" :class="{ 'seat-own': pick.teamId === draft.ownTeamId }">
-                {{ pick.teamName }} <small v-if="pick.automatic || pick.selectedByAdmin">{{ pickSource(pick) }}</small>
+                {{ pick.teamName }} <small v-if="(pick.selectedByAdmin ? admin : pick.automatic) || pick.rank">{{ pickSource(pick) }}</small>
               </span>
             </div>
             <t-button v-if="draft.canPick && !expired && draft.available.some(item => item.poolId === pool.id && item.stageId === stage.id)"
@@ -160,7 +210,7 @@
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { draftGames, saveDraftScore, startDraftGame } from '../../services/songBallotService'
-import type { BallotKind, BallotPool, SongBallot, SongDraft, StageClaim } from '../../services/songBallotService'
+import type { BallotChoice, BallotKind, BallotPool, SongBallot, SongDraft, StageClaim } from '../../services/songBallotService'
 import { showLabels } from '../../types/showFormat'
 import type { ShowStageGameAdapter } from '../../types/showStageExperience'
 import type { Attrs } from '../../utils/songRating'
@@ -176,6 +226,8 @@ const emit = defineEmits<{
   advance: [sessionId: string, turnIndex: number, expectedPickId: string | null]
   'pick-access': [sessionId: string, turnIndex: number, playerId: string, allowed: boolean]
   representative: [sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null, kind?: BallotKind]
+  preference: [sessionId: string, revision: number, change: { choices: BallotChoice[] } | { locked: boolean }]
+  'stop-preferences': [sessionId: string]
 }>()
 const authStore = useAuthStore()
 const expanded = ref(false)
@@ -197,12 +249,28 @@ watch([() => challenge.value.kind, () => challenge.value.resumeAttemptId], ([kin
 })
 const gameRules = computed(() => challenge.value.game && draftGames[challenge.value.game])
 const manual = computed(() => props.ballot.mode === 'challenge')
-const timed = computed(() => !manual.value || !props.draft.revealed)
+const preferencePhase = computed(() => !!props.draft.preferenceMinutes && props.draft.revealed)
+const timed = computed(() => !manual.value || !props.draft.revealed || preferencePhase.value)
 const currentPool = computed(() => props.ballot.pools.find(pool => pool.id === props.draft.turn?.poolId))
 const showingCurrentOrder = computed(() => !props.draft.challenges || props.draft.turn?.kind === challenge.value.kind)
 const lastTurn = computed(() => props.draft.turn?.index === props.draft.totalTurns - 1)
 const secondsLeft = computed(() => Math.max(0, Math.ceil((Date.parse(props.ballot.deadline) - props.now) / 1000)))
-const expired = computed(() => timed.value && secondsLeft.value === 0)
+const expired = computed(() => timed.value && (secondsLeft.value === 0 || !!props.ballot.closedEarlyAt))
+const preferenceChoices = ref<Record<string, string[]>>({})
+const preferenceDirty = ref(false)
+const preferenceRevision = ref(0)
+const savedPreference = computed(() => props.draft.ownPreference)
+const preferenceConflict = computed(() => preferenceRevision.value !== (savedPreference.value?.revision ?? 0))
+const canEditPreference = computed(() => props.draft.canEditPreference && !expired.value && !props.saving && !preferenceConflict.value)
+const preferenceStatus = computed(() => savedPreference.value?.locked ? '队长已锁定' : savedPreference.value?.choices.length ? '已提交' : '待提交')
+const submittedChoices = computed(() => props.ballot.pools.flatMap(({ id: poolId }) => {
+  const stageIds = preferenceChoices.value[poolId]
+  return stageIds?.length ? [{ poolId, stageIds }] : []
+}))
+watch(() => props.draft.ownTeamId, syncPreferences, { immediate: true })
+watch(savedPreference, saved => {
+  if (!preferenceDirty.value || JSON.stringify(saved?.choices ?? []) === JSON.stringify(submittedChoices.value)) syncPreferences()
+})
 const canPlay = computed(() => !expired.value && (challenge.value.canStart || !!challenge.value.resumeAttemptId))
 const timeLeft = computed(() => {
   const seconds = secondsLeft.value
@@ -214,6 +282,7 @@ const headline = computed(() => {
   const { turn, ownTeamId } = props.draft
   if (props.ballot.status === 'settled') return '本轮曲目已确认'
   if (props.ballot.status === 'settling') return '正在写入选曲结果'
+  if (preferencePhase.value) return expired.value ? '正在分配曲目' : '队伍意向填报中'
   if (props.draft.pendingPick) return `${props.draft.pendingPick.teamName}已选曲`
   if (turn) return turn.teamId === ownTeamId ? '轮到本队选曲' : `${turn.teamName}正在选曲`
   return gameRules.value?.name ?? '等候签位揭晓'
@@ -296,6 +365,8 @@ function pickLabel(poolId: string, stageId: string) {
   return pool && `${poolName(pool)} · ${pool.stages.find(stage => stage.id === stageId)?.songName ?? ''}`
 }
 function pickSource(pick: StageClaim) {
+  if (pick.rank) return `第 ${pick.rank} 意向`
+  if (preferencePhase.value && pick.automatic) return '剩余席位补分'
   if (pick.automatic) return pick.selectedByAdmin ? '管理员抽取' : '超时抽取'
   return pick.selectedByAdmin ? '管理员代选' : '队伍确认'
 }
@@ -309,11 +380,47 @@ function reveal() {
   const missing = props.draft.challenges?.reduce((total, item) =>
     total + item.teams.length - (item.attempts?.filter(attempt => attempt.value != null).length ?? 0), 0)
     ?? challenge.value.teams.length - scoresLocked.value
+  const next = props.draft.preferenceMinutes ? `揭榜后各队有 ${props.draft.preferenceMinutes} 分钟填报意向。` : '揭榜后开始不限时选曲。'
   const dialog = DialogPlugin.confirm({
     header: '提前结束挑战并揭榜？',
-    body: missing ? `还有 ${missing} 份队伍成绩未提交。各榜单中，未交成绩的队伍排在已交队伍之后抽签。揭榜后开始不限时选曲。` :
-      '按已提交的成绩揭榜，开始不限时选曲。',
+    body: (missing ? `还有 ${missing} 份队伍成绩未提交。各榜单中，未交成绩的队伍排在已交队伍之后抽签。` : '按已提交的成绩揭榜。') + next,
     onConfirm: () => { dialog.destroy(); emit('reveal', sessionId) },
+    onClose: () => dialog.destroy(),
+  })
+}
+function syncPreferences() {
+  preferenceChoices.value = Object.fromEntries((savedPreference.value?.choices ?? []).map(({ poolId, stageIds }) => [poolId, [...stageIds]]))
+  preferenceRevision.value = savedPreference.value?.revision ?? 0
+  preferenceDirty.value = false
+}
+function setPreference(poolId: string, index: number, event: Event) {
+  const id = (event.target as HTMLSelectElement).value
+  const values = [...(preferenceChoices.value[poolId] ?? [])]
+  if (id) values[index] = id
+  else values.splice(index, 1)
+  preferenceChoices.value[poolId] = values
+  preferenceDirty.value = JSON.stringify(submittedChoices.value) !== JSON.stringify(savedPreference.value?.choices ?? [])
+}
+function submitPreference() {
+  const { sessionId } = props.ballot
+  if (sessionId && canEditPreference.value && preferenceDirty.value) {
+    emit('preference', sessionId, preferenceRevision.value, { choices: submittedChoices.value })
+  }
+}
+function togglePreferenceLock() {
+  const { sessionId } = props.ballot
+  const saved = savedPreference.value
+  if (sessionId && saved && !preferenceConflict.value && !preferenceDirty.value) {
+    emit('preference', sessionId, preferenceRevision.value, { locked: !saved.locked })
+  }
+}
+function stopPreferences() {
+  const { sessionId } = props.ballot
+  if (!sessionId) return
+  const dialog = DialogPlugin.confirm({
+    header: '停止填报并分配曲目？',
+    body: '系统将按挑战排位和各队已提交的意向立即分配曲目。',
+    onConfirm: () => { dialog.destroy(); emit('stop-preferences', sessionId) },
     onClose: () => dialog.destroy(),
   })
 }
@@ -384,6 +491,10 @@ progress { display: block; width: 100%; height: .55rem; min-width: 1rem; accent-
 .rank-line strong, .draft-queue strong { line-height: 1.2; }
 .live-label { color: var(--td-brand-color) !important; font-weight: 700; }
 .draft-section > .t-button { margin-top: .6rem; }
+.draft-preference-pool { border: 1px solid var(--line); border-radius: 9px; min-inline-size: 0; margin: .65rem 0; padding: .5rem .65rem; }
+.draft-preference-choice, .draft-preference-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .75rem; }
+.draft-preference-choice { margin: .35rem 0; }
+.draft-preference-choice select { max-width: 100%; padding: .3rem; }
 .draft-queue { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr)); gap: .4rem; }
 .draft-queue li small, .draft-ranks li small { color: var(--ink-muted); }
 .draft-pick-access { margin: .8rem 0 0; min-inline-size: 0; border: 1px solid var(--line); border-radius: 9px; padding: .65rem; }

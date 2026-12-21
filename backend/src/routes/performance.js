@@ -1963,14 +1963,30 @@ router.post('/revealed-teams/save', auth, requireAdmin, async (req, res) => {
   }
 })
 
-// ===== POST /api/performance/reveal-team - 揭晓某个队伍的结果（新评级体系）=====
+async function savePlayerRating(round, user, teamId, song, existingValue) {
+  const result = rollPlayerRating(user, song)
+  const pv = existingValue ?? new PerformanceValue({
+    id: generateId(), roundId: round.id, roundIndex: round.index,
+    playerId: user.id, teamId, performanceValue: null, generatedAt: new Date().toISOString()
+  })
+  pv.rating = result.rating
+  pv.ratingRoll = result.roll
+  pv.ratingFaces = result.faces
+  pv.ratingDifficulty = result.difficulty
+  pv.ratingMainAttr = result.mainAttr
+  const { attrs, ...snapshot } = result
+  pv.ratingSnapshot = snapshot
+  pv.rolledAt = new Date().toISOString()
+  await pv.save()
+  return result
+}
+
 // ===== 3.3 选手点击掷骰，得到个人评级（并持久化，结算时复用）=====
 router.post('/roll-rating', auth, async (req, res) => {
   try {
     const round = await findRound(req.gameId, req.body || {}, true)
     if (!round) return res.status(404).json({ success: false, error: '轮次不存在', code: 'ROUND_NOT_FOUND' })
     return await withRoundMutation(round, async () => {
-      const dbRoundId = round.id
       const roundFilter = { $in: roundIds(round) }
       const uid = req.user.userId
       const user = await User.findOne({ id: uid })
@@ -1992,7 +2008,7 @@ router.post('/roll-rating', auth, async (req, res) => {
       const song = await Song.findOne({ id: ts.songId })
       if (!song) return res.status(400).json({ success: false, error: '歌曲不存在', code: 'SONG_NOT_FOUND' })
 
-      let pv = await PerformanceValue.findOne({ roundId: roundFilter, playerId: uid })
+      const pv = await PerformanceValue.findOne({ roundId: roundFilter, playerId: uid })
       if (pv && pv.rating) {
         // 已经投掷过，直接返回结果（选手只能点一次）
         return res.json({
@@ -2013,23 +2029,7 @@ router.post('/roll-rating', auth, async (req, res) => {
       if (await teamShowSettled(round)) {
         return res.status(409).json({ success: false, error: '本轮已结算，不能重新投掷评级', code: 'ALREADY_SETTLED' })
       }
-      const result = rollPlayerRating(user, song)
-      if (!pv) {
-        pv = new PerformanceValue({
-          id: generateId(), roundId: dbRoundId, roundIndex: round.index,
-          playerId: uid, teamId: tm.teamId, performanceValue: null,
-          generatedAt: new Date().toISOString()
-        })
-      }
-      pv.rating = result.rating
-      pv.ratingRoll = result.roll
-      pv.ratingFaces = result.faces
-      pv.ratingDifficulty = result.difficulty
-      pv.ratingMainAttr = result.mainAttr
-      const { attrs, ...snapshot } = result
-      pv.ratingSnapshot = snapshot
-      pv.rolledAt = new Date().toISOString()
-      await pv.save()
+      const result = await savePlayerRating(round, user, tm.teamId, song, pv)
 
       res.json({
         success: true,
@@ -2208,6 +2208,48 @@ router.post('/reset-rating', auth, requireAdmin, async (req, res) => {
 })
 
 // ===== 3.3 管理员代理掷骰 =====
+router.post('/roll-rating-admin/batch', auth, requireAdmin, async (req, res) => {
+  try {
+    const round = await resolveRound(req)
+    if (!round) return res.status(404).json({ success: false, error: '轮次不存在', code: 'ROUND_NOT_FOUND' })
+    return await withRoundMutation(round, async () => {
+      if (await teamShowSettled(round)) {
+        return res.status(409).json({ success: false, error: '本轮已结算，不能补投公演骰子', code: 'ALREADY_SETTLED' })
+      }
+
+      const filter = buildRoundFilter(round)
+      const [members, teamSongs, values] = await Promise.all([
+        RoundTeamMember.find(filter), TeamSong.find(filter), PerformanceValue.find(filter)
+      ])
+      const memberByPlayer = new Map(members.map(member => [member.playerId, member]))
+      const songIdByTeam = new Map(teamSongs.map(assignment => [assignment.teamId, assignment.songId]))
+      const valueByPlayer = new Map()
+      for (const value of values) {
+        if (value.rating || !valueByPlayer.has(value.playerId)) valueByPlayer.set(value.playerId, value)
+      }
+      const [players, songs] = await Promise.all([
+        User.find({ id: { $in: [...memberByPlayer.keys()] }, role: { $ne: 'admin' }, status: { $ne: 'eliminated' } }),
+        Song.find({ id: { $in: [...new Set(songIdByTeam.values())] } })
+      ])
+      const songById = new Map(songs.map(song => [song.id, song]))
+      let generatedCount = 0
+      for (const player of players) {
+        const existingValue = valueByPlayer.get(player.id)
+        if (existingValue?.rating) continue
+        const { teamId } = memberByPlayer.get(player.id)
+        const song = songById.get(songIdByTeam.get(teamId))
+        if (!song) continue
+        await savePlayerRating(round, player, teamId, song, existingValue)
+        generatedCount++
+      }
+      return res.json({ success: true, data: { generatedCount } })
+    })
+  } catch (error) {
+    console.error('Batch roll-rating error:', error)
+    res.status(500).json({ success: false, error: '批量补投未完成，请重试', code: 'SERVER_ERROR' })
+  }
+})
+
 router.post('/roll-rating-admin', auth, requireAdmin, async (req, res) => {
   try {
     const { playerId, onlyPending } = req.body || {}
@@ -2215,7 +2257,6 @@ router.post('/roll-rating-admin', auth, requireAdmin, async (req, res) => {
     const round = await findRound(req.gameId, req.body || {}, true)
     if (!round) return res.status(404).json({ success: false, error: '轮次不存在', code: 'ROUND_NOT_FOUND' })
     return await withRoundMutation(round, async () => {
-      const dbRoundId = round.id
       const roundFilter = { $in: roundIds(round) }
       const user = await User.findOne({ id: playerId })
       if (!user) return res.status(404).json({ success: false, error: '用户不存在', code: 'NOT_FOUND' })
@@ -2229,26 +2270,11 @@ router.post('/roll-rating-admin', auth, requireAdmin, async (req, res) => {
       if (await teamShowSettled(round)) {
         return res.status(409).json({ success: false, error: '本轮已结算，不能重新投掷评级', code: 'ALREADY_SETTLED' })
       }
-      let pv = await PerformanceValue.findOne({ roundId: roundFilter, playerId })
+      const pv = await PerformanceValue.findOne({ roundId: roundFilter, playerId })
       if (onlyPending && pv?.rating) {
         return res.json({ success: true, data: { playerId, rating: pv.rating, roll: pv.ratingRoll, alreadyRated: true } })
       }
-      const result = rollPlayerRating(user, song)
-      if (!pv) {
-        pv = new PerformanceValue({
-          id: generateId(), roundId: dbRoundId, roundIndex: round.index,
-          playerId, teamId: tm.teamId, performanceValue: null, generatedAt: new Date().toISOString()
-        })
-      }
-      pv.rating = result.rating
-      pv.ratingRoll = result.roll
-      pv.ratingFaces = result.faces
-      pv.ratingDifficulty = result.difficulty
-      pv.ratingMainAttr = result.mainAttr
-      const { attrs, ...snapshot } = result
-      pv.ratingSnapshot = snapshot
-      pv.rolledAt = new Date().toISOString()
-      await pv.save()
+      const result = await savePlayerRating(round, user, tm.teamId, song, pv)
       res.json({
         success: true,
         data: {

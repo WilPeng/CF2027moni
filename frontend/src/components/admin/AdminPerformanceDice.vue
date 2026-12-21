@@ -5,8 +5,12 @@
       <div class="round-toolbar">
         <router-link class="round-inline-link"
           :to="{ name: 'AdminRoundPerformance', params: { round: roundNumber }, query: { tab: 'vote-tuning' } }">得票率试算</router-link>
+        <t-button v-if="ratings && !settled" theme="primary" :loading="generating"
+          :disabled="loading || resetting || !eligiblePendingCount" @click="generatePendingRatings">
+          一键补齐本轮骰子<span v-if="eligiblePendingCount">（{{ eligiblePendingCount }}）</span>
+        </t-button>
         <t-button v-if="ratings && !settled" theme="danger" variant="outline"
-          :disabled="loading || resetting || !ratings.some(row => row.rating)" @click="confirmReset()">重置本轮骰子</t-button>
+          :disabled="loading || mutating || !ratings.some(row => row.rating)" @click="confirmReset()">重置本轮骰子</t-button>
         <t-tag v-else-if="settled" variant="light">本轮已结算</t-tag>
         <t-button variant="outline" :loading="loading" @click="loadRatings">刷新</t-button>
       </div>
@@ -47,7 +51,7 @@
               <td>{{ row.rating || '—' }}</td>
               <td v-if="!settled">
                 <t-button v-if="row.rating" theme="danger" variant="text" size="small"
-                  :aria-label="`重置${row.playerName}的公演骰子`" :disabled="loading || resetting"
+                  :aria-label="`重置${row.playerName}的公演骰子`" :disabled="loading || mutating"
                   @click="confirmReset(row)">重置</t-button>
                 <span v-else>—</span>
               </td>
@@ -67,7 +71,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import { useSfRefresh } from '../../composables/useSfRefresh'
-import { getRatingOverview, resetPerformanceRating, type PlayerRatingOverviewRow } from '../../services/api'
+import { adminRollPendingRatings, getRatingOverview, resetPerformanceRating, type PlayerRatingOverviewRow } from '../../services/api'
 import { ratingGrades } from '../../utils/songDifficulty'
 
 const props = defineProps<{ roundId: string; roundNumber: number }>()
@@ -76,6 +80,9 @@ const error = ref('')
 const loading = ref(false)
 const settled = ref(false)
 const resetting = ref(false)
+const generating = ref(false)
+const mutating = computed(() => resetting.value || generating.value)
+const eligiblePendingCount = computed(() => ratings.value?.filter(row => !row.rating && row.hasTeam && row.hasSong).length ?? 0)
 const allTeams = 0
 const unassignedTeam = -1
 const selectedTeam = ref<string | number>(allTeams)
@@ -192,6 +199,20 @@ async function loadRatings() {
   }
 }
 
+async function generatePendingRatings() {
+  if (loading.value || mutating.value || settled.value || !eligiblePendingCount.value) return
+  generating.value = true
+  try {
+    const { generatedCount } = await adminRollPendingRatings(props.roundId)
+    MessagePlugin.success(generatedCount ? `已为 ${generatedCount} 位选手生成公演骰子` : '本轮暂无可补投的选手')
+  } catch (requestError) {
+    MessagePlugin.error(requestError instanceof Error ? requestError.message : '批量生成公演骰子失败')
+  } finally {
+    await loadRatings()
+    generating.value = false
+  }
+}
+
 function confirmReset(row?: PlayerRatingOverviewRow) {
   const target = row ? `${row.playerName}的` : `第 ${props.roundNumber} 轮所有选手的`
   const dialog = DialogPlugin.confirm({
@@ -202,7 +223,7 @@ function confirmReset(row?: PlayerRatingOverviewRow) {
     cancelBtn: '取消',
     onConfirm: async () => {
       dialog.destroy()
-      if (resetting.value) return
+      if (mutating.value) return
       resetting.value = true
       try {
         await resetPerformanceRating(props.roundId, row?.playerId)

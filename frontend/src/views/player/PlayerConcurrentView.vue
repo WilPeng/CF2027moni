@@ -137,9 +137,12 @@ const tasks = computed(() => {
       .filter(claim => claim.poolId === pool.id && claim.teamId === ballot.ownTeamId).length >= pool.quota)
     if (ballot.draft) {
       const { draft } = ballot
+      const fillingPreferences = draft.preferenceMinutes && draft.revealed && ballot.status === 'open'
       items.splice(1, 0, {
         title: ballot.mode === 'challenge' ? '挑战排位选歌' : '抽签轮选',
-        detail: draft.pendingPick ? `${draft.pendingPick.teamName}已选曲，等待管理员确认` :
+        detail: ballot.status === 'settled' ? '查看分配曲目' :
+          fillingPreferences ? (draft.ownPreference?.choices.length ? '本队已提交意向，查看当前方案' : '为本队提交选歌意向') :
+          draft.pendingPick ? `${draft.pendingPick.teamName}已选曲，等待管理员确认` :
           draft.turn ? (draft.canPick ? '轮到本队选曲' : `当前轮到${draft.turn.teamName}`) :
           ballot.mode === 'challenge' ? '派代表挑战，按成绩排序' : '查看签位和队伍选曲顺序',
         to: base.value + '/song-selection',

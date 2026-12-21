@@ -86,6 +86,7 @@ export interface StageClaim {
   assigned?: boolean
   automatic?: boolean
   selectedByAdmin?: boolean
+  rank?: number
 }
 
 interface DraftPlayer {
@@ -132,6 +133,11 @@ export type SongDraft = (DraftChallenge & { challenges?: undefined } | {
   challenges: (DraftChallenge & { kind: BallotKind })[]
 }) & {
   turnMinutes?: number
+  preferenceMinutes?: number
+  ownPreference?: { revision: number; choices: BallotChoice[]; locked: boolean }
+  canEditPreference?: boolean
+  canLockPreference?: boolean
+  preferenceProgress?: { teamId: string; teamName: string; submitted: boolean; locked: boolean }[]
   ownTeamId?: string
   revealed: boolean
   canPick: boolean
@@ -188,9 +194,10 @@ export function getSongBallot(roundId: string, preview = false) {
   return doRequest<BallotPage>(path + '?roundId=' + encodeURIComponent(roundId) + (preview ? '&preview=1' : ''))
 }
 
-export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: string, mode: BallotMode, game: DraftGame | Partial<Record<BallotKind, DraftGame>>, turnMinutes: number) {
+export function openSongBallot(roundId: string, kinds: BallotKind[], deadline: string, mode: BallotMode, game: DraftGame | Partial<Record<BallotKind, DraftGame>>, minutes: number) {
   return writeBallot('open', { roundId, kinds, deadline, mode,
-    ...(mode === 'challenge' ? (typeof game === 'string' ? { game } : { gamesByKind: game }) : { turnMinutes }) })
+    ...(mode === 'challenge' ? { preferenceMinutes: minutes, ...(typeof game === 'string' ? { game } : { gamesByKind: game }) } :
+      { turnMinutes: minutes }) })
 }
 
 export function submitSongBallot(roundId: string, choices: BallotChoice[], reopenToken?: string) {
@@ -240,6 +247,14 @@ export function setDraftRepresentative(roundId: string, sessionId: string, teamI
   return writeBallot('draft-representative', { roundId, sessionId, teamId, playerId, expectedAttemptId, kind })
 }
 
+export function saveDraftPreference(roundId: string, sessionId: string, revision: number, change: { choices: BallotChoice[] } | { locked: boolean }) {
+  return writeBallot('draft-preference', { roundId, sessionId, revision, ...change })
+}
+
+export function stopDraftPreferences(roundId: string, sessionId: string) {
+  return writeBallot('draft-stop', { roundId, sessionId })
+}
+
 export function pickDraftSong(roundId: string, sessionId: string, turnIndex: number, poolId: string, stageId: string) {
   return writeBallot('draft-pick', { roundId, sessionId, turnIndex, poolId, stageId })
 }
@@ -253,6 +268,6 @@ export function advanceDraftTurn(roundId: string, sessionId: string, turnIndex: 
 }
 
 function writeBallot(action: 'open' | 'submit' | 'cancel' | 'close' | 'team-plan' | 'roll' | 'revoke' | 'claim' |
-  'draft-start' | 'draft-score' | 'draft-representative' | 'draft-pick' | 'draft-pick-access' | 'draft-advance', body: object) {
+  'draft-start' | 'draft-score' | 'draft-representative' | 'draft-preference' | 'draft-stop' | 'draft-pick' | 'draft-pick-access' | 'draft-advance', body: object) {
   return doRequest<BallotPage>(path + '/' + action, { method: 'POST', body: JSON.stringify(body) })
 }

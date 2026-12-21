@@ -1941,6 +1941,11 @@ export async function resetPerformanceRating(roundId: string, playerId?: string)
 export async function adminRollRating(playerId: string, roundId?: string | number, onlyPending?: boolean): Promise<any> {
   return doRequest<any>('/performance/roll-rating-admin', { method: 'POST', body: JSON.stringify({ playerId, roundId, onlyPending }) })
 }
+export async function adminRollPendingRatings(roundId: string) {
+  return doRequest<{ generatedCount: number }>('/performance/roll-rating-admin/batch', {
+    method: 'POST', body: JSON.stringify({ roundId })
+  })
+}
 
 // ===== 3.4 团队评级规则（管理员配置） =====
 export async function getTeamRatingRules(roundId?: string): Promise<{
