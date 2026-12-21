@@ -350,7 +350,7 @@ test('free teams can form and lock before songs are imported, then choose a song
   assert.equal(data.RoundTeam.find(team => team.id === 'a').locked, true)
 })
 
-test('a saved performance roll locks the player’s team and song for that round', async t => {
+test('a saved performance roll locks team and song until an administrator resets it', async t => {
   resetFixtures()
   const roundId = 'performance-one'
   const nextRoundId = 'performance-two'
@@ -410,6 +410,37 @@ test('a saved performance roll locks the player’s team and song for that round
   assert.equal((await post('/performance/roll-rating', { roundId })).json.data.roll, roll.json.data.roll)
   assert.equal((await post('/teams/free/join', { roundId: nextRoundId, teamId: 'c' })).status, 200)
   assert.equal((await post('/teams/free/leave', { roundId: nextRoundId })).status, 200)
+
+  const admin = await login(request, 'fixture-admin')
+  const resetPath = '/performance/reset-rating'
+  const playerReset = { roundId, playerId: 'player' }
+  data.PerformanceValue.push(
+    { id: 'captain-roll', roundId, playerId: 'captain', rating: 'A', ratingRoll: 1 },
+    { id: 'next-roll', roundId: nextRoundId, playerId: 'captain', rating: 'B', ratingRoll: 2 }
+  )
+  const readRating = async () => (await request('/performance/my-rating-info?roundId=' + roundId, { token: player })).json.data
+  assert.equal((await post(resetPath, playerReset)).status, 403)
+  assert.equal((await post(resetPath, { roundId, playerId: '' }, admin)).status, 400)
+  assert.equal((await post(resetPath, playerReset, admin)).status, 200)
+  const cleared = await readRating()
+  assert.equal(cleared.rating, null)
+  assert.equal(cleared.roll, null)
+  assert.equal(cleared.finished, true)
+  const draw = data.PerformanceValue.find(row => row.id === 'draw')
+  assert.equal(draw.performanceValue, 5)
+  for (const field of ['rating', 'ratingRoll', 'ratingFaces', 'ratingDifficulty', 'ratingMainAttr', 'ratingSnapshot', 'rolledAt']) {
+    assert.equal(Object.hasOwn(draw, field), false, field)
+  }
+  assert.equal(data.PerformanceValue.find(row => row.id === 'captain-roll').rating, 'A')
+  assert.equal(await readLock(teams), false)
+  assert.equal(await readLock(songs), false)
+  const reroll = await post('/performance/roll-rating', { roundId })
+  assert.equal(reroll.status, 200, reroll.json.error)
+  assert.equal(reroll.json.data.alreadyRolled, undefined)
+  assert.equal((await post(resetPath, { roundId }, admin)).status, 200)
+  assert.equal((await readRating()).rating, null)
+  assert.equal(data.PerformanceValue.find(row => row.id === 'captain-roll').rating, undefined)
+  assert.equal(data.PerformanceValue.find(row => row.id === 'next-roll').rating, 'B')
 
   assert.equal((await post('/teams/free/join', { roundId: nextRoundId, teamId: 'c' })).status, 200)
   data.TrainingStatus.push({ id: 'next-training', roundId: nextRoundId, playerId: 'player', finished: true })
@@ -2153,6 +2184,11 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   const lateProxy = await authWrite('/performance/roll-rating-admin', { roundId, playerId: 'player' })
   assert.equal(lateProxy.status, 409)
   assert.equal(lateProxy.json.code, 'ALREADY_SETTLED')
+  const lateReset = await authWrite('/performance/reset-rating', { roundId })
+  assert.equal(lateReset.status, 409)
+  assert.equal(lateReset.json.code, 'ALREADY_SETTLED')
+  const ratingOverview = await request('/performance/ratings?roundId=' + roundId, { token: admin })
+  assert.equal(ratingOverview.json.data.settled, true)
   data.TeamStagePhoto.push({
     _id: stagePhotoKey('shengfeng2027', roundId, 'a', privateStage.songId, privateStage.members.map(member => member.playerId)),
     image: stagePhotoPng

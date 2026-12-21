@@ -300,11 +300,13 @@ function faceRangeText(key: 'a' | 'b' | 'c' | 'd'): string {
   const map: Record<'a' | 'b' | 'c' | 'd', string> = { a: mk(f.a), b: mk(f.b), c: mk(f.c), d: mk(f.d || 0) }
   return map[key]
 }
+let latestRatingRequest = 0
 async function loadRatingInfo() {
   const sequence = viewSequence
+  const request = ++latestRatingRequest
   try {
     const result = await getMyRatingInfo(`round-${currentRound.value}`)
-    if (sequence !== viewSequence) return
+    if (sequence !== viewSequence || request !== latestRatingRequest) return
     ratingInfo.value = result
     trainingFinished.value = !!ratingInfo.value?.finished
     if (ratingInfo.value?.rating && ratingInfo.value?.roll != null) {
@@ -312,6 +314,8 @@ async function loadRatingInfo() {
     }
   } catch { /* ignore */ }
 }
+useSfRefresh(loadRatingInfo, '/performance/reset-rating')
+
 async function handleFinishTraining() {
   if (finishing.value || poolDrawing.value || !isTrainingReleased.value) return
   if (remainingDraws.value > 0 && !window.confirm(`还剩 ${remainingDraws.value} 次抽卡机会，确定结束训练？`)) return
@@ -331,6 +335,7 @@ async function handleFinishTraining() {
 }
 async function handleRollRating() {
   if (rolling.value || settling.value) return
+  const ratingRequest = latestRatingRequest
   rolling.value = true
   settling.value = false
   const maxFace = ratingInfo.value?.faces?.difficulty || ratingInfo.value?.song?.difficulty || 6
@@ -353,12 +358,16 @@ async function handleRollRating() {
     settling.value = true
     await new Promise(r => setTimeout(r, 650))
     // 再显示评级徽章（带弹出动画）
-    settling.value = false
-    if (ratingInfo.value) {
+    if (ratingRequest !== latestRatingRequest) {
+      await loadRatingInfo()
+    } else if (ratingInfo.value) {
       ratingInfo.value.rating = res.rating
       ratingInfo.value.roll = res.roll
     }
-    MessagePlugin.success(`掷骰结果：${res.rating}（${res.roll ?? '—'} 点）`)
+    settling.value = false
+    if (ratingInfo.value?.rating) {
+      MessagePlugin.success(`掷骰结果：${ratingInfo.value.rating}（${ratingInfo.value.roll ?? '—'} 点）`)
+    }
   } catch (e: any) {
     if (diceTimer) { window.clearInterval(diceTimer); diceTimer = undefined }
     rolling.value = false

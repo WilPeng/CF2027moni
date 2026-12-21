@@ -1933,7 +1933,10 @@ export interface PlayerRatingOverviewRow {
 
 export async function getRatingOverview(roundId?: string | number) {
   const qs = roundId !== undefined ? `?roundId=${encodeURIComponent(String(roundId))}` : ''
-  return doRequest<{ roundId: string; list: PlayerRatingOverviewRow[] }>(`/performance/ratings${qs}`)
+  return doRequest<{ roundId: string; list: PlayerRatingOverviewRow[]; settled: boolean }>(`/performance/ratings${qs}`)
+}
+export async function resetPerformanceRating(roundId: string, playerId?: string): Promise<void> {
+  await doRequest('/performance/reset-rating', { method: 'POST', body: JSON.stringify({ roundId, playerId }) })
 }
 export async function adminRollRating(playerId: string, roundId?: string | number, onlyPending?: boolean): Promise<any> {
   return doRequest<any>('/performance/roll-rating-admin', { method: 'POST', body: JSON.stringify({ playerId, roundId, onlyPending }) })

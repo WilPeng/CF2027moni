@@ -2098,11 +2098,12 @@ router.get('/ratings', auth, requireAdmin, async (req, res) => {
     if (!round) return res.status(404).json({ success: false, error: '轮次不存在', code: 'ROUND_NOT_FOUND' })
     const dbRoundId = round.id
     const roundFilter = { $in: roundIds(round) }
-    const [users, members, savedRatings, settledPlayers] = await Promise.all([
+    const [users, members, savedRatings, settledPlayers, settled] = await Promise.all([
       User.find({ role: { $ne: 'admin' } }),
       RoundTeamMember.find({ roundId: roundFilter }),
       PerformanceValue.find({ roundId: roundFilter }),
-      PlayerPerformance.find({ roundId: roundFilter })
+      PlayerPerformance.find({ roundId: roundFilter }),
+      teamShowSettled(round)
     ])
     const performanceByPlayer = new Map(settledPlayers.map(player => [player.playerId, player]))
     const players = users.filter(user => user.status !== 'eliminated' || performanceByPlayer.has(user.id))
@@ -2161,10 +2162,41 @@ router.get('/ratings', auth, requireAdmin, async (req, res) => {
         rolledAt: pv?.rolledAt || null
       }
     })
-    res.json({ success: true, data: { roundId: dbRoundId, list } })
+    res.json({ success: true, data: { roundId: dbRoundId, list, settled } })
   } catch (e) {
     console.error('ratings list error:', e)
     res.status(500).json({ success: false, error: '获取掷骰情况失败', code: 'SERVER_ERROR' })
+  }
+})
+
+router.post('/reset-rating', auth, requireAdmin, async (req, res) => {
+  try {
+    const { roundId, playerId } = req.body || {}
+    if (typeof roundId !== 'string' || !roundId.trim() ||
+      (playerId !== undefined && (typeof playerId !== 'string' || !playerId.trim()))) {
+      return res.status(400).json({ success: false, error: '无效的轮次或选手', code: 'INVALID_PARAMS' })
+    }
+
+    const round = await findRound(req.gameId, { roundId })
+    if (!round) return res.status(404).json({ success: false, error: '轮次不存在', code: 'ROUND_NOT_FOUND' })
+    return await withRoundMutation(round, async () => {
+      if (await teamShowSettled(round)) {
+        return res.status(409).json({ success: false, error: '本轮已结算，不能重置公演骰子', code: 'ALREADY_SETTLED' })
+      }
+
+      const filter = buildRoundFilter(round)
+      if (playerId !== undefined) filter.playerId = playerId
+      await getCollection('PerformanceValue').updateMany(filter, {
+        $unset: {
+          rating: '', ratingRoll: '', ratingFaces: '', ratingDifficulty: '',
+          ratingMainAttr: '', ratingSnapshot: '', rolledAt: ''
+        }
+      })
+      return res.json({ success: true })
+    })
+  } catch (error) {
+    console.error('Reset performance rating error:', error)
+    res.status(500).json({ success: false, error: '重置公演骰子失败', code: 'SERVER_ERROR' })
   }
 })
 

@@ -223,7 +223,7 @@ async function handleManagement(operation: FreeTeamOperation) {
   }
 }
 
-useSfRefresh(load, '/teams|/songs|/concurrent|/season|/performance/roll-rating|/performance/restart|/song-ballot')
+useSfRefresh(load, '/teams|/songs|/concurrent|/season|/performance/roll-rating|/performance/reset-rating|/performance/restart|/song-ballot')
 watch(roundId, () => {
   teams.value = []
   songOptions.value = []

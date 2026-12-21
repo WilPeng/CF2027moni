@@ -603,7 +603,7 @@ watch(voteTuning, preview => {
 watch(() => route.query.tab, tab => {
   if (tab === 'vote-tuning' && voteTuning.value) activeTab.value = tab
 })
-useSfRefresh(refreshVoteTuning, /\/(?:teams|songs|players|season)(?:\/|\?|$)|\/performance\/(?:roll-rating(?:-admin)?|player-status|admin-generate(?:-all)?|player-generate|generation-mode|show-format|vote-tuning|team-rating-rules|rating-mechanisms|calculate|restart)(?:\/|\?|$)/)
+useSfRefresh(refreshVoteTuning, /\/(?:teams|songs|players|season)(?:\/|\?|$)|\/performance\/(?:roll-rating(?:-admin)?|reset-rating|player-status|admin-generate(?:-all)?|player-generate|generation-mode|show-format|vote-tuning|team-rating-rules|rating-mechanisms|calculate|restart)(?:\/|\?|$)/)
 
 async function handleStartPerformance() {
   if (!canRunPerformance.value || performanceStarted.value !== false || startingPerformance.value) return
@@ -837,7 +837,7 @@ async function loadRatings() {
 
 useSfRefresh(() => {
   if (!hasCalculated.value && !rollingAll.value && !ratingSavingId.value) return loadRatings()
-}, /\/performance\/roll-rating(?:-admin)?(?:$|\?)/)
+}, /\/performance\/(?:roll-rating(?:-admin)?|reset-rating)(?:$|\?)/)
 
 async function proxyRoll(player: any) {
   if (ratingSavingId.value || rollingAll.value || hasCalculated.value) return
