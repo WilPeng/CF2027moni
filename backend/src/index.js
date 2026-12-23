@@ -223,6 +223,7 @@ app.use('/api/:gameId', (req, res, next) => {
   if (req.method === 'GET' || req.method === 'OPTIONS') return next()
   if (/^\/login-accounts(\/|$)/.test(req.path)) return next()
   if (/^\/teams\/chat(\/|$)/.test(req.path)) return next()
+  if (req.path === '/chat/messages/read') return next()
   if (/^\/notifications(\/|$)/.test(req.path)) return next()
   if (req.path.toLowerCase().replace(/\/+$/, '') === '/logs/page-visit') return next()
   const gameId = req.params.gameId

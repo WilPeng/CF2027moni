@@ -4,10 +4,13 @@ const { getCollection } = require('../config/db')
 const { auth, requireAdmin } = require('../middleware/auth')
 const { roundIds } = require('../services/performanceMutation')
 const { publishNotice, reportNotificationError } = require('../services/notifications')
+const { emptyUnread, getUnread, markRead } = require('../services/chatReadState')
 
 const PAGE_SIZE = 50
 const MAX_LENGTH = 1000
 const messages = () => getCollection('TeamChatMessage')
+const chatScope = (req, team) => ({ gameId: req.gameId, teamKey: team._id })
+const roomKey = team => `team:${team._id.toHexString()}`
 
 function initTeamChatIndexes() {
   return messages().createIndex({ gameId: 1, teamKey: 1, _id: -1 })
@@ -45,7 +48,7 @@ async function notifyTeammates(gameId, team, scope, round, senderId) {
   await publishNotice(gameId, {
     category: 'teamChat', title: '队内聊天室有新消息',
     body: '打开队内聊天室查看消息。',
-    path: `/games/${gameId}/player/round/${round.index}/team?tab=chat`
+    path: `/games/${gameId}/player/chat?tab=team&round=${round.index}`
   }, { recipients })
 }
 
@@ -78,6 +81,26 @@ function createTeamChatRouter(getRound) {
     res.json({ success: true, data: teams.map(formatRoom) })
   }))
 
+  router.get('/unread', withRound(async (req, res, scope) => {
+    if (req.user.role === 'admin') return fail(res, 403, 'TEAM_CHAT_READ_ONLY', '管理员只能查看队内聊天')
+    const team = await findPlayerTeam(scope, req.user.userId)
+    const unread = team ? await getUnread(req, roomKey(team), messages(), chatScope(req, team)) : emptyUnread
+    res.json({ success: true, data: unread })
+  }))
+
+  router.put('/read', withRound(async (req, res, scope) => {
+    if (req.user.role === 'admin') return fail(res, 403, 'TEAM_CHAT_READ_ONLY', '管理员只能查看队内聊天')
+    const { teamId, messageId } = req.body || {}
+    if (typeof teamId !== 'string' || !teamId || typeof messageId !== 'string' || !/^[a-f\d]{24}$/i.test(messageId)) {
+      return fail(res, 400, 'INVALID_PARAMS', '聊天记录参数无效')
+    }
+    const team = await findPlayerTeam(scope, req.user.userId)
+    if (!team || team.id !== teamId) return fail(res, 403, 'TEAM_CHAT_FORBIDDEN', '你已不在该队伍')
+    const message = await messages().findOne({ ...chatScope(req, team), _id: new ObjectId(messageId) }, { projection: { _id: 1 } })
+    if (message) await markRead(req, roomKey(team), message._id)
+    res.json({ success: true, data: !!message })
+  }))
+
   router.get('/messages', withRound(async (req, res, scope) => {
     const { teamId, before } = req.query
     if ((teamId !== undefined && (typeof teamId !== 'string' || !teamId)) ||
@@ -97,7 +120,7 @@ function createTeamChatRouter(getRound) {
 
     if (!team) return res.json({ success: true, data: { room: null, messages: [], before: null } })
     // The stored team key keeps legacy or recycled public IDs from sharing a transcript.
-    const filter = { gameId: req.gameId, teamKey: team._id }
+    const filter = chatScope(req, team)
     if (before) filter._id = { $lt: new ObjectId(before) }
     const results = await messages().find(filter).sort({ _id: -1 }).limit(PAGE_SIZE + 1).toArray()
     const page = results.slice(0, PAGE_SIZE)

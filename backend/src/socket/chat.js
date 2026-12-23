@@ -4,7 +4,8 @@ const ChatConfig = require('../models/ChatConfig')
 const User = require('../models/User')
 const { authenticateSocket } = require('./session')
 const { recordAudit } = require('../services/accessAudit')
-const { publishNotice, reportNotificationError } = require('../services/notifications')
+const { notifyPublicChat } = require('../services/notifications')
+const { broadcastSfGame } = require('./sfGame')
 
 // 获取聊天室配置（默认开启）
 const getChatConfig = async () => {
@@ -76,11 +77,7 @@ const initChatSocket = (io) => {
         void recordAudit(socket.request, gameId, identity, {
           category: 'chat', operation: '发送消息', path: 'chat:send', method: 'SOCKET', status: 200
         })
-        void publishNotice(gameId, {
-          category: 'chat', title: '聊天室有新消息',
-          body: `${senderName}：${message.content.slice(0, 100)}`,
-          path: `/games/${gameId}/player/chat`
-        }, { senderId: userId }).catch(reportNotificationError)
+        notifyPublicChat(gameId, message)
 
         callback?.({ success: true, data: msgData })
       } catch (err) {
@@ -112,6 +109,7 @@ const initChatSocket = (io) => {
 
         await ChatMessage.deleteMany({ id: messageId })
         io.emit('chat:delete', { messageId })
+        broadcastSfGame(socket.user.gameId, { path: '/chat/messages', method: 'DELETE' })
         void recordAudit(socket.request, socket.user.gameId, identity, {
           category: 'chat', operation: '删除消息', path: 'chat:delete', method: 'SOCKET', status: 200
         })

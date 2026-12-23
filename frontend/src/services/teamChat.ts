@@ -11,9 +11,11 @@ export interface TeamChatMessage {
   senderName: string
   content: string
   createdAt: string
+  senderAvatar?: string | null
+  senderRole?: string
 }
 
-interface TeamChatPage {
+export interface TeamChatPage {
   room: TeamChatRoom | null
   messages: TeamChatMessage[]
   before: string | null

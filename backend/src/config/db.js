@@ -43,6 +43,7 @@ const COLLECTIONS = [
   'EliminationPk',   // PK 淘汰记录（3人PK）
   'ChatMessage',     // 聊天消息
   'TeamChatMessage', // 轮次队伍内的聊天消息
+  'ChatReadState',   // 选手在各个聊天室的已读进度
   'ChatConfig',      // 聊天室配置
   'GameNotification',
   'NotificationDevice',

@@ -5,9 +5,18 @@ const ChatMessage = require('../models/ChatMessage')
 const ChatConfig = require('../models/ChatConfig')
 const User = require('../models/User')
 const { logAction } = require('../utils/helpers')
+const { ObjectId } = require('mongoose').Types
+const { getCollection } = require('../config/db')
+const { getUnread, markRead } = require('../services/chatReadState')
+const { notifyPublicChat } = require('../services/notifications')
 
-// 简单的 ID 生成（纯数字字符串）
-const genId = () => Math.random().toString(36).substring(2, 10) + Date.now().toString(36)
+const messagesCollection = () => getCollection('ChatMessage')
+const TRANSCRIPT_PAGE_SIZE = 50
+
+function formatMessage(message) {
+  const { _id, ...data } = message.toObject ? message.toObject() : message
+  return { ...data, senderAvatar: data.senderAvatar ?? null, senderName: data.senderName || '未知用户' }
+}
 
 // 权限：登录即可（所有人都能发/查看聊天）
 const { auth, requireAdmin } = require('../middleware/auth')
@@ -67,11 +76,26 @@ router.put('/config', auth, requireAdmin, async (req, res) => {
 // 获取聊天记录（支持分页）
 router.get('/messages', auth, async (req, res) => {
   try {
-    const { page = 1, pageSize = 50, keyword } = req.query
+    const { page = 1, pageSize = 50, keyword, cursor } = req.query
 
     // 关闭发言不影响查看历史，只阻止发送
     const config = await ChatConfig.findOne({ id: 'default' })
     const disabled = config ? config.enabled === false : false
+
+    if (cursor !== undefined) {
+      if (typeof cursor !== 'string' || (cursor && !/^[a-f\d]{24}$/i.test(cursor))) {
+        return res.status(400).json({ success: false, error: '聊天记录参数无效', code: 'INVALID_PARAMS' })
+      }
+      const filter = cursor ? { _id: { $lt: new ObjectId(cursor) } } : {}
+      if (typeof keyword === 'string' && keyword.trim()) {
+        const pattern = new RegExp(keyword.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+        filter.$or = [{ content: pattern }, { senderName: pattern }]
+      }
+      const results = await messagesCollection().find(filter).sort({ _id: -1 }).limit(TRANSCRIPT_PAGE_SIZE + 1).toArray()
+      const list = results.slice(0, TRANSCRIPT_PAGE_SIZE)
+      const before = results.length > TRANSCRIPT_PAGE_SIZE ? list.at(-1)._id.toHexString() : null
+      return res.json({ success: true, data: { messages: list.reverse().map(formatMessage), before, disabled } })
+    }
 
     let messages = await ChatMessage.find()
 
@@ -95,14 +119,7 @@ router.get('/messages', auth, async (req, res) => {
     const start = (p - 1) * ps
     const paginated = messages.slice(start, start + ps)
 
-    const data = paginated.map(m => {
-      const o = m.toObject ? m.toObject() : m
-      delete o._id
-      // 确保字段存在且有有效值
-      o.senderAvatar = o.senderAvatar ?? null
-      o.senderName = o.senderName || '未知用户'
-      return o
-    })
+    const data = paginated.map(formatMessage)
 
     res.json({
       success: true,
@@ -118,6 +135,31 @@ router.get('/messages', auth, async (req, res) => {
   } catch (error) {
     console.error('Get chat messages error:', error)
     res.status(500).json({ success: false, error: '获取聊天记录失败', code: 'SERVER_ERROR' })
+  }
+})
+
+router.get('/messages/unread', auth, async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  try {
+    res.json({ success: true, data: await getUnread(req, 'public', messagesCollection()) })
+  } catch (error) {
+    console.error('Get chat unread error:', error.name)
+    res.status(500).json({ success: false, error: '获取未读数失败', code: 'SERVER_ERROR' })
+  }
+})
+
+router.put('/messages/read', auth, async (req, res) => {
+  try {
+    const { messageId } = req.body || {}
+    if (typeof messageId !== 'string' || !messageId) {
+      return res.status(400).json({ success: false, error: '缺少消息编号', code: 'INVALID_PARAMS' })
+    }
+    const message = await messagesCollection().findOne({ id: messageId }, { projection: { _id: 1 } })
+    if (message) await markRead(req, 'public', message._id)
+    res.json({ success: true, data: !!message })
+  } catch (error) {
+    console.error('Mark chat read error:', error.name)
+    res.status(500).json({ success: false, error: '更新已读状态失败', code: 'SERVER_ERROR' })
   }
 })
 
@@ -149,7 +191,7 @@ router.post('/messages', auth, async (req, res) => {
 
     const { content } = req.body
 
-    if (!content || !content.trim()) {
+    if (typeof content !== 'string' || !content.trim()) {
       return res.status(400).json({ success: false, error: '消息内容不能为空', code: 'MISSING_PARAMS' })
     }
 
@@ -172,16 +214,14 @@ router.post('/messages', auth, async (req, res) => {
 
     await message.save()
 
-    const o = message.toObject ? message.toObject() : message
-    delete o._id
-    o.senderAvatar = o.senderAvatar ?? null
-    o.senderName = o.senderName || '未知用户'
+    const o = formatMessage(message)
 
     // 通过 WebSocket 广播（如果 io 可用）
     const io = req.app.get('io')
     if (io) {
       io.emit('chat:message', o)
     }
+    notifyPublicChat(req.gameId, message)
 
     res.status(201).json({ success: true, data: o })
   } catch (error) {

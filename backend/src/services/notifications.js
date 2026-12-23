@@ -154,6 +154,14 @@ async function publishNotice(gameId, payload, audience = {}) {
   return notice
 }
 
+function notifyPublicChat(gameId, { senderId, senderName, content }) {
+  void publishNotice(gameId, {
+    category: 'chat', title: '全员聊天室有新消息',
+    body: `${senderName}：${content.slice(0, 100)}`,
+    path: `/games/${gameId}/player/chat`
+  }, { senderId }).catch(reportNotificationError)
+}
+
 function notifyStageChange(gameId, previous, next) {
   if (!previous || (previous.currentRound === next.currentRound && previous.currentStage === next.currentStage)) return
   const { getStageName } = require('../utils/helpers')
@@ -166,5 +174,5 @@ function notifyStageChange(gameId, previous, next) {
 
 module.exports = {
   notices, devices, getVapid, initNotificationIndexes, parseSubscription, isPushEndpoint,
-  parsePreferences, saveDevice, deviceFilter, sendToDevice, publishNotice, notifyStageChange, reportNotificationError
+  parsePreferences, saveDevice, deviceFilter, sendToDevice, publishNotice, notifyPublicChat, notifyStageChange, reportNotificationError
 }

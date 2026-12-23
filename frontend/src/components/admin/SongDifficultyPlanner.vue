@@ -148,10 +148,35 @@
           </p>
           <div v-if="forecast" class="rating-next">
             <p v-if="ratingAdvice" class="panel-note">{{ ratingAdvice }}</p>
-            <button type="button" class="text-action" @click="jumpTo(impactPanel)">查看哪些选手有缺口 ↓</button>
+            <div class="rating-links">
+              <button type="button" class="text-action" @click="jumpTo(playerRatingPanel)">查看逐选手评级概率 ↓</button>
+              <button type="button" class="text-action" @click="jumpTo(impactPanel)">查看哪些选手有缺口 ↓</button>
+            </div>
           </div>
         </section>
       </div>
+
+      <section ref="playerRatingPanel" class="analysis-panel action-section-anchor" tabindex="-1">
+        <header class="analysis-title">
+          <h2>逐选手评级概率</h2>
+          <p v-if="settings">《{{ selectedSong?.name || '试算新歌' }}》 · {{ roster.length }} 人 · 按当前试算参数计算。现行规则下 E 档概率为 0%。</p>
+          <p v-else>选择曲目或填写有效的试算参数后，即可查看每位选手的评级概率。</p>
+        </header>
+        <div v-if="settings" class="round-table-scroll decision-table" tabindex="0" role="region" aria-label="逐选手评级概率明细">
+          <table class="round-table">
+            <thead><tr>
+              <th scope="col">选手</th>
+              <th v-for="grade in ratingGrades" :key="grade" scope="col">{{ grade }}</th>
+              <th scope="col">E</th>
+            </tr></thead>
+            <tbody><tr v-for="person in impactRows" :key="person.id">
+              <th scope="row">{{ person.name }}</th>
+              <td v-for="grade in ratingGrades" :key="grade">{{ percent(person.rating[grade]) }}</td>
+              <td>0%</td>
+            </tr></tbody>
+          </table>
+        </div>
+      </section>
 
       <section v-if="suggestions.length" ref="suggestionPanel" class="analysis-panel action-section-anchor" tabindex="-1">
         <header class="analysis-title">
@@ -341,6 +366,7 @@ const distributionOpen = ref(false)
 const activeGap = ref<ThresholdGroup | null>(null)
 const strugglingOnly = ref(true)
 const trialPanel = ref<HTMLElement>()
+const playerRatingPanel = ref<HTMLElement>()
 const suggestionPanel = ref<HTMLElement>()
 const coveragePanel = ref<HTMLElement>()
 const impactPanel = ref<HTMLElement>()
@@ -670,6 +696,7 @@ onMounted(loadRoster)
 .comparison-note strong { color: var(--ink); }
 .rating-next { margin-top: 7px; }
 .rating-next p { margin: 0 0 4px; }
+.rating-links { display: flex; flex-wrap: wrap; gap: 6px; }
 .title-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; align-items: center; }
 .status-pill { padding: 3px 6px; background: var(--surface-muted); border-radius: 5px; font-size: .72rem; color: var(--ink-muted); }
 .status-pill.is-fit { color: var(--good); }
