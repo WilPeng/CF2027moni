@@ -1,36 +1,40 @@
 <template>
   <div class="player-layout work-shell" @keydown.esc="mobileMenuOpen = false">
     <a class="skip-content" href="#workspace-main">跳到主要内容</a>
-    <header class="player-header work-topbar">
-      <div class="work-topbar-start">
-        <button class="work-menu" type="button" aria-label="赛程与页面导航" aria-controls="workspace-nav" :aria-expanded="mobileMenuOpen" @click="mobileMenuOpen = !mobileMenuOpen">
-          <MenuIcon />
-        </button>
-        <router-link class="work-brand" :to="gamePrefix + '/player/home'">
-          <span class="work-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-          <strong>乘风2027</strong>
-        </router-link>
-        <span class="work-role">选手工作台</span>
-      </div>
-      <div class="work-topbar-actions">
-        <span class="work-live"><i aria-hidden="true"></i>{{ stageName }}</span>
-        <button class="work-icon-button" type="button" :aria-label="authStore.theme === 'dark' ? '切换浅色模式' : '切换深色模式'" @click="authStore.toggleTheme()">
-          <SunnyIcon v-if="authStore.theme === 'dark'" /><MoonIcon v-else />
-        </button>
-        <details class="work-account">
-          <summary aria-label="账号操作">
-            <span class="work-avatar" aria-hidden="true">{{ authStore.currentUser?.name?.slice(0, 1) }}</span>
-            <span class="work-user">{{ authStore.currentUser?.name }}</span>
-            <ChevronDownIcon aria-hidden="true" />
-          </summary>
-          <div class="work-account-menu">
-            <button type="button" @click="openSwitchModal">切换参赛身份</button>
-            <button class="logout-btn" type="button" @click="handleLogout">退出登录</button>
-          </div>
-        </details>
-        <NotificationCenter />
-      </div>
-    </header>
+    <div class="player-top">
+      <header class="player-header work-topbar">
+        <div class="work-topbar-start">
+          <button class="work-menu" type="button" aria-label="赛程与页面导航" aria-controls="workspace-nav" :aria-expanded="mobileMenuOpen" @click="mobileMenuOpen = !mobileMenuOpen">
+            <MenuIcon />
+          </button>
+          <router-link class="work-brand" :to="gamePrefix + '/player/home'">
+            <span class="work-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+            <strong>乘风2027</strong>
+          </router-link>
+          <span class="work-role">选手工作台</span>
+        </div>
+        <div class="work-topbar-actions">
+          <span class="work-live"><i aria-hidden="true"></i>{{ stageName }}</span>
+          <button class="work-icon-button" type="button" :aria-label="authStore.theme === 'dark' ? '切换浅色模式' : '切换深色模式'" @click="authStore.toggleTheme()">
+            <SunnyIcon v-if="authStore.theme === 'dark'" /><MoonIcon v-else />
+          </button>
+          <details class="work-account">
+            <summary aria-label="账号操作">
+              <span class="work-avatar" aria-hidden="true">{{ authStore.currentUser?.name?.slice(0, 1) }}</span>
+              <span class="work-user">{{ authStore.currentUser?.name }}</span>
+              <ChevronDownIcon aria-hidden="true" />
+            </summary>
+            <div class="work-account-menu">
+              <button type="button" @click="openSwitchModal">切换参赛身份</button>
+              <button class="logout-btn" type="button" @click="handleLogout">退出登录</button>
+            </div>
+          </details>
+          <PlayerChatLauncher />
+          <NotificationCenter />
+        </div>
+      </header>
+      <div id="player-notice-slot"></div>
+    </div>
 
     <div v-if="isEliminated" class="eliminated-banner">
       💔 你已被淘汰，无法参与组队 / 选歌 / 训练 / 抽取发挥值等环节
@@ -175,6 +179,7 @@
 
 <script setup lang="ts">
 import NotificationCenter from '../components/common/NotificationCenter.vue'
+import PlayerChatLauncher from '../components/player/PlayerChatLauncher.vue'
 import InitialAttributesPanel from '../components/player/InitialAttributesPanel.vue'
 import { CalendarIcon, ChevronDownIcon, MenuIcon, MoonIcon, SunnyIcon } from 'tdesign-icons-vue-next'
 import { navigationIcon } from './navigationIcons'
@@ -193,12 +198,14 @@ import type { GroupingMode } from '../services/api'
 import { playerStagePath } from '../router/playerStage'
 import { getOpeningStage } from '../services/openingStageService'
 import { useSfRefresh } from '../composables/useSfRefresh'
+import { providePlayerChat } from '../composables/usePlayerChat'
 
 const authStore = useAuthStore()
 const seasonStore = useSeasonStore()
 const realtime = useSfRealtimeStore()
 const route = useRoute()
 const router = useRouter()
+providePlayerChat()
 const mobileMenuOpen = ref(false)
 const openingStageVisible = ref(false)
 

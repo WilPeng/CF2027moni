@@ -109,7 +109,7 @@ const initChatSocket = (io) => {
 
         await ChatMessage.deleteMany({ id: messageId })
         io.emit('chat:delete', { messageId })
-        broadcastSfGame(socket.user.gameId, { path: '/chat/messages', method: 'DELETE' })
+        broadcastSfGame(socket.user.gameId, { path: `/chat/messages/${messageId}`, method: 'DELETE' })
         void recordAudit(socket.request, socket.user.gameId, identity, {
           category: 'chat', operation: '删除消息', path: 'chat:delete', method: 'SOCKET', status: 200
         })

@@ -2,7 +2,6 @@
   <div class="team-workspace work-view" data-layout="play">
     <RoundSections :model-value="section" :sections="sections" label="队伍工作区" @update:model-value="selectSection" />
     <router-view v-if="section === 'grouping'" />
-    <TeamChatPanel v-if="chatVisited" v-show="section === 'chat'" :key="workspaceKey" :round-id="roundId" />
     <template v-if="section === 'decisions'">
       <SongBallotPanel :key="workspaceKey + ':team'" :round-id="roundId" kind="team_show" in-chat />
       <SongBallotPanel :key="workspaceKey + ':x'" :round-id="roundId" kind="x_show" :preceding-kinds="['team_show']" />
@@ -13,10 +12,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import RoundSections from '../../components/common/RoundSections.vue'
-import TeamChatPanel from '../../components/common/TeamChatPanel.vue'
 import SongBallotPanel from '../../components/common/SongBallotPanel.vue'
 import ShowLineupPanel from '../../components/common/ShowLineupPanel.vue'
 import { useAuthStore } from '../../stores/authStore'
@@ -37,13 +35,21 @@ type Section = (typeof sections)[number]['key']
 const section = computed<Section>(() => {
   const { tab, section: oldSection } = route.query
   if (tab === 'chat' && (oldSection === 'decisions' || oldSection === 'lineup')) return oldSection
-  return tab === 'chat' || tab === 'decisions' || tab === 'lineup' ? tab : 'grouping'
+  return tab === 'decisions' || tab === 'lineup' ? tab : 'grouping'
 })
-const chatVisited = ref(false)
-watch(workspaceKey, () => { chatVisited.value = section.value === 'chat' })
-watch(section, value => { if (value === 'chat') chatVisited.value = true }, { immediate: true })
+const chatLocation = computed(() => ({ name: 'PlayerChat', query: { tab: 'team', round: round.value } }))
+
+watch(() => route.query, ({ tab, section }) => {
+  if (tab === 'chat' && section !== 'decisions' && section !== 'lineup' && route.params.round) {
+    void router.replace(chatLocation.value)
+  }
+}, { immediate: true })
 
 function selectSection(value: Section) {
+  if (value === 'chat') {
+    void router.push(chatLocation.value)
+    return
+  }
   const query = { ...route.query }
   delete query.section
   if (value === 'grouping') delete query.tab

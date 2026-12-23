@@ -46,9 +46,9 @@ export function providePlayerChat() {
     ...Object.keys(unread.value).filter(key => key.startsWith('team:')).map(key => Number(key.slice(5)))
   ])].sort((a, b) => b - a))
 
-  function unreadTarget(onlyNew = false): Target | undefined {
+  function unreadTarget(onlyNew = false, displayedKey?: string): Target | undefined {
     const candidates = Object.entries(unread.value).filter(([key, state]) =>
-      state.count > 0 && state.latestId && (!onlyNew || alerted.get(key) !== state.latestId))
+      key !== displayedKey && state.count > 0 && state.latestId && (!onlyNew || alerted.get(key) !== state.latestId))
     candidates.sort(([keyA, a], [keyB, b]) => Number(keyA === publicKey) - Number(keyB === publicKey) ||
       (b.latestAt ?? '').localeCompare(a.latestAt ?? ''))
     const key = candidates[0]?.[0]
@@ -73,13 +73,16 @@ export function providePlayerChat() {
   }
 
   function maybeOpen() {
-    if (popup.value || route.name === 'PlayerChat' || document.hidden || !document.hasFocus() || Date.now() < snoozedUntil.value) return
-    const target = unreadTarget(true)
+    if (popup.value || document.hidden || !document.hasFocus() || Date.now() < snoozedUntil.value) return
+    const displayedKey = route.name === 'PlayerChat'
+      ? targetKey({ tab: route.query.tab === 'team' ? 'team' : 'public', round: roundFromRoute.value || currentRound.value })
+      : undefined
+    const target = unreadTarget(true, displayedKey)
     if (target) open(target, true)
   }
 
   async function refresh() {
-    if (disposed || !identity.value || document.hidden) return
+    if (disposed || !identity.value) return
     if (running) { pending = true; return }
     running = true
     const requested = generation
@@ -106,9 +109,9 @@ export function providePlayerChat() {
   }
 
   function countFor(target: Target) { return unread.value[targetKey(target)]?.count ?? 0 }
-  function draftFor(target: Target, teamId?: string) {
-    const key = `${targetKey(target)}:${teamId ?? ''}`
-    return computed({ get: () => drafts.value[key] ?? '', set: value => { drafts.value[key] = value } })
+  function draftFor(target: Target, teamId: () => string) {
+    const key = () => `${targetKey(target)}:${teamId()}`
+    return computed({ get: () => drafts.value[key()] ?? '', set: value => { drafts.value[key()] = value } })
   }
 
   watch(identity, value => {
@@ -127,6 +130,11 @@ export function providePlayerChat() {
     if (requested) rounds.add(requested)
     void refresh()
   }, { immediate: true })
+  watch(() => popup.value?.round, round => {
+    if (!round || round === currentRound.value || rounds.has(round)) return
+    rounds.add(round)
+    void refresh()
+  })
   watch(() => realtime.connected, connected => { if (connected) void refresh() })
   watch(() => realtime.notification, notice => {
     if (!notice || (notice.category !== 'chat' && notice.category !== 'teamChat')) return
@@ -145,16 +153,17 @@ export function providePlayerChat() {
   }, { flush: 'post' })
 
   let timer: number | undefined
+  function refreshVisible() { if (!document.hidden) void refresh() }
   onMounted(() => {
-    timer = window.setInterval(refresh, 12_000)
-    window.addEventListener('focus', refresh)
-    document.addEventListener('visibilitychange', refresh)
+    timer = window.setInterval(refreshVisible, 12_000)
+    window.addEventListener('focus', refreshVisible)
+    document.addEventListener('visibilitychange', refreshVisible)
   })
   onScopeDispose(() => {
     disposed = true
     window.clearInterval(timer)
-    window.removeEventListener('focus', refresh)
-    document.removeEventListener('visibilitychange', refresh)
+    window.removeEventListener('focus', refreshVisible)
+    document.removeEventListener('visibilitychange', refreshVisible)
     if (document.title.endsWith(`) ${baseTitle}`)) document.title = baseTitle
   })
 

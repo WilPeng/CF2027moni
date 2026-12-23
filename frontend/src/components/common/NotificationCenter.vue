@@ -1,14 +1,13 @@
 <template>
   <button
     type="button" class="reminder-button"
-    :class="{ 'reminder-off': !subscription }"
-    :aria-label="subscription ? '消息提醒' : '开启消息提醒'"
-    :title="subscription ? '消息提醒' : '开启消息提醒'"
-    aria-haspopup="dialog" @click="open(subscription ? 'inbox' : 'settings')"
+    :aria-label="unread ? `消息提醒，${unread} 条未读` : '消息提醒'"
+    title="消息提醒"
+    aria-haspopup="dialog" @click="open('inbox')"
   >
     <NotificationIcon aria-hidden="true" />
-    <span>{{ subscription ? '消息提醒' : '开启提醒' }}</span>
-    <i v-if="unread" class="reminder-dot" aria-hidden="true"></i>
+    <span>提醒</span>
+    <i v-if="unread" class="reminder-count" aria-hidden="true">{{ unread }}</i>
   </button>
 
   <dialog ref="dialog" class="reminder-dialog" aria-labelledby="reminder-heading" @click.self="close">
@@ -67,7 +66,7 @@
         </div>
 
         <fieldset :disabled="busy">
-          <legend>接收哪些提醒</legend>
+          <legend>设备通知接收范围</legend>
           <label v-for="category in availableCategories" :key="category.key">
             <span>{{ category.label }}</span>
             <input type="checkbox" :checked="preferences[category.key]" @change="setPreference(category.key, $event)">
@@ -110,6 +109,16 @@
     </section>
   </dialog>
 
+  <Teleport v-if="!auth.isAdmin && latestUnread" to="#player-notice-slot">
+    <aside class="reminder-banner" aria-label="未读赛程与管理员提醒" aria-live="polite">
+      <NotificationIcon aria-hidden="true" />
+      <router-link :to="noticePath(latestUnread)" @click="readNotice(latestUnread.id)">
+        <strong>{{ latestUnread.title }}</strong><span>{{ latestUnread.body }}</span>
+      </router-link>
+      <button type="button" @click="open('inbox')">全部提醒<span v-if="unread > 1"> {{ unread }}</span></button>
+    </aside>
+  </Teleport>
+
   <aside v-if="toast" class="reminder-toast" aria-live="polite">
     <router-link :to="noticePath(toast)" @click="dismissToast">
       <strong>{{ toast.title }}</strong><span>{{ toast.body }}</span>
@@ -147,15 +156,19 @@ const feedback = ref('')
 const inboxError = ref('')
 const loadingInbox = ref(false)
 const lastRead = ref('')
+const readIds = ref<string[]>([])
 const draft = ref({ title: '', body: '', destination: 'home' as 'home' | 'chat' })
 const identity = computed(() => auth.currentUser ? `${auth.currentGameId}:${auth.currentUser.id}` : '')
 const storageKey = computed(() => `shengfeng:reminders:${identity.value}`)
-const unread = computed(() => entries.value.filter(entry => entry.createdAt > lastRead.value).length)
+const unreadEntries = computed(() => entries.value.filter(entry => entry.createdAt > lastRead.value && !readIds.value.includes(entry.id)))
+const unread = computed(() => unreadEntries.value.length)
+const latestUnread = computed(() => unreadEntries.value[0])
 const availableCategories = computed(() => reminderCategories.filter(item => !auth.isAdmin || item.key === 'chat'))
 const audio = new Audio('/notification.wav')
 audio.volume = 0.6
 audio.preload = 'auto'
 let toastTimer: ReturnType<typeof setTimeout> | undefined
+let inboxTimer: number | undefined
 let alive = true
 
 const agent = navigator.userAgent
@@ -183,6 +196,11 @@ function saveRead() {
   if (!entries.value[0]) return
   lastRead.value = entries.value[0].createdAt
   localStorage.setItem(`${storageKey.value}:read`, lastRead.value)
+}
+
+function readNotice(id: string) {
+  readIds.value = [id, ...readIds.value.filter(value => value !== id)].slice(0, 60)
+  localStorage.setItem(`${storageKey.value}:read-ids`, JSON.stringify(readIds.value))
 }
 
 function selectTab(next: typeof tab.value) {
@@ -376,7 +394,9 @@ function publish() {
 
 function refreshVisible() {
   if (document.visibilityState !== 'visible') return
-  void refreshDevice()
+  if ((dialog.value?.open && tab.value === 'settings') || localStorage.getItem(`${storageKey.value}:enabled`) === 'yes') {
+    void refreshDevice()
+  }
   void loadInbox()
 }
 
@@ -388,7 +408,7 @@ watch(() => realtime.notification, notice => {
     document.visibilityState !== 'visible' || !document.hasFocus() ||
     (chat && noticePath(notice) === route.fullPath)) return
   if (preferences.value.sound) playSound()
-  if (!subscription.value) {
+  if (auth.isAdmin && !subscription.value) {
     dismissToast()
     toast.value = notice
     toastTimer = setTimeout(dismissToast, 7000)
@@ -408,8 +428,11 @@ watch(identity, () => {
   dismissToast()
   if (!identity.value) { close(); return }
   lastRead.value = localStorage.getItem(`${storageKey.value}:read`) ?? ''
+  readIds.value = []
   preferences.value = { ...defaultPreferences }
   try {
+    const stored: unknown = JSON.parse(localStorage.getItem(`${storageKey.value}:read-ids`) || '[]')
+    if (Array.isArray(stored)) readIds.value = stored.filter(id => typeof id === 'string').slice(0, 60)
     Object.assign(preferences.value, JSON.parse(localStorage.getItem(storageKey.value) || '{}'))
   } catch { /* use the defaults */ }
   refreshVisible()
@@ -418,16 +441,20 @@ watch(identity, () => {
 onMounted(() => {
   refreshVisible()
   const guideKey = 'shengfeng:reminder-guide-v1'
-  if (identity.value && !localStorage.getItem(guideKey)) {
+  if (auth.isAdmin && identity.value && !localStorage.getItem(guideKey)) {
     localStorage.setItem(guideKey, 'seen')
     open('settings')
   }
   window.addEventListener('focus', refreshVisible)
   document.addEventListener('visibilitychange', refreshVisible)
+  inboxTimer = window.setInterval(() => {
+    if (!document.hidden) void loadInbox()
+  }, 30_000)
 })
 
 onUnmounted(() => {
   alive = false
+  window.clearInterval(inboxTimer)
   dismissToast()
   audio.pause()
   window.removeEventListener('focus', refreshVisible)
@@ -457,9 +484,20 @@ onUnmounted(() => {
   cursor: pointer;
 }
 .reminder-button .t-icon { flex: none; font-size: 19px; }
-.reminder-button.reminder-off { color: #141414; background: var(--color-honey); }
 .reminder-button:hover, .reminder-button:focus-visible { color: #141414; background: var(--color-electric-blue); }
-.reminder-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger, #ca3b53); }
+.reminder-count { position: absolute; top: -6px; right: -6px; min-width: 17px; padding: 0 3px; border: 1px solid #000; border-radius: 12px; background: var(--color-honey); color: #141414; font: inherit; font-size: .68rem; }
+.reminder-banner {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  padding: 5px var(--space); border-bottom: 2px solid #000; background: var(--color-honey); color: #211533;
+}
+.reminder-banner > .t-icon { font-size: 19px; }
+.reminder-banner a { display: flex; align-items: baseline; gap: 6px 12px; min-width: 0; text-decoration: none; }
+.reminder-banner a strong, .reminder-banner a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reminder-banner a strong { flex-shrink: 0; max-width: 65%; }
+.reminder-banner a span { font-size: .8rem; font-weight: 500; }
+.reminder-banner a:hover strong { text-decoration: underline; }
+.reminder-banner button { min-height: 34px; padding: 3px 7px; border: 1px solid #000; white-space: nowrap; background: #fffaf0; color: #211533; font-size: .75rem; }
+.reminder-banner button:hover { background: var(--color-electric-blue); }
 .reminder-dialog {
   width: min(475px, calc(100vw - 24px));
   max-height: calc(100dvh - 24px);
@@ -542,6 +580,9 @@ onUnmounted(() => {
 }
 .reminder-toast a { display: grid; gap: 4px; min-width: 0; flex: 1; text-decoration: none; color: inherit; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
-  .reminder-button { padding-inline: 7px; }
+  .reminder-button { width: 44px; padding-inline: 4px; }
+  .reminder-button > span { display: none; }
+  .reminder-banner a { display: grid; gap: 0; }
+  .reminder-banner a strong { max-width: 100%; }
 }
 </style>

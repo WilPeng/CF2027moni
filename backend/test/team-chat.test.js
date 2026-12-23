@@ -30,9 +30,9 @@ test('team chat checks current membership and lets administrators read each team
   server = await start(0)
   const base = `http://127.0.0.1:${server.server.address().port}/api/${gameId}`
 
-  async function request(path, { token, body, status = 200 } = {}) {
+  async function request(path, { token, body, method = body === undefined ? 'GET' : 'POST', status = 200 } = {}) {
     const response = await fetch(base + path, {
-      method: body === undefined ? 'GET' : 'POST',
+      method,
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {})
@@ -97,6 +97,17 @@ test('team chat checks current membership and lets administrators read each team
   assert.deepEqual((await request(secondRound, { token: tokens.alice })).data.messages, [])
   assert.deepEqual((await request('/chat/messages', { token: admin })).data.list, [])
 
+  const teamUnread = '/teams/chat/unread?roundId=round-1'
+  const teamRead = '/teams/chat/read?roundId=round-1'
+  assert.equal((await request(teamUnread, { token: tokens.alice })).data.count, 0)
+  assert.equal((await request(teamUnread, { token: tokens.bob })).data.latestId, sent.data.id)
+  assert.equal((await request(teamUnread, { token: tokens.carol })).data.count, 0)
+  await request(teamRead, { token: tokens.carol, method: 'PUT', body: { teamId: 'red', messageId: sent.data.id }, status: 403 })
+  assert.equal((await request(teamRead, { token: tokens.carol, method: 'PUT', body: { teamId: 'blue', messageId: sent.data.id } })).data, false)
+  await request(teamRead, { token: tokens.bob, method: 'PUT', body: { teamId: 'red', messageId: sent.data.id } })
+  const bobAgain = (await request('/auth/login', { body: { code: logins.find(player => player.id === 'bob').loginCode } })).token
+  assert.equal((await request(teamUnread, { token: bobAgain })).data.count, 0)
+
   for (let i = 2; i <= 51; i++) {
     await request(thread, { token: tokens.bob, body: { teamId: 'red', content: `消息 ${i}` }, status: 201 })
   }
@@ -111,12 +122,32 @@ test('team chat checks current membership and lets administrators read each team
   })
   assert.deepEqual((await request(thread + '&teamId=blue', { token: admin })).data.messages, [])
 
+  const publicMessage = (await request('/chat/messages', {
+    token: tokens.bob, body: { content: '全员消息 [1]' }, status: 201
+  })).data
+  const publicUnread = '/chat/messages/unread'
+  const publicRead = '/chat/messages/read'
+  assert.equal((await request(publicUnread, { token: tokens.alice })).data.latestId, publicMessage.id)
+  assert.equal((await request(publicUnread, { token: tokens.bob })).data.count, 0)
+  assert.deepEqual((await request('/chat/messages?cursor=&keyword=%5B1%5D', { token: tokens.alice })).data.messages, [publicMessage])
+  await request(publicRead, { token: tokens.alice, method: 'PUT', body: { messageId: publicMessage.id } })
+  assert.equal((await request(publicUnread, { token: tokens.alice })).data.count, 0)
+  assert.equal((await request(teamUnread, { token: tokens.alice })).data.count, 50)
+
+  const prior = latest.messages[0]
+  const newest = latest.messages.at(-1)
+  const readTeam = messageId => request(teamRead, { token: tokens.alice, method: 'PUT', body: { teamId: 'red', messageId } })
+  await Promise.all([readTeam(newest.id), readTeam(prior.id)])
+  assert.equal((await request(teamUnread, { token: tokens.alice })).data.count, 0)
+
   await members.deleteOne({ playerId: 'alice', roundId: 'performance-one' })
   await members.insertOne({ playerId: 'alice', teamId: 'blue', roundId: 'round-1' })
   assert.equal((await request(thread, { token: tokens.alice })).data.room.id, 'blue')
   await request(olderPath, { token: tokens.alice, status: 403 })
+  await request(teamRead, { token: tokens.alice, method: 'PUT', body: { teamId: 'red', messageId: newest.id }, status: 403 })
   await request(thread, { token: tokens.alice, body: { teamId: 'red', content: '换队后的消息' }, status: 403 })
 
   await request('/season/reset', { token: admin, body: {} })
   assert.equal(await getCollection('TeamChatMessage').countDocuments({}), 0)
+  assert.equal(await getCollection('ChatReadState').countDocuments({}), 0)
 })
