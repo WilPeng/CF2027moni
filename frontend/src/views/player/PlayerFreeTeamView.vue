@@ -31,7 +31,7 @@
         <div class="own-team-status">
           <p v-if="myMembership?.awaitingCaptainApproval" class="team-label pending" role="status">待队长确认 · 公演骰子暂不可投掷</p>
           <p v-if="myTeam.locked" class="team-label" role="status">{{ myTeam.lockedByCaptain ? '队长已锁队' : '管理员已锁队' }}</p>
-          <p v-if="selectionLocked" class="team-label" role="status">已掷骰 · 个人队伍与曲目已锁定</p>
+          <p v-if="selectionLocked" class="team-label" role="status">已掷骰 · 无法自行换队或换歌</p>
         </div>
 
         <section v-if="pendingMembers.length" class="roster-section pending-section" aria-labelledby="pending-heading">
@@ -58,9 +58,11 @@
               <span class="member-avatar"><UserAvatar :name="memberName(member)" :avatar="member.player?.avatar ?? undefined" /></span>
               <strong class="member-name">{{ memberName(member) }}<small v-if="member.playerId === myId"> · 你</small></strong>
               <span v-if="member.playerId === myTeam.captainId" class="team-label">{{ myTeam.presetCaptainId ? '指定队长' : '队长' }}</span>
-              <span v-else-if="isCaptain && member.ratingRolled" class="member-note">已掷骰</span>
-              <t-button v-else-if="canManage && !myTeam.locked" size="small" variant="text" theme="danger"
-                :disabled="busy" :aria-label="`移出 ${memberName(member)}`" @click="confirmRemoval(member)">移出</t-button>
+              <div v-else-if="isCaptain && (member.ratingRolled || (canManage && !myTeam.locked))" class="roster-actions">
+                <span v-if="member.ratingRolled" class="member-note">已掷骰</span>
+                <t-button v-if="canManage && !myTeam.locked" size="small" variant="text" theme="danger"
+                  :disabled="busy" :aria-label="`移出 ${memberName(member)}`" @click="confirmRemoval(member)">移出</t-button>
+              </div>
             </li>
           </ul>
         </section>
@@ -225,16 +227,17 @@ function manage(operation: FreeTeamOperation) {
   const team = myTeam.value
   if (!canManage.value || !team) return
   void run(async round => {
-    await manageFreeTeam(round, team.id, operation)
+    const result = await manageFreeTeam(round, team.id, operation)
+    if (result?.ratingReset) return '已移出队员，并清除原公演骰子结果'
     return { approve: '已确认入队', kick: '已移出队员', lock: '队伍已锁定', unlock: '队伍已解锁' }[operation.action]
   })
 }
 
-function confirmAction(header: string, body: string, onConfirm: () => void) {
+function confirmAction(header: string, body: string, onConfirm: () => void, confirmBtn = '确认') {
   const round = roundId.value
   const teamId = myTeamId.value
   const dialog = DialogPlugin.confirm({
-    header, body, theme: 'warning',
+    header, body, confirmBtn, theme: 'warning',
     onConfirm: () => {
       dialog.destroy()
       if (round === roundId.value && teamId === myTeamId.value) onConfirm()
@@ -244,8 +247,10 @@ function confirmAction(header: string, body: string, onConfirm: () => void) {
 }
 
 function confirmRemoval(member: FreeTeamMember) {
-  confirmAction(`移出 ${memberName(member)}`, '移出后，该选手会腾出一个席位，可以重新选择队伍。',
-    () => manage({ action: 'kick', playerId: member.playerId }))
+  const body = member.ratingRolled
+    ? '移出后，原曲目的公演骰子结果会被清除。该选手需要按新队伍的曲目重新掷骰。'
+    : '该选手可以重新选择队伍。若已有公演骰子结果，移出时会一并清除。'
+  confirmAction(`移出 ${memberName(member)}`, body, () => manage({ action: 'kick', playerId: member.playerId }), '确认移出')
 }
 
 function confirmLock() {
@@ -312,7 +317,7 @@ watch(roundId, () => {
 .member-avatar { display: inline-grid; place-items: center; overflow: hidden; width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--surface-muted); }
 .member-name { overflow-wrap: anywhere; font-size: .94rem; }
 .member-name small, .member-note { color: var(--ink-muted); font-weight: 500; font-size: .8rem; }
-.roster-actions, .own-team-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.roster-actions, .own-team-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .own-team-actions { padding-top: 10px; border-top: 1px solid var(--line); }
 .directory-header, .directory-tools, .directory-card header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; }
 .directory-header { margin-bottom: 14px; }
@@ -333,7 +338,7 @@ watch(roundId, () => {
 @media (max-width: 520px) {
   .directory-tools { width: 100%; }
   .directory-search { flex: 1 1 185px; }
-  .roster-row:has(.roster-actions) { grid-template-columns: auto minmax(0, 1fr); }
-  .roster-actions { grid-column: 2; justify-content: flex-start; }
+  .pending-section .roster-row:has(.roster-actions) { grid-template-columns: auto minmax(0, 1fr); }
+  .pending-section .roster-actions { grid-column: 2; justify-content: flex-start; }
 }
 </style>

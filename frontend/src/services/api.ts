@@ -1335,8 +1335,8 @@ export async function leaveFreeTeam(roundId: string | number): Promise<any> {
   return doRequest<any>('/teams/free/leave', { method: 'POST', body: JSON.stringify({ roundId }) })
 }
 
-export async function manageFreeTeam(roundId: string, teamId: string, operation: FreeTeamOperation): Promise<void> {
-  await doRequest('/teams/free/manage', { method: 'POST', body: JSON.stringify({ roundId, teamId, ...operation }) })
+export async function manageFreeTeam(roundId: string, teamId: string, operation: FreeTeamOperation) {
+  return doRequest<{ ratingReset: boolean }>('/teams/free/manage', { method: 'POST', body: JSON.stringify({ roundId, teamId, ...operation }) })
 }
 
 // 自由组建：管理员预分配「每首歌 → 第几个团」

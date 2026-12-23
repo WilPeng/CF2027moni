@@ -185,7 +185,7 @@
               <span class="rr-badge" :class="'r-' + ratingInfo.rating">{{ ratingInfo.rating }}</span>
               <span>{{ ratingText(ratingInfo.rating) }} · 掷出点数 {{ ratingInfo.roll ?? '—' }}</span>
             </div>
-            <div class="rating-info-line">本轮队伍和歌曲已锁定。</div>
+            <div class="rating-info-line">掷骰后无法自行换队或换歌。</div>
           </template>
           <template v-else-if="!rolling && !settling">
             <div v-if="ratingInfo.awaitingCaptainApproval" class="rating-warn" role="status">入队待队长确认。确认后即可投掷公演骰子。</div>
@@ -201,7 +201,7 @@
                 <div class="face-row"><span class="fr-name">C 翻车</span><span class="fr-range">{{ faceRangeText('c') }}</span></div>
                 <div class="face-row"><span class="fr-name">D 超级翻车</span><span class="fr-range">{{ faceRangeText('d') }}</span></div>
               </div>
-              <div class="rating-info-line">掷骰后，本轮队伍和歌曲将锁定。</div>
+              <div class="rating-info-line">掷骰后无法自行换队或换歌。</div>
               <t-button theme="primary" size="large" @click="handleRollRating">🎲 点击投掷公演骰子</t-button>
             </template>
           </template>

@@ -293,10 +293,15 @@ test('only the current free-team captain can remove members and manage their ros
   assert.equal((await manage('kick', captain, { playerId: 'member' })).json.code, 'TEAM_LOCKED')
   assert.equal((await manage('unlock')).status, 200)
 
-  data.PerformanceValue.push({ roundId, playerId: 'member', rating: 'A' })
-  assert.equal((await manage('kick', captain, { playerId: 'member' })).json.code, 'PERFORMANCE_SELECTION_LOCKED')
-  data.PerformanceValue.splice(0, 1, { roundId, playerId: 'player', rating: 'A' })
-  assert.equal((await manage('kick', captain, { playerId: 'member' })).status, 200)
+  data.PerformanceValue.push(
+    { roundId, playerId: 'member', rating: 'A' },
+    { roundId, playerId: 'player', rating: 'B' },
+    { roundId: 'round-2', playerId: 'member', rating: 'S' }
+  )
+  const removed = await manage('kick', captain, { playerId: 'member' })
+  assert.equal(removed.status, 200)
+  assert.equal(removed.json.data.ratingReset, true)
+  assert.deepEqual(data.PerformanceValue.map(value => value.rating), [undefined, 'B', 'S'])
   assert.deepEqual((await currentTeam()).members.map(entry => entry.playerId), ['player'])
   assert.deepEqual(data.RoundTeamMember.filter(entry => entry.playerId === 'member').map(entry => entry.id), ['other-round'])
   assert.equal((await post('free/join', member, { roundId, teamId: 'a' })).status, 200)
@@ -321,7 +326,7 @@ test('only the current free-team captain can remove members and manage their ros
   assert.equal((await manage('lock')).json.code, 'TEAM_NOT_RELEASED')
 })
 
-test('free team presets support mixed songs and gate performance rolls on captain approval', async t => {
+test('free teams support mixed songs, captain approval, and a fresh roll after removal', async t => {
   resetFixtures()
   const roundId = 'free-mixed-preset'
   data.Season.push({ id: 'season', currentRound: 1, currentStage: 'concurrent' })
@@ -330,8 +335,8 @@ test('free team presets support mixed songs and gate performance rolls on captai
     { id: 'member', name: '待确认队员', role: 'player', loginCode: 'fixture-member' },
     { id: 'second', name: '自行组队的队长', role: 'player', loginCode: 'fixture-second' }
   )
-  for (const songId of ['fixed', 'later']) {
-    data.Song.push({ id: songId, name: songId })
+  for (const [songId, difficulty] of [['fixed', 4], ['later', 8]]) {
+    data.Song.push({ id: songId, name: songId, difficulty })
     data.RoundSong.push({ id: 'round-' + songId, roundId, songId, songType: 'team_show', assignedTeamId: null })
   }
   data.TrainingStatus.push({ id: 'trained-member', roundId, playerId: 'member', finished: true })
@@ -340,7 +345,7 @@ test('free team presets support mixed songs and gate performance rolls on captai
     .map(code => login(request, code)))
   const write = (path, token, body, method = 'POST') => request(path, { method, token, body: { roundId, ...body } })
   const setup = freeTeamOptions => write('/teams/setup', admin, {
-    groupingMode: 'free', teamCount: 2, teamSizes: [2, 1], freeTeamOptions
+    groupingMode: 'free', teamCount: 2, teamSizes: [2, 2], freeTeamOptions
   }, 'PUT')
   const options = [{ captainId: 'player', songId: 'fixed' }, { captainId: null, songId: null }]
   const configured = await setup(options)
@@ -355,18 +360,33 @@ test('free team presets support mixed songs and gate performance rolls on captai
   const manage = (action, playerId) => write('/teams/free/manage', captain, { teamId: firstTeam.id, action, playerId })
   const join = () => write('/teams/free/join', member, { teamId: firstTeam.id })
   const roll = () => write('/performance/roll-rating', member, {})
+  const readRating = async () => (await request(`/performance/my-rating-info?roundId=${roundId}`, { token: member })).json.data
   assert.equal((await join()).json.data.awaitingCaptainApproval, true)
   assert.equal((await roll()).json.code, 'TEAM_APPROVAL_REQUIRED')
-  assert.equal((await request(`/performance/my-rating-info?roundId=${roundId}`, { token: member }))
-    .json.data.awaitingCaptainApproval, true)
+  assert.equal((await readRating()).awaitingCaptainApproval, true)
   assert.equal((await write('/performance/roll-rating-admin', admin, { playerId: 'member' })).json.code, 'TEAM_APPROVAL_REQUIRED')
   assert.equal((await write('/performance/roll-rating-admin/batch', admin, {})).json.data.generatedCount, 1)
   assert.equal(data.PerformanceValue.some(value => value.playerId === 'member'), false)
   assert.equal((await manage('kick', 'member')).status, 200)
   assert.equal((await join()).status, 200)
   assert.equal((await manage('approve', 'member')).status, 200)
-  assert.equal((await roll()).status, 200)
-  assert.equal((await manage('kick', 'member')).json.code, 'PERFORMANCE_SELECTION_LOCKED')
+  const firstRoll = await roll()
+  assert.equal(firstRoll.status, 200)
+  assert.equal(firstRoll.json.data.songName, 'fixed')
+  const draw = data.PerformanceValue.find(value => value.playerId === 'member')
+  draw.performanceValue = 83
+  assert.equal((await manage('kick', 'member')).json.data.ratingReset, true)
+  assert.equal((await roll()).json.code, 'NO_TEAM')
+  const removedRating = await readRating()
+  assert.equal(removedRating.hasTeam, false)
+  assert.equal(removedRating.finished, true)
+  assert.equal(removedRating.rating, null)
+  assert.equal(removedRating.roll, null)
+  assert.equal(draw.teamId, null)
+  assert.equal(draw.performanceValue, 83)
+  for (const field of ['ratingFaces', 'ratingDifficulty', 'ratingSnapshot', 'ratingMainAttr', 'rolledAt']) {
+    assert.equal(Object.hasOwn(draw, field), false, field)
+  }
 
   assert.equal((await write('/teams/free/join', second, { teamId: secondTeam.id })).json.data.awaitingCaptainApproval, false)
   const ballot = '/performance/show-format/song-ballot'
@@ -377,6 +397,21 @@ test('free team presets support mixed songs and gate performance rolls on captai
   assert.equal(closed.json.data.ballot.status, 'settled', closed.json.data.ballot.error)
   assert.equal(data.TeamSong.find(row => row.teamId === firstTeam.id).songId, 'fixed')
   assert.equal(data.TeamSong.find(row => row.teamId === secondTeam.id).songId, 'later')
+  assert.equal((await write('/teams/free/join', member, { teamId: secondTeam.id })).json.data.awaitingCaptainApproval, true)
+  assert.equal((await roll()).json.code, 'TEAM_APPROVAL_REQUIRED')
+  const manageSecond = action => write('/teams/free/manage', second, { teamId: secondTeam.id, action, playerId: 'member' })
+  assert.equal((await manageSecond('approve')).status, 200)
+  const nextRoll = await roll()
+  assert.equal(nextRoll.status, 200, nextRoll.json.error)
+  assert.equal(nextRoll.json.data.alreadyRolled, undefined)
+  assert.equal(nextRoll.json.data.songName, 'later')
+  assert.equal(nextRoll.json.data.difficulty, 8)
+  assert.equal(data.PerformanceValue.find(value => value.playerId === 'member').teamId, secondTeam.id)
+  assert.equal(data.PerformanceValue.find(value => value.playerId === 'member').performanceValue, 83)
+
+  data.TeamPerformance.push({ roundId, teamId: secondTeam.id })
+  assert.equal((await manageSecond('kick')).json.code, 'ALREADY_SETTLED')
+  assert.equal((await readRating()).rating, nextRoll.json.data.rating)
 })
 
 test('free teams can form and lock before songs are imported, then choose a song by ballot', async t => {

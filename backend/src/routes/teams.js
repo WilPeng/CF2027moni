@@ -4,7 +4,7 @@ const { generateId, logAction, maskPlayer, getCurrentSeason, ACTION_TYPES } = re
 const { getCollection } = require('../config/db')
 const { planTeamSetup } = require('../services/teamSetupService')
 const { loadPreviousTeamRoster, planRosterImport } = require('../services/previousTeamRoster')
-const { roundIds, replaceRoundData } = require('../services/performanceMutation')
+const { roundIds, replaceRoundData, teamShowSettled, clearPerformanceRating } = require('../services/performanceMutation')
 const { RATING_TEXTS } = require('../services/playerPerformanceScoring')
 const { needsFreeTeamApproval } = require('../services/freeTeamMembership')
 const { loadTeamSongs, planFreeTeamSetup, saveFreeTeamSetup } = require('../services/freeTeamSetup')
@@ -865,6 +865,7 @@ router.post('/free/manage', auth, async (req, res) => {
     }
     if (!(await assertActivePlayer(req, res))) return
 
+    let ratingReset = false
     if (action === 'kick' || action === 'approve') {
       if (playerId === actorId) {
         return res.status(400).json({ success: false, error: '队长可以通过退出队伍离队', code: 'CANNOT_KICK_CAPTAIN' })
@@ -879,10 +880,15 @@ router.post('/free/manage', auth, async (req, res) => {
       if (action === 'approve') {
         if (!(await assertPlayerNotEliminated(playerId, res))) return
         if (pending) await getCollection('RoundTeamMember').updateOne({ id: member.id }, { $unset: { awaitingCaptainApproval: '' } })
-      } else if (await hasRolledPerformanceRating(round, playerId)) {
-        return res.status(409).json({ success: false, error: '该选手已投掷公演骰子，无法移出队伍', code: 'PERFORMANCE_SELECTION_LOCKED' })
       } else {
-        await RoundTeamMember.deleteMany(membership)
+        if (await teamShowSettled(round)) {
+          return res.status(409).json({ success: false, error: '本轮团秀已结算，无法移出队员', code: 'ALREADY_SETTLED' })
+        }
+        ratingReset = await hasRolledPerformanceRating(round, playerId)
+        await replaceRoundData(round, ['PerformanceValue', 'RoundTeamMember'], async playerScope => {
+          await clearPerformanceRating(playerScope, { detachTeam: true })
+          await RoundTeamMember.deleteMany(membership)
+        }, { playerId })
       }
     } else {
       if (team.locked && !team.lockedByCaptain) {
@@ -896,7 +902,7 @@ router.post('/free/manage', auth, async (req, res) => {
       }
     }
 
-    res.json({ success: true })
+    res.json({ success: true, data: { ratingReset } })
   } catch (error) {
     console.error('Free team management failed:', error)
     res.status(500).json({ success: false, error: '管理队伍失败', code: 'SERVER_ERROR' })

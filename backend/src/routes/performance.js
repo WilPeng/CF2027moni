@@ -12,7 +12,7 @@ const User = require('../models/User')
 const TeamPerformance = require('../models/TeamPerformance')
 const PlayerPerformance = require('../models/PlayerPerformance')
 const { getCollection } = require('../config/db')
-const { roundIds, findShowFormat, canEditShowTeamRatingRules, showTeamRatingRules, lockShowRulesForStage, withRoundMutation, replaceRoundData } = require('../services/performanceMutation')
+const { roundIds, findShowFormat, canEditShowTeamRatingRules, showTeamRatingRules, lockShowRulesForStage, withRoundMutation, replaceRoundData, teamShowSettled, clearPerformanceRating } = require('../services/performanceMutation')
 const { settledShows, hiddenTeamRatingPlayers, visibleFormatResults } = require('../services/performanceFormatReveal')
 const { loadRehearsalFilms } = require('../services/rehearsalFilm')
 const { listRehearsalFilmLibrary } = require('../services/rehearsalFilmLibrary')
@@ -106,11 +106,6 @@ async function createPerformanceValue({ roundId, roundIndex, playerId, teamId, v
 
 function buildRoundFilter(round) {
   return { roundId: { $in: round ? roundIds(round) : [] } }
-}
-
-async function teamShowSettled(round) {
-  return Boolean(await TeamPerformance.findOne(buildRoundFilter(round))) ||
-    settledShows(await findShowFormat(round)).some(show => show.kind === 'team_show')
 }
 
 async function resultsReleased(round) {
@@ -1970,6 +1965,7 @@ async function savePlayerRating(round, user, teamId, song, existingValue) {
     id: generateId(), roundId: round.id, roundIndex: round.index,
     playerId: user.id, teamId, performanceValue: null, generatedAt: new Date().toISOString()
   })
+  pv.teamId = teamId
   pv.rating = result.rating
   pv.ratingRoll = result.roll
   pv.ratingFaces = result.faces
@@ -2196,12 +2192,7 @@ router.post('/reset-rating', auth, requireAdmin, async (req, res) => {
 
       const filter = buildRoundFilter(round)
       if (playerId !== undefined) filter.playerId = playerId
-      await getCollection('PerformanceValue').updateMany(filter, {
-        $unset: {
-          rating: '', ratingRoll: '', ratingFaces: '', ratingDifficulty: '',
-          ratingMainAttr: '', ratingSnapshot: '', rolledAt: ''
-        }
-      })
+      await clearPerformanceRating(filter)
       return res.json({ success: true })
     })
   } catch (error) {

@@ -1,4 +1,5 @@
 const { getCollection } = require('../config/db')
+const { settledShows } = require('./performanceFormatReveal')
 
 const inFlight = new Map()
 
@@ -8,6 +9,21 @@ function roundIds(round) {
 
 function findShowFormat(round, options) {
   return getCollection('RoundShowFormat').findOne({ _id: round.id }, options)
+}
+
+async function teamShowSettled(round) {
+  return Boolean(await getCollection('TeamPerformance').findOne({ roundId: { $in: roundIds(round) } })) ||
+    settledShows(await findShowFormat(round)).some(show => show.kind === 'team_show')
+}
+
+function clearPerformanceRating(filter, { detachTeam = false } = {}) {
+  return getCollection('PerformanceValue').updateMany(filter, {
+    $unset: {
+      rating: '', ratingRoll: '', ratingFaces: '', ratingDifficulty: '',
+      ratingMainAttr: '', ratingSnapshot: '', rolledAt: ''
+    },
+    ...(detachTeam && { $set: { teamId: null } })
+  })
 }
 
 function canEditShowRules(format, season, roundIndex) {
@@ -73,8 +89,8 @@ async function withRoundMutation(round, operation) {
 }
 
 // Keep existing data recoverable on Mongo deployments without transactions.
-async function replaceRoundData(round, collectionNames, operation) {
-  const query = { roundId: { $in: roundIds(round) } }
+async function replaceRoundData(round, collectionNames, operation, filter = {}) {
+  const query = { ...filter, roundId: { $in: roundIds(round) } }
   const snapshots = await Promise.all(collectionNames.map(async name => {
     const collection = getCollection(name)
     return { collection, documents: await collection.find(query).toArray() }
@@ -96,5 +112,5 @@ async function replaceRoundData(round, collectionNames, operation) {
 
 module.exports = {
   roundIds, findShowFormat, canEditShowRules, canEditShowTeamRatingRules, showTeamRatingRules,
-  lockShowRulesForStage, withRoundMutation, replaceRoundData
+  lockShowRulesForStage, withRoundMutation, replaceRoundData, teamShowSettled, clearPerformanceRating
 }
