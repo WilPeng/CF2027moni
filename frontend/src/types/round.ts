@@ -15,6 +15,7 @@ export interface RoundTeam {
   index?: number
   captainId?: string | null
   captainName?: string | null
+  presetCaptainId?: string | null
   maxMembers: number
   locked: boolean
   members?: RoundTeamMember[]

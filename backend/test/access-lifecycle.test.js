@@ -101,6 +101,16 @@ config.getCollection = name => ({
       for (const key of Object.keys(update.$unset || {})) delete row[key]
     }
     return { matchedCount: rows.length }
+  },
+  async bulkWrite(operations) {
+    for (const operation of operations) {
+      if (operation.updateOne) {
+        const { filter, update, upsert } = operation.updateOne
+        await this.updateOne(filter, update, { upsert })
+      } else {
+        await this.deleteMany(operation.deleteMany.filter)
+      }
+    }
   }
 })
 config.runBatch = callback => callback({})
@@ -269,10 +279,12 @@ test('only the current free-team captain can remove members and manage their ros
   assert.equal((await post('free/join', captain, { roundId, teamId: 'a' })).status, 200)
   assert.equal((await post('free/join', member, { roundId, teamId: 'a' })).status, 200)
   assert.equal((await currentTeam()).captainId, 'player')
+  assert.equal((await currentTeam()).members.find(entry => entry.playerId === 'member').awaitingCaptainApproval, true)
   assert.equal((await manage('lock', member)).json.code, 'NOT_CAPTAIN')
   assert.equal((await manage('kick', outsider, { playerId: 'member' })).json.code, 'NOT_CAPTAIN')
   assert.equal((await manage('kick', captain, { playerId: 'player' })).json.code, 'CANNOT_KICK_CAPTAIN')
   assert.equal((await manage('kick', captain, { playerId: 'outsider' })).json.code, 'MEMBER_NOT_FOUND')
+  assert.equal((await manage('approve', captain, { playerId: 'member' })).status, 200)
 
   assert.equal((await manage('lock')).status, 200)
   assert.equal((await currentTeam()).lockedByCaptain, true)
@@ -283,13 +295,14 @@ test('only the current free-team captain can remove members and manage their ros
 
   data.PerformanceValue.push({ roundId, playerId: 'member', rating: 'A' })
   assert.equal((await manage('kick', captain, { playerId: 'member' })).json.code, 'PERFORMANCE_SELECTION_LOCKED')
-  data.PerformanceValue.length = 0
+  data.PerformanceValue.splice(0, 1, { roundId, playerId: 'player', rating: 'A' })
   assert.equal((await manage('kick', captain, { playerId: 'member' })).status, 200)
   assert.deepEqual((await currentTeam()).members.map(entry => entry.playerId), ['player'])
   assert.deepEqual(data.RoundTeamMember.filter(entry => entry.playerId === 'member').map(entry => entry.id), ['other-round'])
   assert.equal((await post('free/join', member, { roundId, teamId: 'a' })).status, 200)
 
   assert.equal((await manage('lock')).status, 200)
+  assert.equal((await manage('kick', captain, { playerId: 'member' })).status, 200)
   assert.equal((await post('a/lock', admin, {})).status, 200)
   assert.equal((await currentTeam()).lockedByCaptain, false)
   assert.equal((await manage('unlock')).json.code, 'TEAM_LOCKED')
@@ -306,6 +319,64 @@ test('only the current free-team captain can remove members and manage their ros
   assert.equal((await currentTeam()).lockedByCaptain, false)
   round.groupingMode = 'captain'
   assert.equal((await manage('lock')).json.code, 'TEAM_NOT_RELEASED')
+})
+
+test('free team presets support mixed songs and gate performance rolls on captain approval', async t => {
+  resetFixtures()
+  const roundId = 'free-mixed-preset'
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'concurrent' })
+  data.Round.push({ id: roundId, seasonId: 'season', index: 1, groupingMode: 'free', teamReleased: true, songReleased: true })
+  data.User.push(
+    { id: 'member', name: '待确认队员', role: 'player', loginCode: 'fixture-member' },
+    { id: 'second', name: '自行组队的队长', role: 'player', loginCode: 'fixture-second' }
+  )
+  for (const songId of ['fixed', 'later']) {
+    data.Song.push({ id: songId, name: songId })
+    data.RoundSong.push({ id: 'round-' + songId, roundId, songId, songType: 'team_show', assignedTeamId: null })
+  }
+  data.TrainingStatus.push({ id: 'trained-member', roundId, playerId: 'member', finished: true })
+  const request = launch(t)
+  const [admin, captain, member, second] = await Promise.all(['fixture-admin', 'fixture-player', 'fixture-member', 'fixture-second']
+    .map(code => login(request, code)))
+  const write = (path, token, body, method = 'POST') => request(path, { method, token, body: { roundId, ...body } })
+  const setup = freeTeamOptions => write('/teams/setup', admin, {
+    groupingMode: 'free', teamCount: 2, teamSizes: [2, 1], freeTeamOptions
+  }, 'PUT')
+  const options = [{ captainId: 'player', songId: 'fixed' }, { captainId: null, songId: null }]
+  const configured = await setup(options)
+  assert.equal(configured.status, 200, configured.json.error)
+  assert.equal((await setup(options)).status, 200)
+  assert.equal(data.RoundTeamMember.length, 1)
+  const [firstTeam, secondTeam] = configured.json.data
+  assert.equal(firstTeam.presetCaptainId, 'player')
+  assert.equal((await write('/teams/free/leave', captain, {})).json.code, 'PRESET_CAPTAIN')
+  assert.equal((await setup([options[0], { captainId: 'player', songId: null }])).status, 409)
+
+  const manage = (action, playerId) => write('/teams/free/manage', captain, { teamId: firstTeam.id, action, playerId })
+  const join = () => write('/teams/free/join', member, { teamId: firstTeam.id })
+  const roll = () => write('/performance/roll-rating', member, {})
+  assert.equal((await join()).json.data.awaitingCaptainApproval, true)
+  assert.equal((await roll()).json.code, 'TEAM_APPROVAL_REQUIRED')
+  assert.equal((await request(`/performance/my-rating-info?roundId=${roundId}`, { token: member }))
+    .json.data.awaitingCaptainApproval, true)
+  assert.equal((await write('/performance/roll-rating-admin', admin, { playerId: 'member' })).json.code, 'TEAM_APPROVAL_REQUIRED')
+  assert.equal((await write('/performance/roll-rating-admin/batch', admin, {})).json.data.generatedCount, 1)
+  assert.equal(data.PerformanceValue.some(value => value.playerId === 'member'), false)
+  assert.equal((await manage('kick', 'member')).status, 200)
+  assert.equal((await join()).status, 200)
+  assert.equal((await manage('approve', 'member')).status, 200)
+  assert.equal((await roll()).status, 200)
+  assert.equal((await manage('kick', 'member')).json.code, 'PERFORMANCE_SELECTION_LOCKED')
+
+  assert.equal((await write('/teams/free/join', second, { teamId: secondTeam.id })).json.data.awaitingCaptainApproval, false)
+  const ballot = '/performance/show-format/song-ballot'
+  const opened = await write(ballot + '/open', admin, { kinds: ['team_show'], deadline: new Date(Date.now() + 60_000).toISOString() })
+  assert.equal(opened.status, 200, opened.json.error)
+  assert.deepEqual(opened.json.data.ballot.pools[0].stages.map(stage => stage.songId), ['later'])
+  const closed = await write(ballot + '/close', admin, {})
+  assert.equal(closed.json.data.ballot.status, 'settled', closed.json.data.ballot.error)
+  assert.equal(data.TeamSong.find(row => row.teamId === firstTeam.id).songId, 'fixed')
+  assert.equal(data.TeamSong.find(row => row.teamId === secondTeam.id).songId, 'later')
 })
 
 test('free teams can form and lock before songs are imported, then choose a song by ballot', async t => {
@@ -3502,6 +3573,122 @@ test('all-player song challenges show team progress, open preferences after a sc
   assert.deepEqual(stopped.json.data.ballot.draft.preferenceProgress, overview.preferenceProgress)
   assert.deepEqual(stopped.json.data.ballot.results.map(({ teamId, stageId }) => [teamId, stageId]),
     [['a', 'song-a'], ['b', 'song-b'], ['c', 'song-c']])
+})
+
+test('all-player reflex and memory challenges combine the fastest time with the team average', () => {
+  const { draftOrder } = require('../src/services/songDraft')
+  for (const [game, fast, slow, rival] of [['reflex', 200, 400, 275], ['memory', 10, 30, 18]]) {
+    const attempts = [
+      { teamId: 'a', value: fast }, { teamId: 'a', value: slow },
+      { teamId: 'b', value: rival }, { teamId: 'c', value: null }
+    ]
+    const ballot = { teamIds: ['b', 'c', 'a'], seed: 'test', draft: { game, attempts, participation: 'all' } }
+    const bestAndAverage = (fast + (fast + slow) / 2) / 2
+    assert.deepEqual(draftOrder(ballot), [
+      { teamId: 'a', value: bestAndAverage }, { teamId: 'b', value: rival }, { teamId: 'c', value: null }
+    ], game)
+  }
+})
+
+test('timed song games accept valid boards, rank faster teams first, and record abandoned attempts at the limit', async t => {
+  resetFixtures()
+  const { randomUUID } = require('node:crypto')
+  const roundId = 'timed-song-draft'
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'concurrent' })
+  data.Round.push({ id: roundId, seasonId: 'season', index: 1, teamCount: 3 })
+  for (const [teamId, captainId] of [['a', 'player'], ['b', 'b'], ['c', 'c']]) {
+    if (captainId !== 'player') data.User.push({ id: captainId, name: captainId, loginCode: captainId, role: 'player' })
+    data.RoundTeam.push({ id: teamId, name: teamId, captainId, roundId })
+    data.RoundTeamMember.push({ roundId, teamId, playerId: captainId })
+    const songId = 'song-' + teamId
+    data.Song.push({ id: songId, name: songId })
+    data.RoundSong.push({ id: songId, roundId, songId, assignedTeamId: null })
+  }
+  data.User.push({ id: 'second', name: 'second', loginCode: 'second', role: 'player' })
+  data.RoundTeamMember.push({ roundId, teamId: 'a', playerId: 'second' })
+  data.RoundShowFormat.push({ _id: roundId, roundId, revision: 1, shows: [
+    { kind: 'team_show', enabled: true, entries: [] },
+    { kind: 'x_show', enabled: true, stageCount: 3,
+      entries: data.RoundSong.map(({ id, songId }) => ({ id, songId, playerIds: [] })),
+      lineupStrategy: { type: 'team', selection: 'open', stagesPerTeam: 1, playersPerStage: 1 } }
+  ] })
+  const request = launch(t)
+  const [admin, captain, second, b, c] = await Promise.all(
+    ['fixture-admin', 'fixture-player', 'second', 'b', 'c'].map(code => login(request, code))
+  )
+  const path = '/performance/show-format/song-ballot'
+  const post = (action, token, body) => request(path + '/' + action, { token, method: 'POST', body: { roundId, ...body } })
+  const get = async token => (await request(path + '?roundId=' + roundId, { token })).json.data.ballot.draft
+  const setup = { mode: 'challenge', participation: 'all', preferenceMinutes: 5,
+    deadline: new Date(Date.now() + 180_000).toISOString() }
+  const open = async (game, kind) => {
+    const response = await post('open', admin, { ...setup, game, kinds: [kind] })
+    assert.equal(response.status, 200, response.json.error)
+    return response.json.data.ballot.sessionId
+  }
+  const start = async (token, sessionId, attemptId = randomUUID()) => {
+    const response = await post('draft-start', token, { sessionId, attemptId })
+    assert.equal(response.status, 200, response.json.error)
+    return response.json.data.ballot.draft.timedAttempt
+  }
+  const score = (token, sessionId, attemptId, moves) => post('draft-score', token, { sessionId, attemptId, moves })
+  const recordFor = sessionId => data.RoundSongBallot.find(ballot => ballot.sessionId === sessionId)
+  function setElapsed(sessionId, attemptId, elapsed) {
+    recordFor(sessionId).draft.attempts.find(attempt => attempt.id === attemptId).startedAt = Date.now() - elapsed
+  }
+
+  for (const [game, solution] of [
+    ['odd_tile', boards => {
+      assert.equal(boards.length, 12)
+      assert.ok(boards.every(board => board.length === 16 && new Set(board).size === 2))
+      return boards.map(board => board.findIndex(symbol => symbol % 2 === 1))
+    }],
+    ['pattern_echo', boards => {
+      assert.deepEqual(boards.map(board => new Set(board).size), [3, 4, 5, 6, 7])
+      assert.ok(boards.flat().every(cell => cell >= 0 && cell < 9))
+      return boards.flat()
+    }]
+  ]) {
+    const sessionId = await open(game, 'x_show')
+    const { id, boards } = await start(captain, sessionId)
+    setElapsed(sessionId, id, 11_000)
+    assert.equal((await score(captain, sessionId, id, solution(boards))).status, 200)
+    assert.equal((await post('cancel', admin, { sessionId })).status, 200)
+  }
+
+  const sessionId = await open('number_grid', 'team_show')
+  const first = await start(captain, sessionId)
+  const abandoned = await start(second, sessionId)
+  const rival = await start(b, sessionId)
+  const late = await start(c, sessionId)
+  const orderedMoves = ([board]) => board.map((_, index) => board.indexOf(index + 1))
+  assert.deepEqual([...first.boards[0]].sort((a, b) => a - b), Array.from({ length: 25 }, (_, index) => index + 1))
+  assert.deepEqual((await start(captain, sessionId, first.id)).boards, first.boards)
+  assert.equal((await get(admin)).timedAttempt, undefined)
+  assert.equal((await score(captain, sessionId, first.id, orderedMoves(first.boards).reverse())).status, 400)
+  assert.equal((await get(captain)).ownAttempt.value, null)
+  setElapsed(sessionId, first.id, 6000)
+  setElapsed(sessionId, rival.id, 50_000)
+  const firstScore = await score(captain, sessionId, first.id, orderedMoves(first.boards))
+  const rivalScore = await score(b, sessionId, rival.id, orderedMoves(rival.boards))
+  assert.equal(firstScore.status, 200, firstScore.json.error)
+  assert.equal(rivalScore.status, 200, rivalScore.json.error)
+  const fast = firstScore.json.data.ballot.draft.ownAttempt.value
+  const slow = rivalScore.json.data.ballot.draft.ownAttempt.value
+  assert.ok(fast >= 6000 && fast < slow && slow < 120_000)
+
+  setElapsed(sessionId, abandoned.id, 121_000)
+  const closedTab = await get(second)
+  assert.equal(closedTab.ownAttempt.value, 120_000)
+  assert.equal(closedTab.timedAttempt, undefined)
+  assert.equal(closedTab.canEditPreference, true)
+  assert.equal(closedTab.ownProgress.value, ((fast + 120_000) / 2 + fast) / 2)
+  setElapsed(sessionId, late.id, 121_000)
+  assert.equal((await score(c, sessionId, late.id, orderedMoves(late.boards))).json.data.ballot.draft.ownAttempt.value, 120_000)
+  const revealed = await post('close', admin, { sessionId })
+  assert.equal(revealed.status, 200, revealed.json.error)
+  assert.deepEqual(revealed.json.data.ballot.draft.order.map(({ teamId, value }) => [teamId, value]),
+    [['a', closedTab.ownProgress.value], ['b', slow], ['c', 120_000]])
 })
 
 test('separate show ballots isolate concurrent attempts, deadlines, settlement and withdrawal', async t => {

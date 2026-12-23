@@ -20,6 +20,7 @@ const { readStagePhotoCast } = require('../services/stagePhotoRoster')
 const { getStageImage } = require('../services/teamStagePhotos')
 const { calcTeamRating, DEFAULT_TEAM_RATING_RULES, normalizeTeamRatingRules } = require('../services/teamRating')
 const { RATING_TEXTS, computeRatingFaces, rollPlayerRating, calcPlayerScore } = require('../services/playerPerformanceScoring')
+const { needsFreeTeamApproval, freeTeamApprovalRequired } = require('../services/freeTeamMembership')
 const { approvalProbability, DEFAULT_VOTE_TUNING, SHOW_JUDGE_COUNT, seededRandom } = require('../services/showAudienceScoring')
 const { createPerformanceFormatRouter, restartShowFormat, previewTeamShowVotes } = require('./performanceFormat')
 const { generateAudienceVoteForRound, clearAudienceVote, randomChineseName, randomGender, randomAge, randomOccupation, teamMatrixVisible } = require('../services/audienceVoteService')
@@ -2003,6 +2004,7 @@ router.post('/roll-rating', auth, async (req, res) => {
 
       const tm = await RoundTeamMember.findOne({ playerId: uid, roundId: roundFilter })
       if (!tm) return res.status(400).json({ success: false, error: '你本轮尚未分组，无法进行公演评级', code: 'NO_TEAM' })
+      if (needsFreeTeamApproval(round, tm)) return res.status(409).json(freeTeamApprovalRequired)
       const ts = await TeamSong.findOne({ teamId: tm.teamId, roundId: roundFilter })
       if (!ts) return res.status(400).json({ success: false, error: '你的队伍尚未选择歌曲', code: 'NO_SONG' })
       const song = await Song.findOne({ id: ts.songId })
@@ -2083,6 +2085,7 @@ router.get('/my-rating-info', auth, async (req, res) => {
         finishedAt: st ? st.finishedAt : null,
         hasTeam: !!tm,
         hasSong: !!ts,
+        awaitingCaptainApproval: needsFreeTeamApproval(round, tm),
         song: song ? {
           id: song.id, name: song.name, difficulty: song.difficulty || 3, risk: song.risk ?? 10,
           mainAttribute: song.mainAttribute || 'vocal', baseVocal: song.baseVocal ?? 30, baseDance: song.baseDance ?? 30
@@ -2221,7 +2224,8 @@ router.post('/roll-rating-admin/batch', auth, requireAdmin, async (req, res) => 
       const [members, teamSongs, values] = await Promise.all([
         RoundTeamMember.find(filter), TeamSong.find(filter), PerformanceValue.find(filter)
       ])
-      const memberByPlayer = new Map(members.map(member => [member.playerId, member]))
+      const memberByPlayer = new Map(members.filter(member => !needsFreeTeamApproval(round, member))
+        .map(member => [member.playerId, member]))
       const songIdByTeam = new Map(teamSongs.map(assignment => [assignment.teamId, assignment.songId]))
       const valueByPlayer = new Map()
       for (const value of values) {
@@ -2262,6 +2266,7 @@ router.post('/roll-rating-admin', auth, requireAdmin, async (req, res) => {
       if (!user) return res.status(404).json({ success: false, error: '用户不存在', code: 'NOT_FOUND' })
       const tm = await RoundTeamMember.findOne({ playerId, roundId: roundFilter })
       if (!tm) return res.status(400).json({ success: false, error: '该选手本轮尚未分组', code: 'NO_TEAM' })
+      if (needsFreeTeamApproval(round, tm)) return res.status(409).json(freeTeamApprovalRequired)
       const ts = await TeamSong.findOne({ teamId: tm.teamId, roundId: roundFilter })
       if (!ts) return res.status(400).json({ success: false, error: '该队伍尚未选择歌曲', code: 'NO_SONG' })
       const song = await Song.findOne({ id: ts.songId })

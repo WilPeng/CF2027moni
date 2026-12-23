@@ -10,7 +10,7 @@
         <div>
           <h3>{{ headline }}</h3>
           <p v-if="draft.turn">{{ currentPool ? poolName(currentPool) + ' · ' : '' }}第 {{ draft.turn.lap }} 轮 · 第 {{ draft.turn.index + 1 }} / {{ draft.totalTurns }} 席</p>
-          <p v-else-if="manual && !draft.revealed">{{ gameRules?.rule }} · {{ allPlayers ? '每人每场一次正式机会' : '每队每场一次正式机会' }}</p>
+          <p v-else-if="manual && !draft.revealed">{{ gameRules?.rule }}。{{ timedGame ? '用时越短，排位越前。' : '' }}{{ allPlayers ? '每人每场一次正式机会' : '每队每场一次正式机会' }}</p>
           <p v-else-if="!draft.revealed">所有队伍等概率排位，揭晓后按签位轮流选曲。</p>
         </div>
         <div v-if="ballot.status === 'open' && timed && !ballot.closedEarlyAt" class="draft-countdown">
@@ -103,12 +103,15 @@
             <small>{{ memberResult(player) }}</small>
           </li>
         </ul>
-        <p class="draft-rule">队伍成绩 =（已提交成绩的平均值 + 最高值）÷ 2。<template v-if="challenge.ownProgress.value != null"> 当前队伍成绩 {{ formatValue(challenge.ownProgress.value) }}。</template></p>
+        <p class="draft-rule">队伍成绩 =（已提交成绩的平均值 + 本队最佳成绩）÷ 2。数值越高越好的游戏取最高值，数值越低越好的游戏取最低值。<template v-if="challenge.ownProgress.value != null"> 当前队伍成绩 {{ formatValue(challenge.ownProgress.value) }}。</template></p>
       </template>
       <p v-if="challenge.ownRepresentative && challenge.ownAttempt?.value == null">本队出场代表为 {{ challenge.ownRepresentative.playerName }}。</p>
       <p v-if="challenge.ownAttempt?.value != null" class="submission-result">
         <strong>{{ formatValue(challenge.ownAttempt.value) }}</strong><span>{{ allPlayers ? '你的成绩已提交' : challenge.ownAttempt.playerName + '已为本队提交' }}</span>
       </p>
+      <SongDraftTimedGame v-else-if="canPlay && (expanded || challenge.resumeAttemptId) && timedGame && ballot.sessionId"
+        :key="challenge.kind" :game="timedGame" :round-id="roundId" :session-id="ballot.sessionId"
+        :kind="challenge.kind" :resume="challenge.timedAttempt" @refresh="emit('refresh')" />
       <PlayerPerformanceDrawView v-else-if="canPlay && (expanded || challenge.resumeAttemptId) && gameAdapter" :key="challenge.kind" :stage-game="gameAdapter" />
       <template v-else-if="challenge.canStart && !expired">
         <p v-if="!allPlayers && !challenge.ownRepresentative">队内商量好代表后，由代表开始挑战并提交成绩。</p>
@@ -237,13 +240,14 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
-import { draftGames, saveDraftScore, startDraftGame } from '../../services/songBallotService'
+import { createDraftAttemptId, draftGames, formatDraftValue, isTimedDraftGame, saveDraftScore, startDraftGame } from '../../services/songBallotService'
 import type { BallotChoice, BallotKind, BallotPool, BallotStage, SongBallot, SongDraft, StageClaim } from '../../services/songBallotService'
 import { showLabels } from '../../types/showFormat'
 import type { ShowStageGameAdapter } from '../../types/showStageExperience'
 import type { Attrs } from '../../utils/songRating'
 import { useAuthStore } from '../../stores/authStore'
 import BallotSongCards from './BallotSongCards.vue'
+import SongDraftTimedGame from './SongDraftTimedGame.vue'
 
 const PlayerPerformanceDrawView = defineAsyncComponent(() => import('../../views/player/PlayerPerformanceDrawView.vue'))
 const props = defineProps<{
@@ -276,6 +280,10 @@ watch([() => challenge.value.kind, () => challenge.value.resumeAttemptId], ([kin
   }
 })
 const gameRules = computed(() => challenge.value.game && draftGames[challenge.value.game])
+const timedGame = computed(() => {
+  const { game } = challenge.value
+  return isTimedDraftGame(game) ? game : undefined
+})
 const manual = computed(() => props.ballot.mode === 'challenge')
 const allPlayers = computed(() => props.draft.participation === 'all')
 const preferencePhase = computed(() => !!props.draft.preferenceMinutes && props.draft.revealed)
@@ -379,14 +387,13 @@ const gameAdapter = computed<ShowStageGameAdapter | undefined>(() => {
   const { game, kind, resumeAttemptId } = challenge.value
   const { sessionId } = props.ballot
   const { roundId } = props
-  if (!game || !sessionId) return
+  if (!game || isTimedDraftGame(game) || !sessionId) return
   return {
     purpose: 'song-draft',
     mode: game,
     load: async () => ({ mode: game, open: canPlay.value, value: null, score: null }),
     start: async () => {
-      const attemptId = resumeAttemptId ?? attemptIds.get(kind) ??
-        Array.from(window.crypto.getRandomValues(new Uint8Array(18)), byte => byte.toString(16).padStart(2, '0')).join('')
+      const attemptId = resumeAttemptId ?? attemptIds.get(kind) ?? createDraftAttemptId()
       attemptIds.set(kind, attemptId)
       await startDraftGame(roundId, sessionId, attemptId, kind)
       emit('refresh')
@@ -404,7 +411,7 @@ const gameAdapter = computed<ShowStageGameAdapter | undefined>(() => {
 })
 
 function formatValue(value: number) {
-  return `${value.toLocaleString('zh-CN')} ${gameRules.value?.unit ?? ''}`
+  return formatDraftValue(value, challenge.value.game)
 }
 function memberResult({ value, started }: { value: number | null; started: boolean }) {
   if (value != null) return formatValue(value)

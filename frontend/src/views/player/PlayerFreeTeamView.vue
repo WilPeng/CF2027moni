@@ -1,166 +1,181 @@
 <template>
   <div class="free-team-page work-view" data-layout="play" data-view="PlayerFreeTeamView">
-    <div class="page-header">
-      <h1>自由组队</h1>
-      <p>第{{ currentRound }}公演 · 自选队伍，首位加入者自动成为队长</p>
-      <p v-if="!songOptions.length">可以先入队，曲目在选歌环节确定。</p>
-    </div>
+    <header class="free-header">
+      <div>
+        <p class="round-label">第 {{ currentRound }} 公演</p>
+        <h1>自由组队</h1>
+      </div>
+      <p>空队的首位成员成为队长。加入已有队长的队伍后，须经队长确认才能投掷公演骰子。</p>
+    </header>
 
-    <div v-if="myTeam" class="my-team-banner">
-      <span>你已加入：<strong>{{ myTeam.name }}</strong></span>
-      <t-popconfirm v-if="canManageMyTeam && !myTeam.locked" content="锁定后，队伍将暂停加入、退出和移除成员。"
-        @confirm="handleManagement({ action: 'lock' })">
-        <t-button size="small" variant="outline" :disabled="busy">锁定队伍</t-button>
-      </t-popconfirm>
-      <t-button v-else-if="canManageMyTeam && myTeam.lockedByCaptain" size="small" variant="outline" :disabled="busy"
-        @click="handleManagement({ action: 'unlock' })">解锁队伍</t-button>
-    </div>
-    <p v-if="selectionLocked" role="status">本轮已投掷公演骰子，队伍和歌曲已锁定。</p>
-    <p v-else-if="myTeam?.locked" role="status">你的队伍已锁定。{{ myTeam.lockedByCaptain ? '队长或管理员' : '管理员' }}解锁后才能退出。</p>
+    <p v-if="loadError" class="team-notice" role="alert">
+      {{ loadError }} <t-button size="small" variant="text" @click="load">重试</t-button>
+    </p>
+    <t-loading v-else-if="loading && !teams.length" text="正在读取队伍…" />
 
-    <div class="round-list-control"><t-input v-model="teamSearch" class="round-search" clearable :placeholder="searchLabel" :aria-label="searchLabel" /><t-checkbox v-model="availableOnly">只看有空位</t-checkbox></div>
-    <!-- 已有曲目的队伍可按歌曲查找 -->
-    <div v-if="songOptions.length > 0" class="song-section">
-      <div class="section-title">已分配曲目的队伍</div>
-      <div class="teams-grid">
-        <div
-          v-for="opt in visibleSongOptions"
-          :key="opt.songId"
-          class="team-card song-card"
-          :class="{ mine: opt.teamId === myTeamId, full: opt.teamId && opt.memberCount >= opt.maxMembers }"
-        >
-          <div class="tc-head">
-            <div class="sc-song-info">
-              <span class="sc-song">{{ opt.songName }}</span>
-              <span class="sc-style">{{ opt.style }}</span>
-            </div>
-            <span class="tc-count">{{ opt.memberCount }}/{{ opt.maxMembers }}</span>
+    <section v-if="myTeam" class="my-team" aria-labelledby="own-team-heading">
+      <header class="own-team-header">
+        <div>
+          <p>我的队伍 <span v-if="isCaptain" class="team-label">队长</span></p>
+          <h2 id="own-team-heading">{{ myTeam.name }}</h2>
+          <span class="own-song">{{ songByTeam.get(myTeam.id)?.songName || '曲目待定' }}</span>
+        </div>
+        <div class="own-capacity">
+          <strong>{{ myTeam.memberCount }}<small> / {{ myTeam.maxMembers }}</small></strong>
+          <span>已占席位</span>
+          <progress :value="myTeam.memberCount" :max="myTeam.maxMembers" aria-label="已占席位" />
+        </div>
+      </header>
+
+      <div class="own-team-body">
+        <div class="own-team-status">
+          <p v-if="myMembership?.awaitingCaptainApproval" class="team-label pending" role="status">待队长确认 · 公演骰子暂不可投掷</p>
+          <p v-if="myTeam.locked" class="team-label" role="status">{{ myTeam.lockedByCaptain ? '队长已锁队' : '管理员已锁队' }}</p>
+          <p v-if="selectionLocked" class="team-label" role="status">已掷骰 · 个人队伍与曲目已锁定</p>
+        </div>
+
+        <section v-if="pendingMembers.length" class="roster-section pending-section" aria-labelledby="pending-heading">
+          <header class="roster-heading">
+            <h3 id="pending-heading">待确认 <span>{{ pendingMembers.length }}</span></h3>
+            <p v-if="isCaptain">确认后，队员即可按公演规则掷骰。</p>
+          </header>
+          <ul class="roster">
+            <li v-for="member in pendingMembers" :key="member.playerId" class="roster-row">
+              <span class="member-avatar"><UserAvatar :name="memberName(member)" :avatar="member.player?.avatar ?? undefined" /></span>
+              <strong class="member-name">{{ memberName(member) }}<small v-if="member.playerId === myId"> · 你</small></strong>
+              <div v-if="canManage && (!myTeam.locked || myTeam.lockedByCaptain)" class="roster-actions">
+                <t-button size="small" variant="outline" theme="primary" :disabled="busy" @click="manage({ action: 'approve', playerId: member.playerId })">确认入队</t-button>
+                <t-button size="small" variant="text" theme="danger" :disabled="busy" @click="confirmRemoval(member)">移出</t-button>
+              </div>
+            </li>
+          </ul>
+        </section>
+
+        <section class="roster-section" aria-labelledby="members-heading">
+          <header class="roster-heading"><h3 id="members-heading">正式成员 <span>{{ confirmedMembers.length }}</span></h3></header>
+          <ul class="roster">
+            <li v-for="member in confirmedMembers" :key="member.playerId" class="roster-row">
+              <span class="member-avatar"><UserAvatar :name="memberName(member)" :avatar="member.player?.avatar ?? undefined" /></span>
+              <strong class="member-name">{{ memberName(member) }}<small v-if="member.playerId === myId"> · 你</small></strong>
+              <span v-if="member.playerId === myTeam.captainId" class="team-label">{{ myTeam.presetCaptainId ? '指定队长' : '队长' }}</span>
+              <span v-else-if="isCaptain && member.ratingRolled" class="member-note">已掷骰</span>
+              <t-button v-else-if="canManage && !myTeam.locked" size="small" variant="text" theme="danger"
+                :disabled="busy" :aria-label="`移出 ${memberName(member)}`" @click="confirmRemoval(member)">移出</t-button>
+            </li>
+          </ul>
+        </section>
+
+        <footer v-if="showTeamActions" class="own-team-actions">
+          <t-button v-if="canManage && myTeam.lockedByCaptain" size="small" variant="outline" :disabled="busy"
+            @click="manage({ action: 'unlock' })">解锁队伍</t-button>
+          <t-button v-else-if="canManage && !myTeam.locked" size="small" variant="outline" :disabled="busy"
+            @click="confirmLock">锁定队伍</t-button>
+          <t-button v-if="canLeave" size="small" variant="text" theme="danger" :disabled="busy"
+            @click="confirmLeave">{{ myMembership?.awaitingCaptainApproval ? '撤回入队' : '退出队伍' }}</t-button>
+        </footer>
+      </div>
+    </section>
+
+    <section v-if="!loading || teams.length" class="team-directory" aria-labelledby="directory-heading">
+      <header class="directory-header">
+        <h2 id="directory-heading">{{ myTeam ? '其他队伍' : '队伍一览' }}</h2>
+        <div class="directory-tools">
+          <t-input v-model="teamSearch" class="directory-search" clearable placeholder="搜索队伍、队长或曲目" aria-label="搜索队伍、队长或曲目" />
+          <t-checkbox v-model="availableOnly">只看可加入</t-checkbox>
+        </div>
+      </header>
+      <div v-if="visibleTeams.length" class="directory-grid">
+        <article v-for="team in visibleTeams" :key="team.id" class="directory-card">
+          <header>
+            <h3>{{ team.name }}</h3>
+            <span class="team-label">{{ team.memberCount }} / {{ team.maxMembers }} 人</span>
+          </header>
+          <div class="directory-song">
+            <strong>{{ songByTeam.get(team.id)?.songName || '曲目待定' }}</strong>
+            <span>{{ songDetails(team.id) }}</span>
           </div>
-          <div class="sc-team">队伍：{{ opt.teamName }}</div>
-          <div class="sc-meta">
-            <span>🎲 {{ opt.difficulty ?? '-' }} 面</span>
-            <span>⚠️ {{ opt.risk ?? '-' }}</span>
-            <span>🎤 {{ opt.baseVocal ?? '-' }}</span>
-            <span>💃 {{ opt.baseDance ?? '-' }}</span>
-            <span>★ {{ ({ vocal: '声乐', dance: '舞蹈', charm: '魅力' } as Record<string,string>)[opt.mainAttribute || ''] || '-' }}</span>
-          </div>
-          <div class="tc-members">
-            <span v-for="m in membersOf(opt.teamId)" :key="m.playerId" class="member-chip">
-              <UserAvatar class="chip-av" :name="m.player?.name || m.playerId" :avatar="m.player?.avatar ?? undefined" />
-              {{ m.player?.name || m.playerId }}
-              <em v-if="isCaptain(opt.teamId, m.playerId)">队长</em>
-            </span>
-            <span v-if="membersOf(opt.teamId).length === 0" class="empty">暂无成员</span>
-          </div>
-          <div class="tc-actions">
-            <t-button v-if="opt.locked" theme="default" disabled>队伍已锁定</t-button>
-            <t-button v-else-if="opt.teamId === myTeamId" theme="danger" variant="outline" :disabled="selectionLocked" :loading="busy" @click="handleLeave">退出队伍</t-button>
-            <t-button
-              v-else-if="!myTeamId && opt.teamId && opt.memberCount < opt.maxMembers"
-              theme="primary"
-              :disabled="selectionLocked"
-              :loading="busy"
-              @click="handleJoin(opt.teamId)"
-            >加入</t-button>
-            <t-button v-else theme="default" disabled>
-              {{ opt.teamId && opt.memberCount >= opt.maxMembers ? '已满员' : '已加入其他队' }}
+          <ul v-if="team.members.length" class="directory-members" aria-label="队伍成员">
+            <li v-for="member in team.members" :key="member.playerId" class="directory-member">
+              <span class="member-avatar"><UserAvatar :name="memberName(member)" :avatar="member.player?.avatar ?? undefined" /></span>
+              <span>{{ memberName(member) }}</span>
+              <small v-if="member.playerId === team.captainId">{{ team.presetCaptainId ? '指定队长' : '队长' }}</small>
+            </li>
+          </ul>
+          <p v-else class="member-note">暂无成员</p>
+          <footer>
+            <t-button v-if="joinAction(team)" block variant="outline" theme="primary" :disabled="busy" @click="join(team)">
+              {{ team.captainId ? '加入队伍' : '加入并担任队长' }}
             </t-button>
-          </div>
-        </div>
+            <span v-else class="member-note">{{ team.locked ? '已锁队' : team.memberCount >= team.maxMembers ? '已满员' : myTeam ? '你已有队伍' : '个人队伍已锁定' }}</span>
+          </footer>
+        </article>
       </div>
-    </div>
-
-    <div class="section-title" style="margin-top: 20px">队伍一览</div>
-    <div class="teams-grid">
-      <div
-        v-for="t in visibleTeamOptions"
-        :key="t.id"
-        class="team-card"
-        :class="{ mine: t.id === myTeamId, full: t.memberCount >= t.maxMembers }"
-      >
-        <div class="tc-head">
-          <span class="tc-name">{{ t.name }}</span>
-          <span class="tc-count">{{ t.memberCount }}/{{ t.maxMembers }}</span>
-        </div>
-        <div class="tc-members">
-          <span v-for="m in t.members" :key="m.playerId" class="member-chip">
-            <UserAvatar class="chip-av" :name="m.player?.name || m.playerId" :avatar="m.player?.avatar ?? undefined" />
-            {{ m.player?.name || m.playerId }}
-            <em v-if="m.playerId === t.captainId">队长</em>
-            <t-popconfirm v-else-if="canManageMyTeam && t.id === myTeamId && !t.locked"
-              :content="`将 ${m.player?.name || m.playerId} 移出队伍？`"
-              @confirm="handleManagement({ action: 'kick', playerId: m.playerId })">
-              <t-button size="small" variant="text" theme="danger" :disabled="busy"
-                :aria-label="`移除 ${m.player?.name || m.playerId}`">移除</t-button>
-            </t-popconfirm>
-          </span>
-          <span v-if="t.members.length === 0" class="empty">暂无成员</span>
-        </div>
-        <div class="tc-actions">
-          <t-button v-if="t.locked" theme="default" disabled>队伍已锁定</t-button>
-          <t-button v-else-if="t.id === myTeamId" theme="danger" variant="outline" :disabled="selectionLocked" :loading="busy" @click="handleLeave">退出队伍</t-button>
-          <t-button
-            v-else-if="!myTeamId && t.memberCount < t.maxMembers"
-            theme="primary"
-            :disabled="selectionLocked"
-            :loading="busy"
-            @click="handleJoin(t.id)"
-          >加入</t-button>
-          <t-button v-else theme="default" disabled>
-            {{ t.memberCount >= t.maxMembers ? '已满员' : '已加入其他队' }}
-          </t-button>
-        </div>
-      </div>
-      <t-empty v-if="visibleTeamOptions.length === 0" :description="teams.length ? '没有符合条件的队伍' : '管理员尚未配置队伍结构'" />
-    </div>
+      <p v-else-if="!loadError" class="directory-empty" role="status">
+        {{ teams.length === 0 ? '管理员尚未配置队伍' : teams.length === 1 && myTeam ? '本轮暂无其他队伍' : '没有符合条件的队伍' }}
+      </p>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { MessagePlugin } from 'tdesign-vue-next'
+import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import { getFreeTeams, joinFreeTeam, leaveFreeTeam, manageFreeTeam, getSongGroupOptions } from '../../services/api'
-import type { FreeTeam, FreeTeamOperation, SongGroupOption } from '../../services/api'
+import type { FreeTeam, FreeTeamMember, FreeTeamOperation, SongGroupOption } from '../../services/api'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useAuthStore } from '../../stores/authStore'
 import UserAvatar from '../../components/common/UserAvatar.vue'
 
 const route = useRoute()
 const authStore = useAuthStore()
-const currentRound = computed(() => parseInt(route.params.round as string) || 1)
+const currentRound = computed(() => Number(route.params.round) || 1)
 const roundId = computed(() => `round-${currentRound.value}`)
-
 const teams = ref<FreeTeam[]>([])
 const songOptions = ref<SongGroupOption[]>([])
+const myId = computed(() => authStore.currentUser?.id)
 const myTeamId = ref<string | null>(null)
 const selectionLocked = ref(false)
 const captainManagementOpen = ref(false)
+const loading = ref(true)
 const busy = ref(false)
+const loadError = ref('')
 const teamSearch = ref('')
 const availableOnly = ref(false)
-const searchLabel = computed(() => songOptions.value.length ? '搜索队伍或歌曲' : '搜索队伍')
-const matchTeam = (name: string) => name.toLocaleLowerCase().includes(teamSearch.value.trim().toLocaleLowerCase())
-const visibleSongOptions = computed(() => songOptions.value.filter(option =>
-  (matchTeam(option.songName) || matchTeam(option.teamName || '')) &&
-  (!availableOnly.value || (!option.locked && option.memberCount < option.maxMembers) || option.teamId === myTeamId.value)
-))
-const visibleTeamOptions = computed(() => teams.value.filter(team =>
-  matchTeam(team.name) && (!availableOnly.value || (!team.locked && team.memberCount < team.maxMembers) || team.id === myTeamId.value)
-))
 
-const myTeam = computed(() => teams.value.find(t => t.id === myTeamId.value))
-const canManageMyTeam = computed(() => authStore.isPlayer && captainManagementOpen.value && !selectionLocked.value &&
-  Boolean(myTeam.value && myTeam.value.captainId === authStore.currentUser?.id))
+const songByTeam = computed(() => new Map(songOptions.value.map(song => [song.teamId, song])))
+const myTeam = computed(() => teams.value.find(team => team.id === myTeamId.value))
+const myMembership = computed(() => myTeam.value?.members.find(member => member.playerId === myId.value))
+const isCaptain = computed(() => Boolean(myTeam.value && myTeam.value.captainId === myId.value))
+const canManage = computed(() => authStore.isPlayer && isCaptain.value && captainManagementOpen.value)
+const canLeave = computed(() => Boolean(myTeam.value && !selectionLocked.value && !myTeam.value.locked &&
+  myTeam.value.presetCaptainId !== myId.value))
+const showTeamActions = computed(() => canLeave.value || (canManage.value && (!myTeam.value?.locked || myTeam.value.lockedByCaptain)))
+const pendingMembers = computed(() => myTeam.value?.members.filter(member => member.awaitingCaptainApproval) ?? [])
+const confirmedMembers = computed(() => (myTeam.value?.members.filter(member => !member.awaitingCaptainApproval) ?? [])
+  .sort((a, b) => Number(b.playerId === myTeam.value?.captainId) - Number(a.playerId === myTeam.value?.captainId)))
+const memberName = (member: FreeTeamMember) => member.player?.name || member.playerId
+const hasSpace = (team: FreeTeam) => !team.locked && team.memberCount < team.maxMembers
+const joinAction = (team: FreeTeam) => !myTeam.value && !selectionLocked.value && hasSpace(team)
+const visibleTeams = computed(() => {
+  const search = teamSearch.value.trim().toLocaleLowerCase()
+  return teams.value.filter(team => team.id !== myTeamId.value && (!availableOnly.value || hasSpace(team)) &&
+    [team.name, songByTeam.value.get(team.id)?.songName, team.members.find(member => member.playerId === team.captainId)?.player?.name]
+      .some(value => value?.toLocaleLowerCase().includes(search)))
+})
 
-function membersOf(teamId: string | null) {
-  if (!teamId) return []
-  return teams.value.find(t => t.id === teamId)?.members || []
-}
-
-function isCaptain(teamId: string | null, playerId: string) {
-  if (!teamId) return false
-  return teams.value.find(t => t.id === teamId)?.captainId === playerId
+function songDetails(teamId: string) {
+  const song = songByTeam.value.get(teamId)
+  if (!song) return ''
+  const attributes: Record<string, string> = { vocal: '声乐', dance: '舞蹈', charm: '魅力' }
+  return [
+    song.style,
+    song.difficulty != null && `${song.difficulty} 面骰`,
+    song.risk != null && `风险 ${song.risk}`,
+    song.baseVocal != null && `声乐 ${song.baseVocal}`,
+    song.baseDance != null && `舞蹈 ${song.baseDance}`,
+    song.mainAttribute && attributes[song.mainAttribute] && `主属性 ${attributes[song.mainAttribute]}`
+  ].filter(Boolean).join(' · ')
 }
 
 let loadSequence = 0
@@ -168,59 +183,86 @@ async function load() {
   const round = roundId.value
   const sequence = ++loadSequence
   try {
-    const [res, songRes] = await Promise.all([
-      getFreeTeams(round),
-      getSongGroupOptions(round).catch(() => ({ options: [] }))
-    ])
-    if (round !== roundId.value || sequence !== loadSequence) return
-    teams.value = res.teams
-    myTeamId.value = res.myTeamId
-    selectionLocked.value = res.selectionLocked
-    captainManagementOpen.value = res.captainManagementOpen
-    songOptions.value = songRes.options.filter(o => o.teamId)
-  } catch (e: any) {
-    console.error(e)
-  }
-}
-
-async function handleJoin(teamId: string) {
-  busy.value = true
-  try {
-    await joinFreeTeam(roundId.value, teamId)
-    MessagePlugin.success('已加入队伍')
-    await load()
-  } catch (e: any) {
-    MessagePlugin.error(e?.message || '加入失败')
-  } finally {
-    busy.value = false
-  }
-}
-
-async function handleLeave() {
-  busy.value = true
-  try {
-    await leaveFreeTeam(roundId.value)
-    MessagePlugin.success('已退出队伍')
-    await load()
-  } catch (e: any) {
-    MessagePlugin.error(e?.message || '退出失败')
-  } finally {
-    busy.value = false
-  }
-}
-
-async function handleManagement(operation: FreeTeamOperation) {
-  if (!canManageMyTeam.value || !myTeam.value || busy.value) return
-  busy.value = true
-  try {
-    await manageFreeTeam(roundId.value, myTeam.value.id, operation)
-    MessagePlugin.success({ kick: '已移除队员', lock: '队伍已锁定', unlock: '队伍已解锁' }[operation.action])
+    const [result, songs] = await Promise.all([getFreeTeams(round), getSongGroupOptions(round)])
+    if (sequence !== loadSequence) return
+    teams.value = result.teams
+    myTeamId.value = result.myTeamId
+    selectionLocked.value = result.selectionLocked
+    captainManagementOpen.value = result.captainManagementOpen
+    songOptions.value = songs.options
+    loadError.value = ''
   } catch (error) {
-    MessagePlugin.error(error instanceof Error ? error.message : '管理队伍失败')
+    if (sequence === loadSequence) loadError.value = error instanceof Error ? error.message : '获取队伍失败'
   } finally {
-    await load()
+    if (sequence === loadSequence) loading.value = false
+  }
+}
+
+async function run(action: (round: string) => Promise<string>) {
+  if (busy.value) return
+  const round = roundId.value
+  busy.value = true
+  try {
+    const message = await action(round)
+    if (round === roundId.value) MessagePlugin.success(message)
+  } catch (error) {
+    if (round === roundId.value) MessagePlugin.error(error instanceof Error ? error.message : '操作失败')
+  } finally {
+    if (round === roundId.value) await load()
     busy.value = false
   }
+}
+
+function join(team: FreeTeam) {
+  if (!joinAction(team)) return
+  void run(async round => {
+    const result = await joinFreeTeam(round, team.id)
+    return result.awaitingCaptainApproval ? '已加入，等待队长确认' : '已加入队伍'
+  })
+}
+
+function manage(operation: FreeTeamOperation) {
+  const team = myTeam.value
+  if (!canManage.value || !team) return
+  void run(async round => {
+    await manageFreeTeam(round, team.id, operation)
+    return { approve: '已确认入队', kick: '已移出队员', lock: '队伍已锁定', unlock: '队伍已解锁' }[operation.action]
+  })
+}
+
+function confirmAction(header: string, body: string, onConfirm: () => void) {
+  const round = roundId.value
+  const teamId = myTeamId.value
+  const dialog = DialogPlugin.confirm({
+    header, body, theme: 'warning',
+    onConfirm: () => {
+      dialog.destroy()
+      if (round === roundId.value && teamId === myTeamId.value) onConfirm()
+    },
+    onCancel: () => dialog.destroy()
+  })
+}
+
+function confirmRemoval(member: FreeTeamMember) {
+  confirmAction(`移出 ${memberName(member)}`, '移出后，该选手会腾出一个席位，可以重新选择队伍。',
+    () => manage({ action: 'kick', playerId: member.playerId }))
+}
+
+function confirmLock() {
+  confirmAction('锁定队伍', '锁定期间暂停加入和退出。队长仍可处理待确认名单，解锁后可调整正式成员。',
+    () => manage({ action: 'lock' }))
+}
+
+function confirmLeave() {
+  const pending = myMembership.value?.awaitingCaptainApproval
+  confirmAction(pending ? '撤回入队' : '退出队伍',
+    isCaptain.value ? '退出后，队伍有其他成员时会由一位成员接任队长。' : '确认后，你可以重新选择队伍。', () => {
+      if (!canLeave.value) return
+      void run(async round => {
+        await leaveFreeTeam(round)
+        return pending ? '已撤回入队' : '已退出队伍'
+      })
+    })
 }
 
 useSfRefresh(load, '/teams|/songs|/concurrent|/season|/performance/roll-rating|/performance/reset-rating|/performance/restart|/song-ballot')
@@ -230,31 +272,68 @@ watch(roundId, () => {
   myTeamId.value = null
   selectionLocked.value = false
   captainManagementOpen.value = false
+  loadError.value = ''
+  teamSearch.value = ''
+  availableOnly.value = false
+  loading.value = true
   void load()
 }, { immediate: true })
 </script>
 
 <style scoped lang="scss">
-.free-team-page { padding: 16px; max-width: 1000px; margin: 0 auto; }
-.page-header { margin-bottom: 16px; h1 { margin: 0 0 6px; font-size: 22px; } p { margin: 0; color: var(--text-secondary); font-size: 13px; } }
-.section-title { font-size: 15px; font-weight: 700; margin-bottom: 12px; }
-.my-team-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: rgba(255,215,0,0.12); border: 1px solid rgba(255,215,0,0.4); strong { color: #ffb300; } }
-.teams-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
-.team-card { border: 1px solid var(--border-color); border-radius: 12px; padding: 14px; background: var(--card-bg); display: flex; flex-direction: column; gap: 10px; }
-.team-card.mine { border: 2px solid #ffd700; box-shadow: 0 0 14px rgba(255,215,0,0.4); }
-.team-card.full { opacity: 0.85; }
-.team-card.song-card { border-left: 4px solid #3860df; }
-.tc-head { display: flex; justify-content: space-between; align-items: center; }
-.tc-head .tc-name { font-size: 16px; font-weight: 700; }
-.tc-head .tc-count { font-size: 13px; color: var(--text-secondary); }
-.sc-song-info { display: flex; flex-direction: column; }
-.sc-song { font-size: 15px; font-weight: 700; }
-.sc-style { font-size: 12px; color: var(--text-tertiary); }
-.sc-team { font-size: 13px; color: var(--text-secondary); }
-.sc-meta { display: flex; flex-wrap: wrap; gap: 6px; span { font-size: 11px; padding: 1px 7px; border-radius: 7px; background: var(--hover-bg); color: var(--text-secondary); } }
-.tc-members { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; }
-.member-chip { padding: 2px 8px; border-radius: 10px; background: var(--hover-bg); font-size: 12px; display: inline-flex; align-items: center; gap: 5px; em { color: #ffb300; font-style: normal; margin-left: 4px; font-size: 11px; } }
-.member-chip .chip-av { width: 18px; height: 18px; border-radius: 50%; overflow: hidden; display: inline-flex; flex-shrink: 0; background: var(--card-bg); }
-.tc-members .empty { font-size: 12px; color: var(--text-tertiary); }
-.tc-actions { display: flex; }
+.free-team-page { display: grid; gap: clamp(20px, 3vw, 36px); max-width: 1220px; margin-inline: auto; min-width: 0; }
+.free-header { display: flex; justify-content: space-between; align-items: end; gap: 12px 32px; flex-wrap: wrap; }
+.free-header h1 { margin: 0; font-size: clamp(32px, 5vw, 56px); font-weight: 900; line-height: 1.08; letter-spacing: -.05em; }
+.free-header p { margin: 0; color: var(--ink-muted); line-height: 1.6; max-width: 24rem; }
+.free-header .round-label { margin-bottom: 5px; font-size: .82rem; font-weight: 750; }
+.my-team { border: 2px solid var(--ink); background: var(--surface); box-shadow: 5px 5px 0 var(--ink); }
+.own-team-header { display: flex; gap: 16px; justify-content: space-between; align-items: end; padding: clamp(16px, 3vw, 30px); background: #c9f3dc; color: #17241d; border-bottom: 2px solid #17241d; }
+.own-team-header p { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 5px; font-weight: 750; font-size: .84rem; }
+.own-team-header h2 { margin: 0; font-size: clamp(25px, 3.5vw, 39px); font-weight: 900; overflow-wrap: anywhere; }
+.own-song { display: block; margin-top: 5px; font-size: .91rem; }
+.own-capacity { display: grid; justify-items: end; gap: 4px; min-width: 80px; white-space: nowrap; }
+.own-capacity strong { font-size: clamp(24px, 3.5vw, 36px); line-height: 1; font-variant-numeric: tabular-nums; }
+.own-capacity small, .own-capacity span { font-size: .8rem; }
+.own-capacity progress { width: clamp(74px, 14vw, 126px); height: 7px; accent-color: #16543a; }
+.own-team-body { display: grid; gap: 16px; padding: clamp(12px, 2.4vw, 24px); }
+.own-team-status { display: flex; flex-wrap: wrap; gap: 6px; }
+.own-team-status:empty { display: none; }
+.team-label { display: inline-flex; align-items: center; margin: 0; padding: 3px 8px; background: var(--surface-muted); color: var(--ink); border: 1px solid var(--line); font-size: .76rem; font-weight: 700; line-height: 1.4; }
+.team-label.pending { background: #fff0bf; color: #543900; border-color: #b1872f; }
+.roster-section { min-width: 0; }
+.roster-heading { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; margin-bottom: 8px; }
+.roster-heading h3 { margin: 0; font-size: 1rem; font-weight: 800; }
+.roster-heading h3 span { margin-left: 3px; font-size: .85rem; color: var(--ink-muted); }
+.roster-heading p { margin: 0; font-size: .83rem; color: var(--ink-muted); }
+.roster, .directory-members { list-style: none; margin: 0; padding: 0; }
+.roster { border: 1px solid var(--line); }
+.roster-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 52px; padding: 7px 10px; }
+.roster-row + .roster-row { border-top: 1px solid var(--line); }
+.member-avatar { display: inline-grid; place-items: center; overflow: hidden; width: 34px; height: 34px; flex: none; border-radius: 50%; background: var(--surface-muted); }
+.member-name { overflow-wrap: anywhere; font-size: .94rem; }
+.member-name small, .member-note { color: var(--ink-muted); font-weight: 500; font-size: .8rem; }
+.roster-actions, .own-team-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.own-team-actions { padding-top: 10px; border-top: 1px solid var(--line); }
+.directory-header, .directory-tools, .directory-card header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; }
+.directory-header { margin-bottom: 14px; }
+.directory-header h2, .directory-card h3 { margin: 0; font-weight: 850; overflow-wrap: anywhere; }
+.directory-search { width: min(250px, 100%); }
+.directory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 14px; }
+.directory-card { display: flex; flex-direction: column; min-width: 0; gap: 12px; padding: 15px; border: 1px solid var(--line); background: var(--surface); }
+.directory-card footer { margin-top: auto; padding-top: 4px; }
+.directory-card h3 { font-size: 1.05rem; }
+.directory-song { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.directory-song span:empty { display: none; }
+.directory-song span, .directory-member small { font-size: .76rem; color: var(--ink-muted); }
+.directory-members { display: flex; flex-wrap: wrap; gap: 5px 12px; }
+.directory-member { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: .82rem; overflow-wrap: anywhere; }
+.directory-member .member-avatar { width: 22px; height: 22px; }
+.directory-card p { margin: 0; }
+.directory-empty, .team-notice { margin: 0; padding: 14px; border: 1px solid var(--line); color: var(--ink-muted); }
+@media (max-width: 520px) {
+  .directory-tools { width: 100%; }
+  .directory-search { flex: 1 1 185px; }
+  .roster-row:has(.roster-actions) { grid-template-columns: auto minmax(0, 1fr); }
+  .roster-actions { grid-column: 2; justify-content: flex-start; }
+}
 </style>

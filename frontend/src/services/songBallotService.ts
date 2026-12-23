@@ -3,13 +3,27 @@ import type { PerformanceGenerationMode } from '../types/performance'
 
 export type BallotKind = 'team_show' | 'x_show' | 'pk_show'
 export type BallotMode = 'ranked' | 'bidding' | 'claim' | 'challenge' | 'draw'
-export type DraftGame = Extract<PerformanceGenerationMode, 'speed' | 'reflex' | 'memory' | 'math'>
+export type TimedDraftGame = 'number_grid' | 'odd_tile' | 'pattern_echo'
+export type DraftGame = Extract<PerformanceGenerationMode, 'speed' | 'reflex' | 'memory' | 'math'> | TimedDraftGame
 
-export const draftGames: Record<DraftGame, { name: string; rule: string; unit: string }> = {
+export const draftGames: Record<DraftGame, { name: string; rule: string; unit: string; duration?: number }> = {
+  number_grid: { name: '数字顺点', rule: '在 5×5 方格中从 1 点到 25。点错清空高亮，从 1 重来，计时继续。超时记 120 秒', unit: '秒', duration: 120 },
+  odd_tile: { name: '找不同', rule: '共 12 关，每关点出唯一不同的图案。点错留在当前关，计时继续。超时记 45 秒', unit: '秒', duration: 45 },
+  pattern_echo: { name: '图案复现', rule: '记住格子上的编号顺序，提示消失后依次点击，共 5 关。点错重试当前关，计时继续。超时记 60 秒', unit: '秒', duration: 60 },
   speed: { name: '十秒手速', rule: '点击次数从高到低', unit: '次' },
   reflex: { name: '变灯反应', rule: '反应用时从短到长，抢跑按 9,999 毫秒记', unit: '毫秒' },
   memory: { name: '记忆配对', rule: '完成用时从短到长', unit: '秒' },
   math: { name: '极速算术', rule: '答对题数从高到低', unit: '题' },
+}
+
+export function isTimedDraftGame(game?: DraftGame): game is TimedDraftGame {
+  return !!game && draftGames[game]?.duration !== undefined
+}
+
+export function formatDraftValue(value: number, game?: DraftGame) {
+  const displayed = isTimedDraftGame(game) ? value / 1000 : value
+  const unit = game ? draftGames[game]?.unit : ''
+  return `${displayed.toLocaleString('zh-CN')}${unit ? ' ' + unit : ''}`
 }
 
 export interface BallotStage {
@@ -124,6 +138,12 @@ interface DraftTurn extends DraftTeam {
   kind?: BallotKind
 }
 
+export interface TimedDraftAttempt {
+  id: string
+  boards: number[][]
+  remainingMs: number
+}
+
 interface DraftChallenge {
   kind?: BallotKind
   game?: DraftGame
@@ -135,6 +155,7 @@ interface DraftChallenge {
   canStart: boolean
   canEditRepresentatives?: boolean
   resumeAttemptId?: string
+  timedAttempt?: TimedDraftAttempt
   order?: (DraftTeam & { value: number | null })[]
 }
 
@@ -257,8 +278,16 @@ export function startDraftGame(roundId: string, sessionId: string, attemptId: st
   return writeBallot('draft-start', { roundId, sessionId, attemptId, kind })
 }
 
+export function createDraftAttemptId() {
+  return Array.from(window.crypto.getRandomValues(new Uint8Array(18)), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 export function saveDraftScore(roundId: string, sessionId: string, attemptId: string, value: number, kind?: BallotKind) {
   return writeBallot('draft-score', { roundId, sessionId, attemptId, value, kind })
+}
+
+export function saveDraftMoves(roundId: string, sessionId: string, attemptId: string, moves: number[], kind?: BallotKind) {
+  return writeBallot('draft-score', { roundId, sessionId, attemptId, moves, kind })
 }
 
 export function setDraftRepresentative(roundId: string, sessionId: string, teamId: string, playerId: string | null, expectedAttemptId: string | null, kind?: BallotKind) {

@@ -1,11 +1,13 @@
 const { lottery } = require('./songBallotAllocation')
 const { formatError } = require('./performanceFormat')
+const { timedDraftGames } = require('./songDraftGames')
 
 const draftGames = {
   speed: { direction: 'desc', minimumStartTime: 10500, minElapsed: 10000 },
   reflex: { direction: 'asc', minimumStartTime: 5000, minElapsed: 900 },
   memory: { direction: 'asc', minimumStartTime: 10000, minElapsed: 0 },
-  math: { direction: 'desc', minimumStartTime: 31000, minElapsed: 0 }
+  math: { direction: 'desc', minimumStartTime: 31000, minElapsed: 0 },
+  ...timedDraftGames
 }
 
 function isSongDraft(mode) {
@@ -26,17 +28,18 @@ function draftHasTeamScore(draft, teamId) {
     attempts.some(attempt => attempt.teamId === teamId && attempt.value != null))
 }
 
-function draftTeamScore(attempts, participation) {
+function draftTeamScore(attempts, participation, game) {
   if (participation !== 'all') return attempts[0]?.value ?? null
   const values = attempts.filter(attempt => attempt.value != null).map(attempt => attempt.value)
   if (!values.length) return null
-  return (values.reduce((sum, value) => sum + value, 0) / values.length + Math.max(...values)) / 2
+  const best = draftGames[game]?.direction === 'asc' ? Math.min(...values) : Math.max(...values)
+  return (values.reduce((sum, value) => sum + value, 0) / values.length + best) / 2
 }
 
 function draftOrder(ballot, { attempts, game, kind } = ballot.draft) {
   const direction = draftGames[game]?.direction === 'asc' ? 1 : -1
   return ballot.teamIds.map(teamId => {
-    const value = draftTeamScore(attempts.filter(item => item.teamId === teamId), ballot.draft.participation)
+    const value = draftTeamScore(attempts.filter(item => item.teamId === teamId), ballot.draft.participation, game)
     const tie = kind ? lottery(ballot.seed, 'order', kind, teamId) : lottery(ballot.seed, 'order', teamId)
     return { teamId, value, tie }
   }).sort((a, b) => Number(a.value === null) - Number(b.value === null) ||

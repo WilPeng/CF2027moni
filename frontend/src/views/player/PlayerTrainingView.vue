@@ -188,7 +188,9 @@
             <div class="rating-info-line">本轮队伍和歌曲已锁定。</div>
           </template>
           <template v-else-if="!rolling && !settling">
-            <div v-if="!ratingInfo.hasSong" class="rating-warn">你的队伍尚未选择歌曲，无法投掷公演骰子</div>
+            <div v-if="ratingInfo.awaitingCaptainApproval" class="rating-warn" role="status">入队待队长确认。确认后即可投掷公演骰子。</div>
+            <div v-else-if="!ratingInfo.hasTeam" class="rating-warn">请先加入队伍，再投掷公演骰子</div>
+            <div v-else-if="!ratingInfo.hasSong || !ratingInfo.song" class="rating-warn">你的队伍尚未选择歌曲，无法投掷公演骰子</div>
             <template v-else>
               <div class="rating-info-line">
                 歌曲「{{ ratingInfo.song.name }}」 · 难度 {{ ratingInfo.song.difficulty }} 面骰 · 风险值 {{ ratingInfo.song.risk }} · 主属性 {{ attrText(ratingInfo.song.mainAttribute) }}
@@ -314,7 +316,7 @@ async function loadRatingInfo() {
     }
   } catch { /* ignore */ }
 }
-useSfRefresh(loadRatingInfo, '/performance/reset-rating|/performance/roll-rating-admin')
+useSfRefresh(loadRatingInfo, '/performance/reset-rating|/performance/roll-rating-admin|/teams|/songs|/song-ballot')
 
 async function handleFinishTraining() {
   if (finishing.value || poolDrawing.value || !isTrainingReleased.value) return
@@ -326,7 +328,7 @@ async function handleFinishTraining() {
     if (sequence !== viewSequence) return
     trainingFinished.value = true
     await loadRatingInfo()
-    MessagePlugin.success('已确认训练结束，可投掷公演骰子')
+    MessagePlugin.success('已确认训练结束')
   } catch (e: any) {
     if (sequence === viewSequence) MessagePlugin.error(e?.message || '操作失败')
   } finally {
@@ -334,7 +336,7 @@ async function handleFinishTraining() {
   }
 }
 async function handleRollRating() {
-  if (rolling.value || settling.value) return
+  if (rolling.value || settling.value || ratingInfo.value?.awaitingCaptainApproval) return
   const ratingRequest = latestRatingRequest
   rolling.value = true
   settling.value = false

@@ -200,13 +200,13 @@
             <option value="all">队内全员均可挑战</option>
           </select>
         </label>
-        <p v-if="participation === 'all'">每人每场可挑战一次。队伍成绩 =（已提交成绩的平均值 + 最高值）÷ 2。</p>
         <label class="ballot-field"><span>排位小游戏</span>
           <select v-model="game" :disabled="!page.canOpen || saving">
             <option v-for="(rules, id) in draftGames" :key="id" :value="id">{{ rules.name }}</option>
           </select>
         </label>
-        <p>{{ draftGames[game].rule }}，同成绩抽签。</p>
+        <p>{{ draftGames[game].rule }}。{{ isTimedDraftGame(game) ? '用时越短，排位越前。' : '' }}同成绩抽签。</p>
+        <p v-if="participation === 'all'">每人每场可挑战一次。队伍成绩 =（已提交成绩的平均值 + {{ isTimedDraftGame(game) ? '最短用时' : '最高值' }}）÷ 2。</p>
       </div>
       <p v-if="!page.canOpen" class="round-inline-note">进入本轮组队或选歌阶段后可开放选歌。</p>
       <label class="ballot-field"><span>{{ mode === 'challenge' ? '挑战截止时间' : '计划揭签时间' }}（本地时间）</span>
@@ -228,7 +228,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { showLabels } from '../../types/showFormat'
-import { advanceDraftTurn, cancelSongBallot, claimSongStage, closeSongBallot, draftGames, getSongBallot, openSongBallot, pickDraftSong, revokeSongSubmission, rollTeamDice, saveDraftPreference, saveTeamPlan, setDraftPicker, setDraftRepresentative, stopDraftPreferences, submitSongBallot } from '../../services/songBallotService'
+import { advanceDraftTurn, cancelSongBallot, claimSongStage, closeSongBallot, draftGames, getSongBallot, isTimedDraftGame, openSongBallot, pickDraftSong, revokeSongSubmission, rollTeamDice, saveDraftPreference, saveTeamPlan, setDraftPicker, setDraftRepresentative, stopDraftPreferences, submitSongBallot } from '../../services/songBallotService'
 import type { BallotChoice, BallotKind, BallotMode, BallotPool, BallotStage, DraftGame, DraftParticipation, RevokedSubmission, StageBid } from '../../services/songBallotService'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useAuthStore } from '../../stores/authStore'

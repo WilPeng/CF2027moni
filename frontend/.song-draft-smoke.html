@@ -1,0 +1,82 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id="game"></div>
+<output id="result">PENDING</output>
+<script type="module">
+  import { createApp, nextTick } from 'vue'
+  import Game from './src/components/common/SongDraftTimedGame.vue'
+
+  const result = document.querySelector('#result')
+  const check = (condition, message) => { if (!condition) throw new Error(message) }
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const flush = async (test, note) => {
+    for (let i = 0; i < 50 && !test(); i++) await delay(10)
+    check(test(), note)
+  }
+  const cells = () => [...document.querySelectorAll('.game-cell')]
+  async function press(index) {
+    cells()[index].click()
+    await nextTick()
+  }
+
+  try {
+    let submitted
+    const originalFetch = window.fetch
+    window.fetch = async (url, options) => {
+      if (!String(url).endsWith('/draft-score')) return originalFetch(url, options)
+      submitted = JSON.parse(options.body).moves
+      return Response.json({ success: true, data: { ballot: { draft: { ownAttempt: { value: 12345 } } } } })
+    }
+    const mount = (game, boards, remainingMs = 120000) => {
+      submitted = undefined
+      const app = createApp(Game, { game, roundId: 'fixture', sessionId: 'fixture', resume: { id: 'fixture', boards, remainingMs } })
+      app.mount('#game')
+      return app
+    }
+    const board = [25, ...Array.from({ length: 24 }, (_, i) => i + 1)]
+    let app = mount('number_grid', [board])
+    check(cells().length === 25, 'Expected 25 cells')
+    check(getComputedStyle(document.querySelector('.game-grid')).gridTemplateColumns.split(' ').length === 5, 'Expected five columns')
+    await press(1)
+    await press(2)
+    await press(3)
+    check(document.querySelectorAll('.cell-picked').length === 3, 'Expected three highlighted cells')
+    await delay(250)
+    const before = Number(document.querySelector('.game-clock').textContent)
+    await press(5)
+    check(document.querySelectorAll('.cell-picked').length === 0, 'Wrong click must clear every highlight')
+    check(document.querySelector('.game-progress strong').textContent.endsWith('1'), 'Expected restart at 1')
+    await delay(200)
+    check(Number(document.querySelector('.game-clock').textContent) < before, 'Clock must continue across a wrong click')
+    for (let i = 1; i <= 25; i++) await press(board.indexOf(i))
+    check(submitted.length === 25 && submitted[0] === 1 && submitted[24] === 0, 'Expected ordered successful moves')
+    await flush(() => document.querySelector('#game').textContent.includes('12.345'), 'Expected submitted time')
+    app.unmount()
+
+    app = mount('odd_tile', [[0, 0, 1, ...Array(13).fill(0)], [3, ...Array(15).fill(2)]])
+    await press(1)
+    check(document.querySelector('.game-progress strong').textContent.includes('1 / 2'), 'Wrong tile must keep current round')
+    await press(2)
+    await press(0)
+    check(submitted.join(',') === '2,0', 'Expected the odd tile in each round')
+    app.unmount()
+
+    app = mount('pattern_echo', [[4, 1, 8]])
+    check(cells()[4].disabled && cells()[4].textContent.trim() === '1', 'Expected preview in board order')
+    await delay(1900)
+    check(!cells()[4].disabled && !cells()[4].textContent.trim(), 'Expected hidden preview before input')
+    await press(1)
+    check(cells()[4].disabled && cells()[4].textContent.trim() === '1', 'Wrong sequence must repeat preview')
+    await delay(1900)
+    for (const index of [4, 1, 8]) await press(index)
+    check(submitted.join(',') === '4,1,8', 'Expected the completed pattern')
+    app.unmount()
+
+    app = mount('number_grid', [board], 60)
+    await flush(() => submitted?.length === 0, 'Expected automatic timeout submission')
+    app.unmount()
+    result.textContent = 'PASS'
+  } catch (error) {
+    result.textContent = 'FAIL ' + error.message
+  }
+</script>

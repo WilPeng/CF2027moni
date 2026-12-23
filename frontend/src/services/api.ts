@@ -872,7 +872,18 @@ export async function setupRoundTeams(params: { roundId: string; teamCount: numb
   )
 }
 
-export async function updateTeamConfig(params: { roundId: string; teamCount: number; teamSizes: number[]; teamNames?: string[]; groupingMode?: string; rebuild?: boolean }): Promise<RoundTeam[]> {
+export interface FreeTeamSetupOption {
+  captainId: string | null
+  songId: string | null
+}
+
+export async function getFreeTeamSetupSongs(roundId: string) {
+  return doRequest<{ songId: string; songName: string; teamId: string | null }[]>(
+    `/teams/free/setup-options?roundId=${encodeURIComponent(roundId)}`
+  )
+}
+
+export async function updateTeamConfig(params: { roundId: string; teamCount: number; teamSizes: number[]; teamNames?: string[]; groupingMode?: string; rebuild?: boolean; freeTeamOptions?: FreeTeamSetupOption[] }): Promise<RoundTeam[]> {
   return safeCall(
     () => doRequest<RoundTeam[]>('/teams/setup', {
       method: 'PUT',
@@ -1288,18 +1299,26 @@ export async function autoFormTeams(roundId: string, mode: GroupingMode, captain
   })
 }
 
+export interface FreeTeamMember {
+  playerId: string
+  player?: { name: string; avatar?: string | null }
+  awaitingCaptainApproval: boolean
+  ratingRolled?: boolean
+}
+
 export interface FreeTeam {
   id: string
   name: string
   captainId?: string | null
+  presetCaptainId?: string | null
   memberCount: number
   maxMembers: number
   locked: boolean
   lockedByCaptain: boolean
-  members: { playerId: string; player?: { name: string; avatar?: string | null } }[]
+  members: FreeTeamMember[]
 }
 
-export type FreeTeamOperation = { action: 'kick'; playerId: string } | { action: 'lock' | 'unlock' }
+export type FreeTeamOperation = { action: 'approve' | 'kick'; playerId: string } | { action: 'lock' | 'unlock' }
 
 // 自由组队：队伍列表 / 加入 / 退出 / 队长管理
 export async function getFreeTeams(roundId: string | number) {
@@ -1307,8 +1326,10 @@ export async function getFreeTeams(roundId: string | number) {
     `/teams/free/list?roundId=${encodeURIComponent(String(roundId))}`
   )
 }
-export async function joinFreeTeam(roundId: string | number, teamId: string): Promise<any> {
-  return doRequest<any>('/teams/free/join', { method: 'POST', body: JSON.stringify({ roundId, teamId }) })
+export async function joinFreeTeam(roundId: string | number, teamId: string) {
+  return doRequest<{ teamId: string; awaitingCaptainApproval: boolean }>('/teams/free/join', {
+    method: 'POST', body: JSON.stringify({ roundId, teamId })
+  })
 }
 export async function leaveFreeTeam(roundId: string | number): Promise<any> {
   return doRequest<any>('/teams/free/leave', { method: 'POST', body: JSON.stringify({ roundId }) })

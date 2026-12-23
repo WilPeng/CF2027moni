@@ -7,13 +7,48 @@
     <form v-if="section === 'teams'" class="round-desk" @submit.prevent="handleSave(false)">
       <div class="round-stack">
         <section class="round-panel" aria-labelledby="grouping-heading">
-          <div class="round-panel-head"><div><h2 id="grouping-heading">本轮怎么组队</h2><p>选择方式后，选手端将显示对应的组队入口。</p></div></div>
-          <fieldset class="grouping-mode-options" :disabled="loading || saving" style="border:0;padding:0;margin:0">
-            <label v-for="mode in visibleModes" :key="mode.value" class="grouping-mode-card" :class="{ selected: config.groupingMode === mode.value }">
-              <input v-model="config.groupingMode" type="radio" name="grouping-mode" :value="mode.value" />
-              <span class="mode-info"><strong>{{ mode.name }}</strong><span class="mode-desc">{{ mode.desc }}</span></span>
-            </label>
-          </fieldset>
+          <div class="round-panel-head"><h2 id="grouping-heading">本轮怎么组队</h2></div>
+          <div class="grouping-selector">
+            <label for="grouping-mode">组队方式</label>
+            <select id="grouping-mode" v-model="config.groupingMode" :disabled="loading || saving">
+              <option v-for="mode in visibleModes" :key="mode.value" :value="mode.value">{{ mode.name }}</option>
+            </select>
+            <p>{{ selectedMode?.desc }}</p>
+          </div>
+        </section>
+        <section v-if="config.groupingMode === 'free'" class="round-panel" aria-labelledby="free-options-heading">
+          <div class="round-panel-head">
+            <div>
+              <h2 id="free-options-heading">各队的队长与曲目</h2>
+              <p>两项均可留空。指定队长会立即占一个席位；曲目留空的队伍可以之后选歌。</p>
+            </div>
+          </div>
+          <p v-if="freeSongsError" role="alert">{{ freeSongsError }}</p>
+          <div v-else class="free-setup-list">
+            <div v-for="(option, index) in config.freeTeamOptions" :key="index" class="free-setup-row">
+              <div class="free-setup-team">
+                <strong>{{ roundTeams[index]?.name || getTeamLabel(index) }}</strong>
+                <span>{{ config.teamSizes[index] }} 席</span>
+              </div>
+              <label>
+                <span>指定队长</span>
+                <select v-model="option.captainId" :aria-label="getTeamLabel(index) + '指定队长'" :disabled="loading || saving">
+                  <option :value="null">{{ roundTeams[index]?.captainName ? '保留现任队长，不预先指定' : '首位入队者担任' }}</option>
+                  <option v-for="player in activePlayers" :key="player.id" :value="player.id"
+                    :disabled="config.freeTeamOptions.some((other, i) => i !== index && other.captainId === player.id)">{{ player.name }}</option>
+                </select>
+              </label>
+              <label>
+                <span>预分配曲目</span>
+                <select v-model="option.songId" :aria-label="getTeamLabel(index) + '预分配曲目'" :disabled="loading || saving">
+                  <option :value="null">留待选歌</option>
+                  <option v-for="song in freeSongs" :key="song.songId" :value="song.songId"
+                    :disabled="config.freeTeamOptions.some((other, i) => i !== index && other.songId === song.songId)">{{ song.songName }}</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <p v-if="!freeSongs.length && !freeSongsError && !loading" class="free-setup-note">本轮团秀曲库为空，可以先保存队长和容量。</p>
         </section>
         <section class="round-panel" aria-labelledby="capacity-heading">
           <div class="round-panel-head"><div><h2 id="capacity-heading">设置队伍容量</h2><p>各队容量合计需要覆盖本轮可用选手。</p></div>
@@ -32,10 +67,14 @@
       <aside class="round-panel" aria-labelledby="prep-review">
         <div class="round-panel-head"><h2 id="prep-review">保存前核对</h2></div>
         <dl class="round-summary">
-          <div><dt>组队方式</dt><dd>{{ visibleModes.find(mode => mode.value === config.groupingMode)?.name }}</dd></div>
+          <div><dt>组队方式</dt><dd>{{ selectedMode?.name }}</dd></div>
           <div><dt>可用选手</dt><dd>{{ availablePlayers }} 人</dd></div>
           <div><dt>已配置容量</dt><dd :class="{ 'is-attention': totalMembers !== availablePlayers }">{{ totalMembers }} 人</dd></div>
           <div v-if="totalMembers !== availablePlayers"><dt>人数差额</dt><dd class="is-attention">{{ totalMembers < availablePlayers ? '还缺' : '多出' }} {{ Math.abs(totalMembers - availablePlayers) }} 席</dd></div>
+          <template v-if="config.groupingMode === 'free'">
+            <div><dt>指定队长</dt><dd>{{ config.freeTeamOptions.filter(option => option.captainId).length }} 队</dd></div>
+            <div><dt>预分配曲目</dt><dd>{{ config.freeTeamOptions.filter(option => option.songId).length }} 队</dd></div>
+          </template>
         </dl>
         <div class="round-toolbar" style="margin-top:14px">
           <t-button type="submit" theme="primary" :loading="saving" :disabled="!canSave || loading">保存配置</t-button>
@@ -79,8 +118,9 @@ import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import { useRoute } from 'vue-router'
 import { useSeasonStore } from '../../stores/seasonStore'
 import { usePlayerStore } from '../../stores/playerStore'
-import { updateTeamSetup, getRoundTeams, doRequest } from '../../services/api'
-import type { GroupingMode } from '../../services/api'
+import { updateTeamSetup, getRoundTeams, getFreeTeamSetupSongs, doRequest } from '../../services/api'
+import type { FreeTeamSetupOption, GroupingMode } from '../../services/api'
+import type { RoundTeam } from '../../types/round'
 import { RECRUITMENT_OPTIONS } from '../../types/recruitment'
 import RoundSections from '../../components/common/RoundSections.vue'
 import AdminShowFormat from '../../components/admin/AdminShowFormat.vue'
@@ -130,11 +170,16 @@ async function viewTeamScoring() {
 }
 
 // 配置数据
+const blankFreeOptions = (): FreeTeamSetupOption => ({ captainId: null, songId: null })
 const config = reactive({
   teamCount: 5,
   teamSizes: [6, 6, 6, 6, 6] as number[],
-  groupingMode: 'captain' as GroupingMode
+  groupingMode: 'captain' as GroupingMode,
+  freeTeamOptions: Array.from({ length: 5 }, blankFreeOptions)
 })
+const roundTeams = ref<RoundTeam[]>([])
+const freeSongs = ref<Awaited<ReturnType<typeof getFreeTeamSetupSongs>>>([])
+const freeSongsError = ref('')
 
 // 组队模式
 const groupingModes = [
@@ -143,20 +188,23 @@ const groupingModes = [
   { value: 'random', icon: '🎲', name: '随机分组', desc: '管理员一键将全部存活选手随机分入各队' },
   { value: 'balanced', icon: '⚖️', name: '实力均衡分组', desc: '按属性综合分蛇形分配，各队实力尽量均衡' },
   { value: 'captain_draft', icon: '🐍', name: '队长蛇形选人', desc: '队长由系统按实力选出（或管理员指定），蛇形轮流选人' },
-  { value: 'free', icon: '🙋', name: '自由组队', desc: '可先组队再选歌。首位入队者成为队长，可移除队员和锁定队伍。' },
+  { value: 'free', icon: '🙋', name: '自由组队', desc: '选手自行加入队伍，队长确认后可投掷公演骰子。每队可单独指定队长和曲目。' },
   ...RECRUITMENT_OPTIONS
 ]
 
-const savedConfig = ref({ ...config, teamSizes: [...config.teamSizes] })
+const copyConfig = (source = config) => ({
+  ...source, teamSizes: [...source.teamSizes], freeTeamOptions: source.freeTeamOptions.map(option => ({ ...option }))
+})
+const savedConfig = ref(copyConfig())
 const visibleModes = computed(() => config.groupingMode === 'song' || savedConfig.value.groupingMode === 'song'
   ? [{ value: 'song', name: '按歌分组', desc: '按队伍曲目组织分组。' }, ...groupingModes]
   : groupingModes)
+const selectedMode = computed(() => visibleModes.value.find(mode => mode.value === config.groupingMode))
 const hasChanges = computed(() => JSON.stringify(config) !== JSON.stringify(savedConfig.value))
 
 // 可用选手数量（排除管理员和已淘汰的选手）
-const availablePlayers = computed(() => {
-  return playerStore.users.filter(u => u.role !== 'admin' && u.status !== 'eliminated').length
-})
+const activePlayers = computed(() => playerStore.users.filter(u => u.role !== 'admin' && u.status !== 'eliminated'))
+const availablePlayers = computed(() => activePlayers.value.length)
 
 // 总人数 / 队伍数量上限
 const maxTeamSize = 20
@@ -167,6 +215,7 @@ const totalMembers = computed(() => config.teamSizes.reduce((sum, size) => sum +
 // 是否可保存（仅需队伍结构与人数匹配）
 const canSave = computed(() => {
   return loadedRound.value === currentRound.value && totalMembers.value === availablePlayers.value &&
+    (config.groupingMode !== 'free' || !freeSongsError.value) &&
     Number.isInteger(config.teamCount) && config.teamCount >= 1 && config.teamCount <= maxTeams.value &&
     config.teamSizes.length === config.teamCount && config.teamSizes.every(size => Number.isInteger(size) && size >= 1 && size <= maxTeamSize)
 })
@@ -198,24 +247,26 @@ function handleTeamCountChange(value: number) {
   } else if (value < oldCount) {
     config.teamSizes.splice(value)
   }
+  config.freeTeamOptions = Array.from({ length: value }, (_, index) => config.freeTeamOptions[index] || blankFreeOptions())
 }
 
-// 保存配置（只保存队伍结构与分组模式；选曲在选歌页面进行）
 async function handleSave(rebuild: boolean, round = currentRound.value) {
   if (saving.value || loading.value || !canSave.value || round !== currentRound.value) return
   saving.value = true
   try {
-    await updateTeamSetup({
+    const updated = await updateTeamSetup({
       roundId: `round-${round}`,
       teamCount: config.teamCount,
       teamSizes: [...config.teamSizes],
       groupingMode: config.groupingMode,
+      ...(config.groupingMode === 'free' && { freeTeamOptions: config.freeTeamOptions.map(option => ({ ...option })) }),
       rebuild
     })
     if (round === currentRound.value) {
       hasSavedTeams.value = true
-      savedConfig.value = { ...config, teamSizes: [...config.teamSizes] }
-      await loadFormat(round, loadSequence)
+      roundTeams.value = updated
+      savedConfig.value = copyConfig()
+      await Promise.all([loadRoundTeams(round, loadSequence), loadFormat(round, loadSequence)])
     }
     MessagePlugin.success(rebuild ? '队伍已重建' : '配置已保存')
   } catch (e: any) {
@@ -229,7 +280,7 @@ function confirmRebuild() {
   const round = currentRound.value
   const dialog = DialogPlugin.confirm({
     header: `重建第 ${round} 公演的队伍`,
-    body: '此操作会清空本轮的队伍成员、队长和入队申请，再按当前配置创建空队。确定继续？',
+    body: '此操作会清空本轮的成员、队长和入队申请，再按当前配置创建队伍。自由组队中指定的队长会重新入队。确定继续？',
     theme: 'warning',
     onConfirm: () => {
       dialog.destroy()
@@ -241,7 +292,16 @@ function confirmRebuild() {
 
 // 重置
 function handleReset() {
-  Object.assign(config, savedConfig.value, { teamSizes: [...savedConfig.value.teamSizes] })
+  Object.assign(config, copyConfig(savedConfig.value))
+}
+
+async function loadRoundTeams(round: number, sequence: number) {
+  try {
+    const result = await getRoundTeams(`round-${round}`)
+    if (sequence === loadSequence && round === currentRound.value) roundTeams.value = result
+  } catch {
+    // The setup response remains available if a follow-up read fails.
+  }
 }
 
 // 加载数据
@@ -251,18 +311,27 @@ async function loadData() {
   loading.value = true
   loadedRound.value = null
   hasSavedTeams.value = false
+  roundTeams.value = []
+  freeSongs.value = []
+  freeSongsError.value = ''
   format.value = null
   formatError.value = ''
   try {
-    const [prep, teams] = await Promise.all([
+    const [prep, teams, songs] = await Promise.all([
       doRequest<{ groupingMode: typeof config.groupingMode }>(`/admin/round/${round}/preparation`),
       getRoundTeams(`round-${round}`),
+      getFreeTeamSetupSongs(`round-${round}`).then(data => ({ data, error: '' }), () => ({
+        data: [], error: '读取本轮团秀曲库失败，请重新载入后再保存自由组队配置。'
+      })),
       seasonStore.fetchProgress(),
       playerStore.fetchUsers({ pageSize: 1000 })
     ])
     if (sequence !== loadSequence || round !== currentRound.value) return
     loadedRound.value = round
     config.groupingMode = prep?.groupingMode || 'captain'
+    roundTeams.value = teams
+    freeSongs.value = songs.data
+    freeSongsError.value = songs.error
     hasSavedTeams.value = teams.length > 0
     if (hasSavedTeams.value) {
       config.teamCount = teams.length
@@ -271,7 +340,12 @@ async function loadData() {
       config.teamCount = 5
       config.teamSizes = [6, 6, 6, 6, 6]
     }
-    savedConfig.value = { ...config, teamSizes: [...config.teamSizes] }
+    const songByTeam = new Map(songs.data.map(song => [song.teamId, song.songId]))
+    config.freeTeamOptions = Array.from({ length: config.teamCount }, (_, index) => ({
+      captainId: teams[index]?.presetCaptainId || null,
+      songId: songByTeam.get(teams[index]?.id || '') || null
+    }))
+    savedConfig.value = copyConfig()
     await loadFormat(round, sequence)
   } catch (e: any) {
     if (sequence === loadSequence) formatError.value = e.message || '读取公演赛制失败'
@@ -313,216 +387,40 @@ watch(currentRound, () => {
   width: 100%;
 }
 
-.stage-card {
-  border-radius: 14px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
-  border: 1px solid var(--card-border);
+.grouping-selector { display: grid; grid-template-columns: minmax(0, 320px); gap: 7px; }
+.grouping-selector label, .free-setup-row label > span { font-size: .82rem; font-weight: 750; color: var(--ink-muted); }
+.grouping-selector p { margin: 0; font-size: .88rem; }
+.grouping-selector select, .free-setup-row select {
+  min-width: 0;
+  width: 100%;
+  min-height: 38px;
+  padding-inline: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
 }
-
-.page-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 12px;
-
-  h1 {
-    margin: 0 0 4px;
-    font-size: 22px;
-    font-weight: 700;
-  }
-
-  p {
-    margin: 0;
-    color: var(--text-secondary);
-    font-size: 13px;
-  }
-}
-
-.page-head-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.config-section {
-  padding: 8px 0;
-}
-
-.config-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-
-.config-label {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-// 组队模式选择
-.grouping-mode-section {
-  margin-bottom: 8px;
-}
-
-.grouping-mode-options {
+.grouping-selector select:focus-visible, .free-setup-row select:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.free-setup-list { border: 1px solid var(--line); }
+.free-setup-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
-  gap: 10px;
+  grid-template-columns: minmax(75px, .7fr) repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 8px 14px;
+  padding: 10px 12px;
 }
-
-.grouping-mode-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  background: var(--bg-primary);
-  border: 2px solid var(--border-color);
-  border-radius: 12px;
-  cursor: pointer;
-  transition: all 0.2s;
-
-  &:hover {
-    border-color: rgba(102, 126, 234, 0.5);
-    transform: translateY(-2px);
-  }
-
-  &.selected {
-    border-color: #3860df;
-    background: rgba(102, 126, 234, 0.08);
-    box-shadow: 0 4px 12px rgba(102, 126, 234, 0.15);
-  }
-
-  .mode-icon {
-    font-size: 28px;
-  }
-
-  .mode-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-
-    .mode-name {
-      font-size: 15px;
-      font-weight: 700;
-      color: var(--text-primary);
-    }
-
-    .mode-desc {
-      font-size: 12px;
-      color: var(--text-secondary);
-      line-height: 1.4;
-    }
-  }
+.free-setup-row + .free-setup-row { border-top: 1px solid var(--line); }
+.free-setup-row label, .free-setup-team { display: grid; min-width: 0; gap: 4px; }
+.free-setup-team { align-self: center; overflow-wrap: anywhere; }
+.free-setup-team span, .free-setup-note { font-size: .82rem; color: var(--ink-muted); }
+@media (max-width: 650px) {
+  .free-setup-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .free-setup-team { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; }
 }
-
-// 队伍结构：响应式多列，宽屏自动增多，窄屏回单列
-.team-structure {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px;
-  margin-bottom: 16px;
-}
-
-.team-size-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  background: var(--bg-primary);
-  border-radius: 10px;
-  border: 1px solid var(--border-color);
-
-  .team-label {
-    font-size: 14px;
-    color: var(--text-primary);
-    font-weight: 500;
-  }
-
-  :deep(.t-input-number) {
-    width: 90px;
-  }
-}
-
-.config-summary {
-  display: flex;
-  gap: 32px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border-color);
-  flex-wrap: wrap;
-}
-
-.summary-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-
-  .summary-label {
-    font-size: 12px;
-    color: var(--text-secondary);
-  }
-
-  .summary-value {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--text-primary);
-  }
-}
-
-.config-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-
-  :deep(.t-input-number) {
-    width: 120px;
-  }
-}
-
-.actions-bar {
-  margin-top: 24px;
-  display: flex;
-  gap: 12px;
-  justify-content: center;
-}
-
-@media (max-width: 768px) {
-  .t-col {
-    margin-bottom: 16px;
-  }
-
-  .page-head {
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .config-summary {
-    gap: 20px;
-  }
-
-  .actions-bar {
-    flex-direction: column;
-    align-items: stretch;
-
-    :deep(.t-button) {
-      width: 100%;
-    }
-  }
-}
-
 @media (max-width: 480px) {
   .admin-preparation {
     padding: 4px 0;
   }
 
-  .config-header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
 }
 </style>

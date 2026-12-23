@@ -10,6 +10,7 @@ const { lineupTeamIds, planError, pkRosterError, poolNumber, selectStage, stageQ
 const { allocateBallot, normalizeBallot, normalizeBids } = require('./songBallotAllocation')
 const { calculateShowGame } = require('./showStageGame')
 const { draftGames, isSongDraft, draftChallenge, draftRevealed, draftHasTeamScore, draftOrder, totalDraftTurns, draftTurn, openDraftSeats, timeoutSeat } = require('./songDraft')
+const { expireDraftAttempts, expireDraftChallenge, timedDraftScore } = require('./songDraftGames')
 
 const ballotKinds = ['team_show', 'x_show', 'pk_show']
 const collection = () => getCollection('RoundSongBallot')
@@ -24,8 +25,8 @@ async function assertSongBallotAllows(round, kinds, options = {}) {
   }
 }
 
-function ballotRoster(context) {
-  return context.teams.filter(team => team.players.length)
+function ballotRoster(context, ballot) {
+  return context.teams.filter(team => team.players.length && !ballot?.preassignedTeamIds?.includes(team.id))
 }
 
 function canOpenBallot(round, context) {
@@ -101,10 +102,14 @@ async function ballotOptions(round, context, format) {
     if (kind === 'team_show') {
       if (round.groupingMode === 'song') return unavailable('按歌组队时，团秀曲目随组队确定')
       const teamSongs = rows.filter(row => resolveSongType(row, context.songsById.get(row.songId)) === 'team_show')
-      if (teams.some(team => team.songId) || teamSongs.some(row => row.assignedTeamId)) return unavailable('已有团秀分配')
-      const pool = makeTeamSongPool(teamSongs, context)
-      if (pool.stages.length < teams.length) return unavailable('团秀曲目少于本轮队伍数')
-      return { kind, pools: [pool], reason: '' }
+      const preassignedTeamIds = [...new Set([...teams.filter(team => team.songId).map(team => team.id),
+        ...teamSongs.map(row => row.assignedTeamId).filter(Boolean)])].filter(id => teams.some(team => team.id === id))
+      if (round.groupingMode !== 'free' && preassignedTeamIds.length) return unavailable('已有团秀分配')
+      if (preassignedTeamIds.length === teams.length) return unavailable('所有队伍已分配团秀曲目')
+      const assignedSongIds = new Set(teams.map(team => team.songId).filter(Boolean))
+      const pool = makeTeamSongPool(teamSongs.filter(row => !row.assignedTeamId && !assignedSongIds.has(row.songId)), context)
+      if (pool.stages.length < teams.length - preassignedTeamIds.length) return unavailable('可选的团秀曲目少于待选歌的队伍数')
+      return { kind, pools: [pool], reason: '', preassignedTeamIds }
     }
     if (!show?.lineupStrategy) return unavailable('请先配置该秀的选歌与派人策略')
     const problem = planError(show, teams.length) || pkRosterError(show, context)
@@ -161,12 +166,16 @@ async function openSongBallot(round, context, format, { kinds, deadline, mode = 
   const unavailable = options.find(option => option.reason)
   if (unavailable) throw formatError(unavailable.reason, 409)
   const pools = options.flatMap(option => option.pools)
-  const teamIds = ballotRoster(context).map(team => team.id)
+  const preassignedTeamIds = options.find(option => option.kind === 'team_show')?.preassignedTeamIds ?? []
+  if (preassignedTeamIds.length && kinds.length > 1) {
+    throw formatError('已有队伍预分配团秀曲目，请单独为剩余队伍开启团秀选歌', 409)
+  }
+  const teamIds = ballotRoster(context, { preassignedTeamIds }).map(team => team.id)
   const challenges = mode === 'challenge' && gamesByKind && options.map(({ kind }) => ({ kind, game: gamesByKind[kind], attempts: [] }))
   const ballot = {
     _id: kinds.length === 1 ? `${round.id}:${kinds[0]}` : round.id,
     roundId: round.id, gameId: round.gameId ?? context.season.gameId, kinds,
-    mode, sessionId: randomUUID(), pools,
+    mode, sessionId: randomUUID(), pools, ...(preassignedTeamIds.length && { preassignedTeamIds }),
     ...(isSongDraft(mode) && { draft: {
       ...(challenges ? { challenges } : { ...(mode === 'challenge' ? { game } : { turnMinutes }), attempts: [] }),
       ...(mode === 'challenge' && { participation }),
@@ -429,7 +438,7 @@ async function saveClaims(ballot, claims) {
 async function claimSongStage(round, ballot, format, context, actorId, { sessionId, poolId, stageId }) {
   if (ballot?.mode !== 'claim' || ballot.sessionId !== sessionId || ballot.status !== 'open' || ballot.closedEarlyAt ||
       ballot.deadline.getTime() <= Date.now() || !canOpenBallot(round, context)) throw formatError('本轮抢选尚未开放或已截止', 409)
-  const teams = ballotRoster(context)
+  const teams = ballotRoster(context, ballot)
   if (teams.length !== ballot.teamIds.length || teams.some(team => !ballot.teamIds.includes(team.id))) {
     throw formatError('本轮队伍有变动，请联系管理员重新开放抢选', 409)
   }
@@ -463,6 +472,20 @@ function saveDraftChallenge(ballot, challenge) {
   return saveDraft(ballot, draft)
 }
 
+function draftWithExpiredAttempts(ballot) {
+  const { draft, mode, status, deadline, closedEarlyAt } = ballot
+  if (mode !== 'challenge' || status !== 'open' || draftRevealed(draft)) return draft
+  return expireDraftAttempts(draft, Math.min(Date.now(), deadline.getTime(), closedEarlyAt?.getTime() ?? Infinity))
+}
+
+async function saveDraftTimeouts(ballot) {
+  const draft = draftWithExpiredAttempts(ballot)
+  if (draft === ballot.draft) return ballot
+  const saved = await saveDraft(ballot, draft, {}, false)
+  announceSongBallot(saved)
+  return saved
+}
+
 async function setDraftRepresentative(ballot, team, { sessionId, playerId, expectedAttemptId, kind }) {
   if (ballot?.mode !== 'challenge' || ballot.sessionId !== sessionId || ballot.status !== 'open' ||
       ballot.draft.participation === 'all' || ballot.closedEarlyAt || draftRevealed(ballot.draft) || ballot.deadline.getTime() <= Date.now()) {
@@ -472,8 +495,9 @@ async function setDraftRepresentative(ballot, team, { sessionId, playerId, expec
       (playerId !== null && !team.players.some(player => player.id === playerId))) {
     throw formatError('请选择本队队员作为出场代表')
   }
-  const challenge = draftChallenge(ballot.draft, kind)
-  if (!challenge) throw formatError('请选择要调整出场代表的挑战')
+  const current = draftChallenge(ballot.draft, kind)
+  if (!current) throw formatError('请选择要调整出场代表的挑战')
+  const challenge = expireDraftChallenge(current, Date.now())
   const attempt = challenge.attempts.find(item => item.teamId === team.id)
   if (attempt?.value != null) throw formatError('本队成绩已提交，出场代表已锁定', 409)
   if ((attempt?.id ?? null) !== expectedAttemptId) {
@@ -495,8 +519,9 @@ async function saveDraftPreference(ballot, team, playerId, { sessionId, revision
     throw formatError('本轮选歌意向尚未开放或已截止', 409)
   }
   if (!team || !ballot.teamIds.includes(team.id)) throw formatError('只有本轮队员可以修改本队意向', 403)
-  if (!draftHasTeamScore(ballot.draft, team.id)) throw formatError('本队有选手提交挑战成绩后即可填报意向', 409)
-  const { preferences } = ballot.draft
+  const draft = draftWithExpiredAttempts(ballot)
+  if (!draftHasTeamScore(draft, team.id)) throw formatError('本队有选手提交挑战成绩后即可填报意向', 409)
+  const { preferences } = draft
   const previous = preferences.find(item => item.teamId === team.id)
   const isCaptain = team.captainId === playerId
   const changingLock = locked !== undefined
@@ -512,7 +537,7 @@ async function saveDraftPreference(ballot, team, playerId, { sessionId, revision
   const preference = { teamId: team.id, revision: revision + 1, choices: nextChoices,
     locked: changingLock ? locked : Boolean(previous?.locked) }
   if (preference.locked && !preference.choices.length) throw formatError('请先解锁本队意向再清空')
-  return saveDraft(ballot, { ...ballot.draft, preferences: [...preferences.filter(item => item !== previous), preference] })
+  return saveDraft(ballot, { ...draft, preferences: [...preferences.filter(item => item !== previous), preference] })
 }
 
 async function stopDraftPreferences(round, ballot, { sessionId }, adminId, loadContext) {
@@ -525,7 +550,7 @@ async function stopDraftPreferences(round, ballot, { sessionId }, adminId, loadC
 
 async function writeDraftGame(ballot, team, playerId, payload, start) {
   assertDraftAction(ballot, team, payload)
-  const { attemptId, value, kind } = payload
+  const { attemptId, value, kind, moves } = payload
   const challenge = draftChallenge(ballot.draft, kind)
   if (ballot.mode !== 'challenge' || !challenge || draftRevealed(ballot.draft) || typeof attemptId !== 'string' || !/^[\da-f-]{36}$/i.test(attemptId)) {
     throw formatError('当前没有可提交的排位挑战', 409)
@@ -542,16 +567,23 @@ async function writeDraftGame(ballot, team, playerId, payload, start) {
   if (start) {
     if (attempt) return ballot
     if (ballot.deadline.getTime() - now < rules.minimumStartTime) throw formatError('剩余时间不足以开始挑战', 409)
-    return saveDraftChallenge(ballot, { ...challenge, attempts: [...challenge.attempts, { id: attemptId, teamId: team.id, playerId, startedAt: now }] })
+    const boards = rules.makeBoards?.()
+    const next = { id: attemptId, teamId: team.id, playerId, startedAt: now, ...(boards && { boards }) }
+    return saveDraftChallenge(ballot, { ...challenge, attempts: [...challenge.attempts, next] })
   }
   if (!attempt) throw formatError('请先开始本队的正式挑战', 409)
   if (attempt.value != null) return ballot
-  const result = calculateShowGame(challenge.game, { value })
-  if (now - attempt.startedAt < Math.max(rules.minElapsed, challenge.game === 'memory' ? value * 1000 - 500 : 0)) {
-    throw formatError('成绩与本次挑战用时不符', 409)
+  let score
+  if (rules.duration) {
+    score = timedDraftScore(rules, attempt, moves, now)
+  } else {
+    score = calculateShowGame(challenge.game, { value }).value
+    if (now - attempt.startedAt < Math.max(rules.minElapsed, challenge.game === 'memory' ? value * 1000 - 500 : 0)) {
+      throw formatError('成绩与本次挑战用时不符', 409)
+    }
   }
   return saveDraftChallenge(ballot, { ...challenge, attempts: challenge.attempts.map(item =>
-    item === attempt ? { ...item, value: result.value } : item) })
+    item === attempt ? { ...item, value: score } : item) })
 }
 
 function draftSeatOptions(ballot, format, context, turn) {
@@ -655,6 +687,7 @@ async function advanceDraftTurn(round, ballot, context, format, payload, loadCon
 async function progressSongDraft(round, ballot, context, format, earlyAdminId) {
   await assertBallotConfiguration(round, ballot, context, format)
   if (!draftRevealed(ballot.draft)) {
+    ballot = { ...ballot, draft: draftWithExpiredAttempts(ballot) }
     const fields = {}
     if (ballot.mode === 'draw') {
       const basedOn = earlyAdminId ? Date.now() : ballot.deadline.getTime()
@@ -762,7 +795,7 @@ function announceSongBallot(ballot) {
 }
 
 async function assertBallotConfiguration(round, ballot, context, format) {
-  const teams = ballotRoster(context)
+  const teams = ballotRoster(context, ballot)
   if (teams.length !== ballot.teamIds.length || teams.some(team => !ballot.teamIds.includes(team.id))) {
     throw formatError('本轮队伍有变动，请取消选歌后重新开放', 409)
   }
@@ -845,7 +878,7 @@ function scheduleSongBallots(server, loadContext) {
 module.exports = {
   assertSongBallotAllows, ballotKinds, ballotOptions, ballotRoster, canOpenBallot, cancelSongBallot, closeSongBallot,
   claimSongStage, fixedSongSeats, openSongBallot, previewSongPools, readSongBallots, reserveSongSeat, revokeSubmission, rollTeamDice, saveSongBallot, saveTeamPlan, scheduleSongBallots,
-  settleSongBallot, songBallotDue, songPoolsWithDetails, submissionId, withdrawSongAssignments,
+  settleSongBallot, songBallotDue, songPoolsWithDetails, submissionId, withdrawSongAssignments, draftWithExpiredAttempts, saveDraftTimeouts,
   advanceDraftTurn, canPickChallengeSong, draftPreferencePhase, draftSeatOptions, pickDraftSong, saveDraftPreference,
   setDraftPicker, setDraftRepresentative, stopDraftPreferences, writeDraftGame
 }
