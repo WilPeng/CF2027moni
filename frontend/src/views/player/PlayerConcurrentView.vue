@@ -123,7 +123,8 @@ const tasks = computed(() => {
   const state = releaseStatus.value
   const groupingDone = hasTeam.value && (!recruitmentOption.value || state?.recruitmentComplete === true)
   const items = [
-    { title: groupingTitle.value, detail: groupingDesc.value, to: groupingTeamPath.value, done: groupingDone, open: state?.teamReleased || (groupingMode.value === 'song' && state?.songReleased) },
+    { title: groupingTitle.value, detail: groupingDesc.value, to: groupingTeamPath.value, done: groupingDone,
+      open: state?.teamReleased || groupingMode.value === 'flip_recruitment' || (groupingMode.value === 'song' && state?.songReleased) },
     { title: '训练', detail: '抽卡提升属性，完成后确认训练', to: base.value + '/training', done: trainingCompleted.value, open: state?.trainingReleased },
     { title: '抽取发挥值', detail: '完成本轮小游戏并保存成绩', to: base.value + '/performance-draw', done: perfValueDrawn.value, open: state?.performanceReleased },
   ]

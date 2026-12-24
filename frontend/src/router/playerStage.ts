@@ -8,6 +8,7 @@ const teamPages: Record<string, string> = {
   blind_door: 'recruitment',
   seat_challenge: 'recruitment',
   card_recruitment: 'recruitment',
+  flip_recruitment: 'recruitment',
 }
 
 export function playerStagePath(prefix: string, round: number, stage: StageType, groupingMode = 'captain'): string {

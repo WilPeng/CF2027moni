@@ -4,7 +4,8 @@ const { getCollection } = require('../config/db')
 const { getCurrentSeason, generateId, logAction, ACTION_TYPES } = require('../utils/helpers')
 const { roundIds, withRoundMutation, replaceRoundData } = require('../services/performanceMutation')
 const {
-  RECRUITMENT_MODES, RecruitmentError, requireRule, readRecruitment, isRecruiting, prepareRecruitment, resolveRecruitment, sample
+  RECRUITMENT_MODES, FLIP_RECRUITMENT, RecruitmentError, requireRule, readRecruitment, isRecruiting,
+  prepareRecruitment, resolveRecruitment, sample
 } = require('../services/recruitment')
 const Round = require('../models/Round')
 const RoundTeam = require('../models/RoundTeam')
@@ -13,6 +14,7 @@ const AudienceVoteFinalRanking = require('../models/AudienceVoteFinalRanking')
 const User = require('../models/User')
 const { remaining, openDoors, canChallenge, drawnCards, submissionProgress } = require('../services/recruitmentProgress')
 const { recruitmentChat } = require('../services/recruitmentChat')
+const { createFlipRecruitment, seedFlipIntentions, updateFlipRecruitment, flipRecruitmentView } = require('../services/flipRecruitment')
 
 async function loadRoster(round) {
   const scope = { roundId: { $in: roundIds(round) } }
@@ -33,7 +35,7 @@ async function previousRanks(round) {
     .map(entry => [entry.playerId, entry.rank]))
 }
 
-function recruitmentView(round, roster, state, actor, released, ranks) {
+function recruitmentView(round, roster, state, actor, released, ranks, intentionsOpen) {
   const admin = actor.role === 'admin'
   const id = actor.userId
   const { teams, members, players } = roster
@@ -43,10 +45,12 @@ function recruitmentView(round, roster, state, actor, released, ranks) {
   const person = playerId => ({ id: playerId, name: players.get(playerId)?.name || '选手', avatar: players.get(playerId)?.avatar || undefined })
   const assigned = new Set(members.map(member => member.playerId))
   const canAct = released && (admin || players.has(id))
-  const unassigned = [...players.keys()].filter(playerId => !assigned.has(playerId))
+  const flip = round.groupingMode === FLIP_RECRUITMENT
+  const captains = flip ? new Set(teams.map(team => team.captainId)) : new Set()
+  const unassigned = [...players.keys()].filter(playerId => !assigned.has(playerId) && !captains.has(playerId))
   const myTeam = teams.find(team => team.id === captainTeamId)
-  const draws = state ? drawnCards(state, captainTeamId) : 0
-  const card = state?.cards[captainTeamId] || []
+  const draws = state && !flip ? drawnCards(state, captainTeamId) : 0
+  const card = state?.cards?.[captainTeamId] || []
   const offerTeams = phase === 'offers' && !admin
     ? teams.filter(team => state.nominations[team.id] === id).map(team => team.id) : []
   const presentResults = results => results.map(result => ({
@@ -63,16 +67,16 @@ function recruitmentView(round, roster, state, actor, released, ranks) {
     cycle: state?.cycle || 0, doorLimit: state?.doorLimit, cardLimit: state?.cardLimit || 1,
     myDoorLimit: myTeam ? openDoors(state, myTeam, members, unassigned.length) : 0,
     myDraws: draws,
-    mySubmitted: Boolean(state?.playerPicks[id] || state?.responses[id]),
-    captainSubmitted: Boolean(state && captainTeamId && (Object.hasOwn(state.captainPicks, captainTeamId)
+    mySubmitted: Boolean(state?.playerPicks?.[id] || state?.responses?.[id]),
+    captainSubmitted: Boolean(state && !flip && captainTeamId && (Object.hasOwn(state.captainPicks, captainTeamId)
       || Object.hasOwn(state.nominations, captainTeamId))),
     unassignedCount: unassigned.length,
-    progress: admin && (phase === 'collect' || phase === 'offers') ? submissionProgress(state, roster) : undefined,
+    progress: admin && !flip && (phase === 'collect' || phase === 'offers') ? submissionProgress(state, roster) : undefined,
     rankReady: Boolean(Object.keys(ranks).length),
     myRank: ranks[id],
-    myPick: state?.playerPicks[id] || '',
-    myCaptainPicks: state?.captainPicks[captainTeamId] || [],
-    myNomination: state?.nominations[captainTeamId] || '',
+    myPick: state?.playerPicks?.[id] || '',
+    myCaptainPicks: state?.captainPicks?.[captainTeamId] || [],
+    myNomination: state?.nominations?.[captainTeamId] || '',
     offerTeams,
     eligiblePlayers: phase === 'collect' && round.groupingMode === 'blind_door' && captainTeamId
       ? [...players.keys()].filter(playerId => !assigned.has(playerId)).map(person) : [],
@@ -82,14 +86,15 @@ function recruitmentView(round, roster, state, actor, released, ranks) {
       id: team.id, name: team.name, capacity: team.maxMembers, locked: Boolean(team.locked),
       captain: team.captainId ? person(team.captainId) : null,
       members: members.filter(member => member.teamId === team.id).map(member => person(member.playerId)),
-      challengeSeat: state?.seats[team.id] ? person(state.seats[team.id]) : null,
-      challengeRank: ranks[state?.seats[team.id]],
+      challengeSeat: state?.seats?.[team.id] ? person(state.seats[team.id]) : null,
+      challengeRank: ranks[state?.seats?.[team.id]],
       seatCandidates: admin && ['setup', 'review', 'free'].includes(phase) && round.groupingMode === 'seat_challenge'
         ? members.filter(member => member.teamId === team.id && member.playerId !== team.captainId && ranks[member.playerId])
           .map(member => ({ ...person(member.playerId), rank: ranks[member.playerId] })) : []
     })),
     history: rounds.map(entry => ({ cycle: entry.cycle, results: presentResults(entry.results), progress: admin ? entry.progress : undefined })),
-    results: presentResults(state?.results || [])
+    results: presentResults(state?.results || []),
+    flip: flip ? flipRecruitmentView(state, roster, actor, person, intentionsOpen) : undefined
   }
 }
 
@@ -288,6 +293,27 @@ function createRecruitmentRouter(getRound) {
           && season?.currentRound === current.index && season?.currentStage === 'concurrent')
         let state = saved?.mode === current.groupingMode ? saved : null
         if (chat) return recruitmentChat(current, roster, state, req.user, released, req.method === 'POST' ? req.body : null)
+        if (current.groupingMode === FLIP_RECRUITMENT) {
+          state = state ? structuredClone(state) : createFlipRecruitment(current)
+          const intentionsOpen = released || (state.phase === 'setup' && season?.id === current.seasonId
+            && season.currentRound === current.index && ['preparation', 'captain_vote', 'concurrent'].includes(season.currentStage))
+          const participant = req.user.role === 'admin' || roster.players.has(req.user.userId)
+          const seeded = participant && intentionsOpen && state.phase !== 'completed' && seedFlipIntentions(state, roster)
+          if (req.method === 'POST') {
+            const changes = updateFlipRecruitment(state, roster, req.user, req.body, { released, intentionsOpen })
+            await saveRosterChanges(current, state, roster, changes)
+            if (changes.length) Object.assign(roster, await loadRoster(current))
+            if (req.user.role === 'admin') {
+              const { action, teamId, targetPlayerId } = req.body
+              const detail = [action, teamId, targetPlayerId].filter(Boolean).join(' · ')
+              logAction(req.user.userId, req.user.name || 'admin', 'admin', ACTION_TYPES.TEAM_CHANGE, 'round',
+                current.id, `翻牌选人 · ${detail}`)
+            }
+          } else if (seeded) {
+            await saveRosterChanges(current, state, roster, [])
+          }
+          return recruitmentView(current, roster, state, req.user, released, {}, intentionsOpen)
+        }
         if (req.method === 'POST') {
           requireRule(released, '请先在当前公演的并发行动中开放组队。')
           await updateRecruitment(current, roster, state, req.user, req.body)

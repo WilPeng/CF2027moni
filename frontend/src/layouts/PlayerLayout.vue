@@ -240,6 +240,7 @@ watch(() => realtime.tick, () => {
 })
 
 import { GAMES, getGameById } from '../config/games'
+import { isFlipPreparation } from '../types/recruitment'
 
 const gamePrefix = computed(() => `/games/${authStore.currentGameId}`)
 const gameName = computed(() => {
@@ -377,6 +378,10 @@ function getGroupingMode(round: number): GroupingMode {
   return releasedMode || groupingModeCache.value[round] || 'captain'
 }
 
+function showFlipEntry(round: number): boolean {
+  return round === currentRoundNumber.value && isFlipPreparation(getGroupingMode(round), seasonStore.currentStage)
+}
+
 // 主阶段列表（不含并发子行动）
 const MAIN_STAGES: StageType[] = STAGE_ORDER.filter(
   type => !CONCURRENT_ACTIONS.includes(type)
@@ -389,6 +394,7 @@ function getRoundStages(round: number): { type: StageType; icon: string; name: s
   let releasedStages: StageType[] = released
     .map(action => ACTION_TO_STAGE[action])
     .filter(Boolean)
+  if (showFlipEntry(round) && !releasedStages.includes('teaming')) releasedStages.unshift('teaming')
 
   // 按歌分组：组队环节即选歌，隐藏独立"选歌"入口
   if (groupingMode === 'song') {
@@ -406,7 +412,7 @@ function getRoundStages(round: number): { type: StageType; icon: string; name: s
   return ordered.map(type => ({
     type,
     icon: stageConfig[type].icon,
-    name: stageConfig[type].name
+    name: type === 'teaming' && groupingMode === 'flip_recruitment' ? '翻牌选人' : stageConfig[type].name
   }))
 }
 
@@ -460,6 +466,7 @@ function getRoundStatusText(round: number): string {
 // 检查阶段是否可访问
 function isStageAccessible(round: number, stage: StageType): boolean {
   if (isEliminated.value && PARTICIPATION_STAGES.includes(stage)) return false
+  if (stage === 'teaming' && showFlipEntry(round)) return true
   return seasonStore.isStageAccessible(round, stage)
 }
 

@@ -4131,6 +4131,96 @@ test('configurable card counts reveal new candidates without replaying a draw', 
   assert.equal((await post(captainA, { action: 'draw', cycle: 1, expectedDraws: 2 })).status, 409)
 })
 
+test('flip recruitment uses live intentions, keeps drawn players reserved and admits selections immediately', async t => {
+  const { request, post, view, admin, captainA, captainB, third, fourth, roundId } = await recruitmentFixture(t, 'flip_recruitment', [2, 3])
+  data.Season[0].currentStage = 'preparation'
+  data.Round.find(round => round.id === roundId).teamReleased = false
+  const initial = await view(third)
+  assert.equal(initial.phase, 'setup')
+  assert.equal(initial.flip.cardsPerDraw, 3)
+  assert.equal(initial.flip.canEditIntentions, true)
+  assert.deepEqual(Object.keys(initial.flip.myIntentions), ['a', 'b'])
+  assert.ok(Object.values(initial.flip.myIntentions).every(value => typeof value === 'boolean'))
+  assert.deepEqual((await view(third)).flip.myIntentions, initial.flip.myIntentions)
+  assert.equal(initial.flip.intentions, undefined)
+  assert.deepEqual(initial.flip.hands, [])
+  assert.equal((await view(captainA)).flip.myIntentions, undefined)
+  assert.equal((await view(admin)).flip.intentions.length, 3)
+  assert.equal((await post(third, { action: 'randomize-intentions', targetPlayerId: 'fourth' })).status, 403)
+  assert.equal((await post(third, { action: 'randomize-intentions' })).status, 200)
+
+  const set = (teamId, targetPlayerId, willing) => post(admin, { action: 'set-intention', teamId, targetPlayerId, willing })
+  for (const id of ['third', 'fourth', 'fifth']) {
+    assert.equal((await set('a', id, id !== 'fifth')).status, 200)
+    assert.equal((await set('b', id, true)).status, 200)
+  }
+  assert.equal((await post(admin, { action: 'set-cards-per-draw', cardsPerDraw: 0 })).status, 400)
+  assert.equal((await post(admin, { action: 'set-cards-per-draw', cardsPerDraw: 2 })).status, 200)
+  assert.equal((await post(admin, { action: 'start', cycle: 0 })).status, 409)
+
+  data.Season[0].currentStage = 'concurrent'
+  data.Round.find(round => round.id === roundId).teamReleased = true
+  assert.equal((await post(admin, { action: 'start', cycle: 0 })).status, 200)
+  const draw = (token, teamId, cycle = 1) => post(token, { action: 'draw-cards', teamId, cycle })
+  const decide = (token, teamId, playerId, cycle = 1) => post(token, { action: 'decide-card', teamId, playerId, cycle })
+  assert.equal((await draw(third, 'a')).status, 403)
+  assert.equal((await draw(captainA, 'b')).status, 403)
+  const first = (await draw(captainA, 'a')).json.data.flip.hands[0]
+  assert.equal(first.order, 1)
+  assert.deepEqual(first.cards.map(person => person.id).sort(), ['fourth', 'third'])
+  assert.deepEqual((await draw(captainA, 'a')).json.data.flip.hands[0], first)
+  assert.equal((await view(captainB)).flip.hands.length, 1)
+  assert.equal((await view(captainB)).flip.hands[0].available, undefined)
+  assert.equal((await decide(captainA, 'a', 'fifth')).status, 400)
+  assert.equal((await post(third, { action: 'set-intention', teamId: 'a', willing: false })).status, 200)
+  assert.equal((await decide(admin, 'a', 'third')).status, 200)
+  assert.equal((await view(third)).myTeamId, 'a')
+  assert.equal((await decide(captainA, 'a', 'fourth')).status, 409)
+  assert.equal((await post(admin, { action: 'set-cards-per-draw', cycle: 1, cardsPerDraw: 1 })).status, 200)
+
+  const second = (await draw(admin, 'b')).json.data.flip.hands[1]
+  assert.equal(second.order, 2)
+  assert.deepEqual(second.cards.map(person => person.id), ['fifth'])
+  const review = (await decide(captainB, 'b', '')).json.data
+  assert.equal(review.phase, 'review')
+  assert.equal(review.flip.hands[0].cards[0].id, 'fifth')
+  assert.deepEqual(review.history[0].results.map(result => result.player.id), ['third'])
+  assert.equal((await post(admin, { action: 'finish', cycle: 1, autoFill: true })).status, 409)
+
+  assert.equal((await post(admin, { action: 'repeat', cycle: 1, cardsPerDraw: 2 })).status, 200)
+  assert.equal((await draw(captainB, 'b')).status, 409)
+  const next = (await draw(captainB, 'b', 2)).json.data.flip.hands[0]
+  assert.deepEqual(next.cards.map(person => person.id).sort(), ['fifth', 'fourth'])
+  assert.equal((await decide(captainB, 'b', 'fourth', 2)).json.data.phase, 'review')
+  assert.equal((await view(fourth)).myTeamId, 'b')
+  assert.equal((await post(admin, { action: 'repeat', cycle: 2 })).status, 200)
+  assert.equal((await draw(captainB, 'b', 3)).status, 200)
+  assert.equal((await decide(captainB, 'b', 'fifth', 3)).json.data.phase, 'review')
+  assert.equal((await post(admin, { action: 'finish', cycle: 3 })).json.data.phase, 'completed')
+  assert.equal((await request('/concurrent/release-status?roundId=round-2', { token: captainA })).json.data.recruitmentComplete, true)
+  assert.equal(data.RoundTeamMember.length, 5)
+})
+
+test('concurrent flip draws consume one shared pool and support an empty hand', async t => {
+  const { post, view, admin, captainA, captainB } = await recruitmentFixture(t, 'flip_recruitment', [2, 3])
+  for (const teamId of ['a', 'b']) {
+    for (const targetPlayerId of ['third', 'fourth', 'fifth']) {
+      await post(admin, { action: 'set-intention', teamId, targetPlayerId, willing: true })
+    }
+  }
+  assert.equal((await post(admin, { action: 'start', cycle: 0 })).status, 200)
+  const deals = await Promise.all([[captainA, 'a'], [captainB, 'b']].map(([token, teamId]) =>
+    post(token, { action: 'draw-cards', teamId, cycle: 1 })))
+  assert.deepEqual(deals.map(result => result.status), [200, 200])
+  const hands = (await view(admin)).flip.hands.sort((a, b) => a.order - b.order)
+  assert.deepEqual(hands.map(hand => [hand.order, hand.cards.length]), [[1, 3], [2, 0]])
+  assert.equal(new Set(hands.flatMap(hand => hand.cards.map(person => person.id))).size, 3)
+  const pass = teamId => post(admin, { action: 'decide-card', teamId, cycle: 1, playerId: '' })
+  assert.equal((await pass(hands[1].teamId)).json.data.phase, 'collect')
+  assert.equal((await pass(hands[0].teamId)).json.data.phase, 'review')
+  assert.equal((await view(admin)).results.length, 0)
+})
+
 test('legacy rounds move references before removal and preserve ambiguous duplicates', async () => {
   resetFixtures()
   data.Round.push(

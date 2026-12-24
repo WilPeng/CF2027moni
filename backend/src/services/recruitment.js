@@ -1,7 +1,8 @@
 const { randomInt } = require('node:crypto')
 const { getCollection } = require('../config/db')
 
-const RECRUITMENT_MODES = ['blind_door', 'seat_challenge', 'card_recruitment']
+const FLIP_RECRUITMENT = 'flip_recruitment'
+const RECRUITMENT_MODES = ['blind_door', 'seat_challenge', 'card_recruitment', FLIP_RECRUITMENT]
 const GROUPING_MODES = [
   'captain', 'song', 'captain_choice', 'random', 'balanced', 'captain_draft', 'free', ...RECRUITMENT_MODES
 ]
@@ -29,7 +30,7 @@ function readRecruitment(round) {
 }
 
 function isRecruiting(state) {
-  return Boolean(state && state.phase !== 'completed')
+  return Boolean(state && !['setup', 'completed'].includes(state.phase))
 }
 
 async function recruitmentProgressError(season, roundIndex, stage) {
@@ -83,7 +84,7 @@ function prepareRecruitment({ mode, teams, members, players, ranks, requestedSea
     requireRule(sizes.get(team.id) <= team.maxMembers, `${team.name}已超过队伍容量。`)
   }
   const unassigned = [...players.keys()].filter(id => !roster.has(id))
-  requireRule(unassigned.length, '所有选手都已有队伍。请先留出参与招募的选手。')
+  requireRule(unassigned.length || mode === FLIP_RECRUITMENT, '所有选手都已有队伍。请先留出参与招募的选手。')
   requireRule(teams.reduce((sum, team) => sum + team.maxMembers, 0) >= players.size, '总席位不足，请先调整队伍容量。')
 
   const seats = {}
@@ -141,6 +142,6 @@ function resolveRecruitment(state, teams, members, activeIds) {
 }
 
 module.exports = {
-  GROUPING_MODES, RECRUITMENT_MODES, RecruitmentError, requireRule, readRecruitment, isRecruiting,
+  GROUPING_MODES, RECRUITMENT_MODES, FLIP_RECRUITMENT, RecruitmentError, requireRule, readRecruitment, isRecruiting,
   prepareRecruitment, resolveRecruitment, sample, recruitmentProgressError
 }

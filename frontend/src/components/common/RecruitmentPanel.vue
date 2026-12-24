@@ -1,5 +1,7 @@
 <template>
-  <section class="recruitment" :data-mode="state?.mode" aria-label="本轮组队玩法">
+  <FlipRecruitmentBoard v-if="state?.flip" :state="state" :flip="state.flip" :admin="admin"
+    :busy="saving" :error="error" @action="send" @manage-roster="emit('manage-roster')" />
+  <section v-else class="recruitment" :data-mode="state?.mode" aria-label="本轮组队玩法">
     <header class="recruit-hero">
       <div>
         <p v-if="state?.cycle" class="hero-meta">第 {{ state.cycle }} 回合 <span>{{ phaseLabel }}</span></p>
@@ -286,6 +288,7 @@ import { RECRUITMENT_OPTIONS } from '../../types/recruitment'
 import type { RecruitmentAction, RecruitmentState } from '../../types/recruitment'
 import RoundSections from './RoundSections.vue'
 import RecruitmentInbox from './RecruitmentInbox.vue'
+import FlipRecruitmentBoard from './FlipRecruitmentBoard.vue'
 import UserAvatar from './UserAvatar.vue'
 
 const props = defineProps<{ roundId: string; admin?: boolean }>()
@@ -313,7 +316,7 @@ const option = computed(() => RECRUITMENT_OPTIONS.find(item => item.value === st
 const phaseLabel = computed(() => {
   const view = state.value
   if (!view) return ''
-  if (view.phase === 'collect') return { blind_door: '开门盲选中', seat_challenge: '挑战报名中', card_recruitment: '抽卡招募中' }[view.mode]
+  if (view.phase === 'collect') return { blind_door: '开门盲选中', seat_challenge: '挑战报名中', card_recruitment: '抽卡招募中', flip_recruitment: '翻牌选人中' }[view.mode]
   return { setup: '待开始', offers: '等待邀约回复', review: '回合已揭晓', free: '自由招募', completed: '组队结束' }[view.phase]
 })
 const tabs = computed<{ key: Tab; label: string }[]>(() => [
@@ -410,9 +413,10 @@ async function send(action: RecruitmentAction) {
   request++
   try {
     const before = state.value?.phase
-    const view = await updateRecruitment(props.roundId, { ...action, ...(state.value?.cycle ? { cycle: state.value.cycle } : {}) })
+    const cycle = state.value?.cycle
+    const view = await updateRecruitment(props.roundId, { ...action, ...(cycle || state.value?.flip ? { cycle } : {}) })
     apply(view, action.action !== 'draw')
-    if (['start', 'repeat', 'advance', 'join', 'finish'].includes(action.action)) emit('roster-change')
+    if (['start', 'repeat', 'advance', 'join', 'finish', 'decide-card'].includes(action.action)) emit('roster-change')
     if (before !== view.phase) tab.value = 'stage'
     MessagePlugin.success('操作已保存')
   } catch (issue) {

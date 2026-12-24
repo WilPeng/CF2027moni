@@ -190,6 +190,7 @@ import { useSfRealtimeStore } from '../stores/sfRealtimeStore'
 import { STAGE_ORDER, CONCURRENT_ACTIONS } from '../types/season'
 import type { StageType } from '../types/season'
 import type { GroupingMode } from '../services/api'
+import { isFlipPreparation } from '../types/recruitment'
 
 const authStore = useAuthStore()
 const seasonStore = useSeasonStore()
@@ -344,6 +345,7 @@ function getRoundStageList(round: number): { key: StageType; icon: string; text:
   let releasedKeys: StageType[] = released
     .map(action => ACTION_TO_STAGE_KEY[action])
     .filter(Boolean)
+  if (showFlipEntry(round) && !releasedKeys.includes('teaming')) releasedKeys.unshift('teaming')
 
   // 按歌分组：组队环节即选歌，隐藏独立"选歌"管理入口
   if (groupingMode === 'song') {
@@ -411,6 +413,7 @@ function isCurrent(round: number, stage: StageType): boolean {
 
 // 检查阶段是否可见（已完成或当前；并发子行动由开放状态控制，进入列表即显示）
 function isStageVisible(round: number, stage: StageType): boolean {
+  if (stage === 'teaming' && showFlipEntry(round)) return true
   // 意向匹配管理入口：组队释放即显示
   if (stage === 'captain_choice') {
     return seasonStore.isConcurrentActionReleased(round, 'team')
@@ -420,6 +423,10 @@ function isStageVisible(round: number, stage: StageType): boolean {
   }
   const status = seasonStore.getStageStatus(round, stage)
   return status === 'completed' || status === 'current'
+}
+
+function showFlipEntry(round: number): boolean {
+  return round === currentRoundNumber.value && isFlipPreparation(getGroupingMode(round), seasonStore.currentStage)
 }
 
 // 检查路由是否激活
