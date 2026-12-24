@@ -184,7 +184,8 @@
           >
             <t-option value="random" label="🎰 随机老虎机（随机）" />
             <t-option value="pointer" label="🎯 摆动指针（反应）" />
-            <t-option value="balloon_pop" label="🎈 旋转指针扎气球" />
+            <t-option value="balloon_pop_weighted" label="🎈 旋转指针扎气球（按颜色计分）" />
+            <t-option value="balloon_pop" label="🎈 旋转指针扎气球（按个数）" />
             <t-option value="speed" label="⚡ 手速挑战（连击）" />
             <t-option value="strategy" label="🧠 策略抉择（风险）" />
             <t-option value="reflex" label="🔴 反应力（变灯点击）" />
@@ -226,7 +227,7 @@ import { useTeamStore } from '../../stores/teamStore'
 import { usePlayerStore } from '../../stores/playerStore'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import type { PerformanceGenerationMode } from '../../types/performance'
-import { BALLOON_MAX_SCORE } from '../../utils/balloonPop'
+import { BALLOON_FULL_SCORE, WEIGHTED_BALLOON_FULL_SCORE } from '../../utils/balloonPop'
 import {
   setPerformanceGenerationMode,
   setConcurrentRelease,
@@ -304,6 +305,7 @@ const isLowerBetter = computed(() => LOWER_BETTER_MODES.includes(generationMode.
 const MODE_NAMES: Record<string, string> = {
   random: '随机分数', pointer: '摆动指针', speed: '手速挑战', strategy: '策略抉择',
   balloon_pop: '旋转指针扎气球（个）',
+  balloon_pop_weighted: '旋转指针扎气球（分）',
   reflex: '反应力(ms)', memory: '记忆配对(秒)', bomb: '数字炸弹(秒)', spot_diff: '找不同(秒)', math: '算术(秒)'
 }
 const genModeZh = computed(() => MODE_NAMES[generationMode.value] || generationMode.value)
@@ -340,6 +342,7 @@ const MODE_HINTS: Record<string, string> = {
   random: '选手端点击后随机给出 0~100 分',
   pointer: '指针 0~100 摆动，越靠中间分数越高',
   balloon_pop: '停止旋转指针并向上投掷，扎破的气球越多，成绩越高',
+  balloon_pop_weighted: '扎破不同颜色的气球得 1 至 5 分，成绩为总分',
   speed: '限时快速点击，成绩为点击次数',
   strategy: '选择风险档位（30~50 / 20~70 / 0~100）',
   reflex: '变绿后点击，成绩为反应时间（毫秒，越小越好）',
@@ -386,8 +389,13 @@ async function handleGenerationModeChange(value: string | number | boolean) {
 }
 
 // ==================== 生成 ====================
+const BALLOON_FULL_SCORES: Partial<Record<PerformanceGenerationMode, number>> = {
+  balloon_pop: BALLOON_FULL_SCORE,
+  balloon_pop_weighted: WEIGHTED_BALLOON_FULL_SCORE,
+}
+
 function generateRandomValue(): number {
-  const max = generationMode.value === 'balloon_pop' ? BALLOON_MAX_SCORE : 100
+  const max = BALLOON_FULL_SCORES[generationMode.value] ?? 100
   return Math.floor(Math.random() * (max + 1))
 }
 

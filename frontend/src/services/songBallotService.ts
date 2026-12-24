@@ -4,7 +4,7 @@ import type { PerformanceGenerationMode } from '../types/performance'
 export type BallotKind = 'team_show' | 'x_show' | 'pk_show'
 export type BallotMode = 'ranked' | 'bidding' | 'claim' | 'challenge' | 'draw'
 export type TimedDraftGame = 'number_grid' | 'odd_tile' | 'pattern_echo'
-export type DraftGame = Extract<PerformanceGenerationMode, 'speed' | 'reflex' | 'memory' | 'math' | 'balloon_pop'> | TimedDraftGame
+export type DraftGame = Extract<PerformanceGenerationMode, 'speed' | 'reflex' | 'memory' | 'math' | 'balloon_pop' | 'balloon_pop_weighted'> | TimedDraftGame
 
 export const draftGames: Record<DraftGame, { name: string; rule: string; unit: string; duration?: number }> = {
   number_grid: { name: '数字顺点', rule: '在 5×5 方格中从 1 点到 25。点错清空高亮，从 1 重来，计时继续。超时记 120 秒', unit: '秒', duration: 120 },
@@ -14,7 +14,8 @@ export const draftGames: Record<DraftGame, { name: string; rule: string; unit: s
   reflex: { name: '变灯反应', rule: '反应用时从短到长，抢跑按 9,999 毫秒记', unit: '毫秒' },
   memory: { name: '记忆配对', rule: '完成用时从短到长', unit: '秒' },
   math: { name: '极速算术', rule: '答对题数从高到低', unit: '题' },
-  balloon_pop: { name: '旋转指针扎气球', rule: '停止指针后向上投掷，按扎破的气球数从高到低排位', unit: '个' },
+  balloon_pop_weighted: { name: '旋转指针扎气球（按颜色计分）', rule: '扎破不同颜色的气球得 1 至 5 分，按总分从高到低排位', unit: '分' },
+  balloon_pop: { name: '旋转指针扎气球（按个数）', rule: '停止指针后向上投掷，按扎破的气球数从高到低排位', unit: '个' },
 }
 
 export function isTimedDraftGame(game?: DraftGame): game is TimedDraftGame {

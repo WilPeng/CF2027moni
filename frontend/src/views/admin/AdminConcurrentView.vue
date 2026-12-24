@@ -135,7 +135,8 @@ async function loadData() {
 const MODE_NAMES: Record<string, { name: string; icon: string; desc: string }> = {
   random: { name: '随机老虎机', icon: '🎰', desc: '纯随机抽取' },
   pointer: { name: '摆动指针', icon: '🎯', desc: '反应与时机' },
-  balloon_pop: { name: '旋转指针扎气球', icon: '🎈', desc: '抓准时机停止并投掷，扎破越多成绩越高' },
+  balloon_pop_weighted: { name: '旋转指针扎气球（按颜色计分）', icon: '🎈', desc: '每种颜色 1 至 5 分，按扎破的气球总分计成绩' },
+  balloon_pop: { name: '旋转指针扎气球（按个数）', icon: '🎈', desc: '抓准时机停止并投掷，扎破越多成绩越高' },
   speed: { name: '手速挑战', icon: '⚡', desc: '快速连击' },
   strategy: { name: '策略抉择', icon: '🧠', desc: '风险权衡' },
   reflex: { name: '反应力', icon: '🔴', desc: '变灯点击' },

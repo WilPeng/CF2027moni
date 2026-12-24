@@ -22,7 +22,7 @@ const { calcTeamRating, DEFAULT_TEAM_RATING_RULES, normalizeTeamRatingRules } = 
 const { RATING_TEXTS, computeRatingFaces, rollPlayerRating, calcPlayerScore } = require('../services/playerPerformanceScoring')
 const { needsFreeTeamApproval, freeTeamApprovalRequired } = require('../services/freeTeamMembership')
 const { approvalProbability, DEFAULT_VOTE_TUNING, SHOW_JUDGE_COUNT, seededRandom } = require('../services/showAudienceScoring')
-const { SHOW_GAME_MODES, BALLOON_MAX_SCORE } = require('../services/showStageGameConfig')
+const { SHOW_GAME_MODES, BALLOON_GAME_RULES } = require('../services/showStageGameConfig')
 const { createPerformanceFormatRouter, restartShowFormat, previewTeamShowVotes } = require('./performanceFormat')
 const { generateAudienceVoteForRound, clearAudienceVote, randomChineseName, randomGender, randomAge, randomOccupation, teamMatrixVisible } = require('../services/audienceVoteService')
 const PerformanceValue = require('../models/PerformanceValue')
@@ -45,12 +45,12 @@ function hasPerformanceValue(value) {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
-function isBalloonCount(value) {
-  return Number.isInteger(value) && value >= 0 && value <= BALLOON_MAX_SCORE
+function isBalloonScore(value, rules) {
+  return Number.isInteger(value) && value >= 0 && value <= rules.maxValue
 }
 
 function fallbackPerformanceRange(scores, mode) {
-  if (!scores.length) return { min: 0, max: mode === 'balloon_pop' ? BALLOON_MAX_SCORE : 100 }
+  if (!scores.length) return { min: 0, max: BALLOON_GAME_RULES.get(mode)?.fullScore ?? 100 }
   if (timeModes.includes(mode)) {
     const slowest = Math.ceil(Math.max(...scores))
     return { min: slowest + 1, max: slowest + 30 }
@@ -1393,7 +1393,7 @@ router.post('/player-generate', auth, async (req, res) => {
       if (hasPerformanceValue(existing?.performanceValue)) {
         return res.status(409).json({ success: false, error: '您已生成过发挥值，不可重复', code: 'ALREADY_GENERATED', data: { performanceValue: existing.performanceValue } })
       }
-      if (state?.generationMode === 'balloon_pop') {
+      if (BALLOON_GAME_RULES.has(state?.generationMode)) {
         return res.status(409).json({ success: false, error: '请完成扎气球挑战后提交成绩', code: 'PLAY_REQUIRED' })
       }
       const value = randomInt(0, 100)
@@ -1432,10 +1432,10 @@ router.post('/admin-generate', auth, requireAdmin, async (req, res) => {
     const rId = round.id
 
     const state = await PerformanceRoundState.findOne(filter)
-    const balloonMode = state?.generationMode === 'balloon_pop'
-    const value = hasPerformanceValue(manualValue) ? manualValue : randomInt(0, balloonMode ? BALLOON_MAX_SCORE : 100)
-    if (balloonMode && !isBalloonCount(value)) {
-      return res.status(400).json({ success: false, error: '气球数量超出可提交的范围', code: 'INVALID_PARAMS' })
+    const balloonRules = BALLOON_GAME_RULES.get(state?.generationMode)
+    const value = hasPerformanceValue(manualValue) ? manualValue : randomInt(0, balloonRules?.fullScore ?? 100)
+    if (balloonRules && !isBalloonScore(value, balloonRules)) {
+      return res.status(400).json({ success: false, error: '扎气球成绩超出可提交的范围', code: 'INVALID_PARAMS' })
     }
 
     // 查找选手所在队伍（兼容两种 roundId 格式）
@@ -1677,8 +1677,9 @@ router.post('/player-status/save', auth, async (req, res) => {
       const updates = pending.filter(player => !onlyMissing || !hasPerformanceValue(byPlayer.get(player.playerId)?.performanceValue))
       if (updates.length) {
         const state = await PerformanceRoundState.findOne(filter)
-        if (state?.generationMode === 'balloon_pop' && updates.some(player => !isBalloonCount(player.performanceValue))) {
-          return res.status(400).json({ success: false, error: '气球数量超出可提交的范围', code: 'INVALID_PARAMS' })
+        const balloonRules = BALLOON_GAME_RULES.get(state?.generationMode)
+        if (balloonRules && updates.some(player => !isBalloonScore(player.performanceValue, balloonRules))) {
+          return res.status(400).json({ success: false, error: '扎气球成绩超出可提交的范围', code: 'INVALID_PARAMS' })
         }
         const now = new Date().toISOString()
         await getCollection('PerformanceValue').bulkWrite(updates.map(({ playerId, performanceValue }) => {

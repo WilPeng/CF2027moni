@@ -97,7 +97,8 @@
         <p class="hint">指针在 0 ~ 100 之间摆动，停得越靠近中间（100）分数越高，两侧为 0</p>
       </div>
 
-      <BalloonPopGame v-else-if="mode === 'balloon_pop'" :authorize-start="authorizeGameStart" @finish="finishDraw" />
+      <BalloonPopGame v-else-if="mode === 'balloon_pop' || mode === 'balloon_pop_weighted'" :key="mode"
+        :weighted="mode === 'balloon_pop_weighted'" :authorize-start="authorizeGameStart" @finish="finishDraw" />
 
       <!-- 手速模式：限定时间内连击 -->
       <div v-else-if="mode === 'speed'" class="speed-mode">
@@ -406,7 +407,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { getPlayerPerformanceStatus, savePerformancePlayerStatus, getPerformanceRoundStatus, getConcurrentReleaseStatus } from '../../services/api'
 import type { PerformanceGenerationMode } from '../../types/performance'
 import type { ShowStageGameAdapter } from '../../types/showStageExperience'
-import { BALLOON_MAX_SCORE } from '../../utils/balloonPop'
+import { BALLOON_FULL_SCORE, WEIGHTED_BALLOON_FULL_SCORE } from '../../utils/balloonPop'
 
 const props = defineProps<{ stageGame?: ShowStageGameAdapter }>()
 const songDraft = computed(() => props.stageGame?.purpose === 'song-draft')
@@ -487,6 +488,7 @@ const modeLabel = computed(() => {
     random: '🎰 随机老虎机（纯随机）',
     pointer: '🎯 摆动指针（反应与时机）',
     balloon_pop: '🎈 旋转指针扎气球',
+    balloon_pop_weighted: '🎈 旋转指针扎气球（按颜色计分）',
     speed: '⚡ 手速挑战（快速连击）',
     strategy: '🧠 策略抉择（风险权衡）',
     reflex: '🔴 反应力测试（变灯点击）',
@@ -531,6 +533,7 @@ const valueUnit = computed(() => {
 const resultText = computed(() => {
   if (myValue.value === null) return ''
   if (mode.value === 'balloon_pop') return '已记录扎破的气球数'
+  if (mode.value === 'balloon_pop_weighted') return '已记录扎破气球的总分'
   if (props.stageGame && mode.value === 'math') return '已记录答对的题数'
   if (props.stageGame && mode.value === 'bomb') return '已记录安全试探的次数'
   if (isLowerBetter.value) {
@@ -546,7 +549,8 @@ const resultText = computed(() => {
 
 const valueClass = computed(() => {
   const v = myValue.value ?? 0
-  if (mode.value === 'balloon_pop') return v === BALLOON_MAX_SCORE ? 'high' : v > 0 ? 'good' : 'low'
+  if (mode.value === 'balloon_pop') return v >= BALLOON_FULL_SCORE * 0.7 ? 'high' : v > 0 ? 'good' : 'low'
+  if (mode.value === 'balloon_pop_weighted') return v >= WEIGHTED_BALLOON_FULL_SCORE * 0.7 ? 'high' : v > 0 ? 'good' : 'low'
   if (isLowerBetter.value) return 'good'
   if (v >= 70) return 'high'
   if (v >= 40) return 'good'
@@ -1219,7 +1223,7 @@ async function loadData() {
       getPerformanceRoundStatus(roundId).catch(() => null)
     ])
     isReleased.value = !!release?.performanceReleased
-    const validModes = ['random', 'pointer', 'balloon_pop', 'speed', 'strategy', 'reflex', 'memory', 'bomb', 'spot_diff', 'math']
+    const validModes = ['random', 'pointer', 'balloon_pop', 'balloon_pop_weighted', 'speed', 'strategy', 'reflex', 'memory', 'bomb', 'spot_diff', 'math']
     if (roundStatus?.generationMode && validModes.includes(roundStatus.generationMode)) {
       mode.value = roundStatus.generationMode
     }

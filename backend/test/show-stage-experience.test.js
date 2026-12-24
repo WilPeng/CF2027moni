@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { SHOW_GAME_MODES, calculateShowGame, showGameKey } = require('../src/services/showStageGame')
 const { addShowFilms } = require('../src/services/showStageFilm')
-const { draftOrder } = require('../src/services/songDraft')
+const { draftGames, draftOrder } = require('../src/services/songDraft')
 
 test('stage games normalize opposite score directions and draw random outcomes on the server', () => {
   const maximum = (_min, max) => max - 1
@@ -23,15 +23,30 @@ test('stage games normalize opposite score directions and draw random outcomes o
 
 test('balloon games retain the raw count for rankings and scale it for stage scoring', () => {
   assert.ok(SHOW_GAME_MODES.includes('balloon_pop'))
-  for (const value of [0, 3, 5]) {
-    assert.deepEqual(calculateShowGame('balloon_pop', { value }), { value, score: value * 20 })
+  for (const [value, score] of [[0, 0], [4, 50], [6, 75], [8, 100], [32, 100]]) {
+    assert.deepEqual(calculateShowGame('balloon_pop', { value }), { value, score })
   }
-  for (const value of [-1, 1.5, 6, '4']) {
+  for (const value of [-1, 1.5, 33, '4']) {
     assert.throws(() => calculateShowGame('balloon_pop', { value }), /超出可提交/)
   }
   const attempts = [{ teamId: 'miss', value: 0 }, { teamId: 'hit', value: 3 }]
   const ballot = { seed: 'balloons', teamIds: ['absent', 'miss', 'hit'], draft: { game: 'balloon_pop', attempts } }
   assert.deepEqual(draftOrder(ballot), [attempts[1], attempts[0], { teamId: 'absent', value: null }])
+})
+
+test('color-scored balloon games rank by the total points and use their own stage scale', () => {
+  const game = 'balloon_pop_weighted'
+  assert.ok(SHOW_GAME_MODES.includes(game))
+  assert.equal(draftGames[game].direction, 'desc')
+  for (const [value, score] of [[0, 0], [12, 50], [24, 100], [93, 100]]) {
+    assert.deepEqual(calculateShowGame(game, { value }), { value, score })
+  }
+  for (const value of [-1, 2.5, 94, '12']) {
+    assert.throws(() => calculateShowGame(game, { value }), /超出可提交/)
+  }
+  const attempts = [{ teamId: 'pink', value: 3 }, { teamId: 'gold', value: 5 }]
+  const ballot = { seed: 'colors', teamIds: ['pink', 'gold'], draft: { game, attempts } }
+  assert.deepEqual(draftOrder(ballot), [attempts[1], attempts[0]])
 })
 
 test('extra stage films use actual cast and applied training and keep snapshots stable', () => {
