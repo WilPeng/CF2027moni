@@ -18,7 +18,7 @@ const AudienceVoteSession = require('../models/AudienceVoteSession')
 const AudienceMember = require('../models/AudienceMember')
 const Elimination = require('../models/Elimination')
 const DangerConfirm = require('../models/DangerConfirm')
-const { roundIds, findShowFormat, canEditShowRules, showTeamRatingRules, withRoundMutation, replaceRoundData } = require('../services/performanceMutation')
+const { roundIds, findShowFormat, showTeamRatingRules, withRoundMutation, replaceRoundData } = require('../services/performanceMutation')
 const { ensureRoundAudience, generateAudienceVoteForRound } = require('../services/audienceVoteService')
 const { SHOW_LABELS, formatError, normalizeShows, showEntries, calculateShow, calculateFormat, rankBy, rankShowTeamsByGroup } = require('../services/performanceFormat')
 const { planError, pkRosterError, assertPkSingleStage, poolNumber, lineupTeamIds, stageQuota, teamSongsReady, selectStage, castStage, usesCaptainLineup } = require('../services/showLineupStrategy')
@@ -44,7 +44,8 @@ async function clearShowSettlement(round, format, updates = {}, extraCollections
   const { result, settledAt, settledBy, ...saved } = format
   const next = {
     ...saved, revision: format.revision + 1, stageResults: [], openedShows: [], revealed: [],
-    scoreReveals: [], ratingReveals: [], matrixVisibility: [], published: false, ...updates
+    scoreReveals: [], ratingReveals: [], matrixVisibility: [], published: false,
+    ...(showFormatHasStarted(format) && { performanceStarted: true }), ...updates
   }
   if (!result && !extraCollections.length) {
     await collection().replaceOne({ _id: round.id }, next)
@@ -62,7 +63,10 @@ async function clearShowSettlement(round, format, updates = {}, extraCollections
 }
 
 async function restartShowFormat(round, format, resetPlayerResults) {
-  const updates = { ballotSeed: randomUUID() }
+  const updates = {
+    ballotSeed: randomUUID(),
+    performanceStarted: showFormatHasStarted(format) || await roundPerformanceStarted(round)
+  }
   const extraCollections = ['AudienceTeamVote', 'PerformanceRoundState']
   if (resetPlayerResults) {
     updates.seed = randomUUID()
@@ -73,9 +77,10 @@ async function restartShowFormat(round, format, resetPlayerResults) {
 
 async function loadContext(round) {
   const filter = { roundId: { $in: roundIds(round) } }
-  const [teams, members, assignments, songs, users, season] = await Promise.all([
+  const [teams, members, assignments, songs, users, season, performanceStarted] = await Promise.all([
     RoundTeam.find(filter), RoundTeamMember.find(filter), TeamSong.find(filter), Song.find({}),
-    User.find({ role: { $ne: 'admin' }, status: { $ne: 'eliminated' } }), Season.findOne({ id: round.seasonId })
+    User.find({ role: { $ne: 'admin' }, status: { $ne: 'eliminated' } }), Season.findOne({ id: round.seasonId }),
+    roundPerformanceStarted(round)
   ])
   const usersById = new Map(users.filter(user => !user.gameId || !season?.gameId || user.gameId === season.gameId)
     .map(user => [user.id, { id: user.id, name: user.name, attributes: user.attributes }]))
@@ -94,8 +99,24 @@ async function loadContext(round) {
   const availableSongs = songs.filter(song => !song.gameId || !season?.gameId || song.gameId === season.gameId)
   return {
     teams: roster, teamsById, songsById: new Map(availableSongs.map(song => [song.id, song])),
-    roundIndex: round.index, teamCount: round.teamCount ?? roster.length, season
+    roundIndex: round.index, teamCount: round.teamCount ?? roster.length, season, performanceStarted
   }
+}
+
+async function roundPerformanceStarted(round) {
+  return Boolean(await PerformanceRoundState.findOne({ roundId: { $in: roundIds(round) }, started: true }))
+}
+
+function showFormatHasStarted(format) {
+  // Older restarts kept the new ballot seed after clearing the performance state and results.
+  return Boolean(format?.result || format?.stageResults?.some(result => result.kind !== 'pre_show') ||
+    (format?.performanceStarted ?? format?.ballotSeed))
+}
+
+function canEditShowRules(format, { season, roundIndex, performanceStarted }) {
+  return Boolean(season && !performanceStarted && !showFormatHasStarted(format) &&
+    (season.currentRound < roundIndex || (season.currentRound === roundIndex &&
+      !['danger_confirm', 'elimination', 'completed'].includes(season.currentStage))))
 }
 
 function requireCurrentPerformance(round, season) {
@@ -129,7 +150,7 @@ function lineupView(format, context, round, actor, ballots, teamWorkspace = fals
   if (!admin && !captain && (!teamWorkspace || !memberTeam)) throw formatError('请先加入本轮队伍', 403)
   const season = context.season
   const current = season?.currentRound === round.index
-  const adminEditable = admin && canEditLineupPlans(format, context)
+  const adminEditable = admin && canManageLineups(format, context)
   const adminInPerformance = admin && current && season.currentStage === 'performance'
   const castOpen = current && ['concurrent', 'teaming'].includes(season?.currentStage) &&
     (round.teamReleased || (round.groupingMode === 'song' && round.songReleased))
@@ -153,7 +174,7 @@ function lineupView(format, context, round, actor, ballots, teamWorkspace = fals
       const ballotManaged = Boolean(ballot)
       const activeDecision = ballotManaged && ballot.status !== 'settled'
       const fixedSeats = admin && activeDecision ? fixedSongSeats(ballot).filter(seat => ballot.pools.some(pool => pool.id === seat.poolId && pool.kind === kind)) : []
-      const assignmentEditable = admin && !locked && canEditLineupPlans(format, context) &&
+      const assignmentEditable = admin && !locked && canManageLineups(format, context) &&
         (lineupStrategy ? lineupStrategy.type !== 'shared' : ['x_show', 'pk_show', 'captain_show'].includes(kind)) &&
         (!activeDecision || (ballot.status === 'open' && !ballot.closedEarlyAt && ballot.deadline.getTime() > Date.now()))
       const songsConfirmed = ballotManaged && ballot.status === 'settled' && current &&
@@ -194,12 +215,11 @@ function lineupView(format, context, round, actor, ballots, teamWorkspace = fals
   }
 }
 
-function ruleSettings(shows, canEditOverallScoring) {
-  return shows.map(({ entries, stageCount, lineupStrategy, singleStagePerPlayer, includeScore, scoreMultiplier, ...rules }) =>
-    canEditOverallScoring ? rules : { ...rules, includeScore, scoreMultiplier })
+function ruleSettings(shows) {
+  return shows.map(({ entries, stageCount, lineupStrategy, singleStagePerPlayer, ...rules }) => rules)
 }
 
-function canEditLineupPlans(format, context) {
+function canManageLineups(format, context) {
   const { season, roundIndex } = context
   return Boolean(!format?.result && season && (season.currentRound < roundIndex ||
     (season.currentRound === roundIndex && ['preparation', 'captain_vote', 'concurrent', 'teaming', 'song_select', 'training', 'performance_draw'].includes(season.currentStage))))
@@ -211,8 +231,8 @@ function allocationSettings(show) {
 }
 
 function lineupPlanLock(show, format, context, ballots) {
-  if (!canEditLineupPlans(format, context)) return '进入公演后锁定舞台和派人策略'
   if (format?.stageResults?.some(result => result.kind === show.kind)) return '本秀已结算'
+  if (!canEditShowRules(format, context)) return '公演开始后锁定舞台和派人策略'
   const ballot = ballots?.find(item => item.kinds.includes(show.kind))
   if (ballot) {
     if (ballot.status === 'settled') return '本秀已统一分配曲目，舞台配额和分区已锁定'
@@ -226,8 +246,8 @@ function lineupPlanLock(show, format, context, ballots) {
 }
 
 function xShowCastSizeLock(show, format, context) {
-  if (!canEditLineupPlans(format, context)) return '进入公演后锁定每场人数'
   if (format?.stageResults?.some(result => result.kind === show.kind)) return '本秀已结算'
+  if (!canEditShowRules(format, context)) return '公演开始后锁定每场人数'
   return show.entries.some(entry => entry.playerIds.length) ? '调整每场人数前，请先清空本秀参演名单' : ''
 }
 
@@ -236,8 +256,10 @@ function canEditMatchups(format, season, roundIndex) {
     ['concurrent', 'teaming', 'song_select', 'training', 'performance_draw', 'performance'].includes(season.currentStage))
 }
 
-function canEditConcurrentFormat(format, season, roundIndex) {
-  return Boolean(format && !format.result && season?.currentRound === roundIndex && season.currentStage === 'concurrent')
+function canEditConcurrentFormat(format, context) {
+  const { season, roundIndex } = context
+  return Boolean(format && canEditShowRules(format, context) &&
+    season.currentRound === roundIndex && season.currentStage === 'concurrent')
 }
 
 async function updatePkPlans(round, plans, previous, format) {
@@ -291,6 +313,8 @@ function resizeShowStages(show) {
 function adminState(format, context, ballots) {
   const settled = settledShows(format).map(adminShowView)
   const xShow = format?.shows.find(show => show.kind === 'x_show' && show.lineupStrategy?.type === 'team')
+  const rulesEditable = canEditShowRules(format, context)
+  const concurrentEditable = canEditConcurrentFormat(format, context)
   return {
     revision: format?.revision ?? 0, shows: format?.shows ?? null,
     result: format?.result ? { ...format.result, shows: settled } : null,
@@ -299,15 +323,15 @@ function adminState(format, context, ballots) {
     openedShows: format?.openedShows ?? [], ratingReveals: format ? teamRatingReveals(format, settled) : [],
     liveStandings: format ? liveFormatStandings(format, context.teams) : null,
     standingsColumns: format ? formatStandingColumns(format, settled, context.songsById) : [],
-    rulesLocked: !canEditShowRules(format, context.season, context.roundIndex),
-    concurrentScoringEditable: canEditConcurrentFormat(format, context.season, context.roundIndex),
-    lineupPlansEditable: canEditLineupPlans(format, context),
-    pkParticipationEditable: canEditLineupPlans(format, context) && !settled.some(show => show.kind === 'pk_show'),
+    rulesLocked: !rulesEditable,
+    concurrentScoringEditable: concurrentEditable,
+    lineupPlansEditable: rulesEditable,
+    pkParticipationEditable: rulesEditable && !settled.some(show => show.kind === 'pk_show'),
     lineupPlanLocks: Object.fromEntries((format?.shows ?? []).filter(show => show.kind !== 'team_show')
       .map(show => [show.kind, lineupPlanLock(show, format, context, ballots)])),
     xShowCastSizeLock: xShow ? xShowCastSizeLock(xShow, format, context) : '',
     matchupsEditable: canEditMatchups(format, context.season, context.roundIndex),
-    concurrentPkPlansEditable: canEditConcurrentFormat(format, context.season, context.roundIndex),
+    concurrentPkPlansEditable: concurrentEditable,
     safetyRules: readSafetyRules(format?.safetyRules), safeTeams: showSafety(format, true),
     teams: context.teams.map(team => ({
       ...team, players: team.players.map(({ id, name }) => ({ id, name }))
@@ -497,7 +521,8 @@ function createPerformanceFormatRouter(resolveRound) {
     }
     const [context, ballots] = await Promise.all([loadContext(round), readSongBallots(round)])
     const locked = Boolean(format?.result || await TeamPerformance.findOne({ roundId: { $in: roundIds(round) } }))
-    return { ...adminState(format, context, ballots), locked }
+    const state = adminState(format, context, ballots)
+    return { ...state, rulesLocked: locked || state.rulesLocked, locked }
   }))
 
   router.get('/matrix', auth, endpoint(async (round, req) => {
@@ -715,10 +740,9 @@ function createPerformanceFormatRouter(resolveRound) {
     const isMatchup = rule => rule.source === 'matchup'
     const previousPkRules = previousSafety.filter(isMatchup)
     const previousRankRules = previousSafety.filter(rule => !isMatchup(rule))
-    const canEditRules = canEditShowRules(format, context.season, round.index)
-    const canEditConcurrentScoring = canEditConcurrentFormat(format, context.season, round.index)
+    const canEditRules = canEditShowRules(format, context)
     if (req.body.matchupPlans !== undefined && !canEditRules) {
-      throw formatError('PK 场次和名额须在预先准备阶段设置', 409)
+      throw formatError('公演开始后，PK 场次和名额已锁定', 409)
     }
     const requestedRules = req.body.safetyRules ?? previousRankRules
     if (!Array.isArray(requestedRules) || requestedRules.some(rule => rule?.source === 'matchup' || rule?.source === 'team_show_pk')) {
@@ -730,15 +754,15 @@ function createPerformanceFormatRouter(resolveRound) {
     const rankRules = safetyRules.filter(rule => !isMatchup(rule))
     const performing = context.season.currentRound === round.index && context.season.currentStage === 'performance'
     if (!canEditRules && (!previousShows ||
-        JSON.stringify(ruleSettings(previousShows, canEditConcurrentScoring)) !== JSON.stringify(ruleSettings(shows, canEditConcurrentScoring)) ||
-        (!canEditConcurrentScoring && JSON.stringify(previousRankRules) !== JSON.stringify(rankRules)))) {
-      throw formatError('本轮赛制已锁定。排名安全资格和总榜计分可在预先准备或并发行动时设置', 409)
+        JSON.stringify(ruleSettings(previousShows)) !== JSON.stringify(ruleSettings(shows)) ||
+        JSON.stringify(previousRankRules) !== JSON.stringify(rankRules))) {
+      throw formatError('本轮赛制已锁定', 409)
     }
     for (const previous of previousShows ?? []) {
       if (previous.kind === 'team_show') continue
       const updated = shows.find(show => show.kind === previous.kind)
       if (previous.kind === 'pk_show' && previous.singleStagePerPlayer !== updated.singleStagePerPlayer) {
-        if (!canEditLineupPlans(format, context) || format.stageResults?.some(result => result.kind === 'pk_show')) {
+        if (!canEditRules || format.stageResults?.some(result => result.kind === 'pk_show')) {
           throw formatError('当前阶段无法修改 PK 秀的参演限制', 409)
         }
         if (ballots.some(ballot => ballot.kinds.includes('pk_show'))) {
@@ -750,9 +774,6 @@ function createPerformanceFormatRouter(resolveRound) {
       const castSizeChanged = previous.lineupStrategy?.type === 'team' && updated.lineupStrategy?.type === 'team' &&
         previous.lineupStrategy.playersPerStage !== updated.lineupStrategy.playersPerStage
       if (allocationChanged || castSizeChanged) {
-        if (allocationChanged && !previous.lineupStrategy && !updated.lineupStrategy && !canEditShowRules(format, context.season, round.index)) {
-          throw formatError('自由安排的舞台数量须在预先准备阶段设置', 409)
-        }
         const reason = allocationChanged ? lineupPlanLock(previous, format, context, ballots) : xShowCastSizeLock(previous, format, context)
         if (reason) throw formatError(reason, 409)
       }
@@ -788,8 +809,8 @@ function createPerformanceFormatRouter(resolveRound) {
     const [format, context, ballots] = await Promise.all([findShowFormat(round), loadContext(round), readSongBallots(round)])
     requireRevision(format, req.body.revision)
     await requireEditable(round, format, context.season)
-    if (!canEditConcurrentFormat(format, context.season, round.index)) {
-      throw formatError('请在预先准备中保存公演赛制，或在本轮并发行动中调整已保存的 PK 赛制', 409)
+    if (!canEditConcurrentFormat(format, context)) {
+      throw formatError('请在公演开始前通过公演赛制保存 PK 场次', 409)
     }
     const rules = readSafetyRules(format.safetyRules)
     const matchups = await updatePkPlans(round, req.body.matchupPlans, rules.filter(rule => rule.source === 'matchup'), format)
@@ -834,11 +855,13 @@ function createPerformanceFormatRouter(resolveRound) {
   })))
 
   router.delete('/', auth, requireAdmin, endpoint((round, req) => withRoundMutation(round, async () => {
-    const [format, season] = await Promise.all([findShowFormat(round), Season.findOne({ id: round.seasonId })])
+    const [format, season, performanceStarted] = await Promise.all([
+      findShowFormat(round), Season.findOne({ id: round.seasonId }), roundPerformanceStarted(round)
+    ])
     requireRevision(format, req.body.revision)
     await requireEditable(round, format, season)
     await assertSongBallotAllows(round, ballotKinds)
-    if (!canEditShowRules(format, season, round.index)) throw formatError('本轮赛制已锁定', 409)
+    if (!canEditShowRules(format, { season, roundIndex: round.index, performanceStarted })) throw formatError('本轮赛制已锁定', 409)
     if (format?.stageResults?.length) throw formatError('已有环节结算，请先撤回，再切换赛制', 409)
     await updatePkPlans(round, [], readSafetyRules(format?.safetyRules).filter(rule => rule.source === 'matchup'), format)
     await collection().deleteOne({ _id: round.id })
@@ -869,7 +892,10 @@ function createPerformanceFormatRouter(resolveRound) {
     const { scoring, films } = await loadScoringContext(round, format, context)
     const result = settleShowSafety(addShowFilms(calculateShow(show, scoring), format.shows, films), format, context)
     if (result.ballots?.length) await ensureRoundAudience(round)
-    const next = { ...format, revision: format.revision + 1, stageResults: [...format.stageResults, result] }
+    const next = {
+      ...format, revision: format.revision + 1, stageResults: [...format.stageResults, result],
+      ...(context.season.currentStage === 'performance' && { performanceStarted: true })
+    }
     await collection().replaceOne({ _id: round.id }, next)
     return { ...adminState(next, context), locked: false }
   })))

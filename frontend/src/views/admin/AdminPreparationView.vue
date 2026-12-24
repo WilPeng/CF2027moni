@@ -118,6 +118,7 @@ import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import { useRoute } from 'vue-router'
 import { useSeasonStore } from '../../stores/seasonStore'
 import { usePlayerStore } from '../../stores/playerStore'
+import { useSfRefresh } from '../../composables/useSfRefresh'
 import { updateTeamSetup, getRoundTeams, getFreeTeamSetupSongs, doRequest } from '../../services/api'
 import type { FreeTeamSetupOption, GroupingMode } from '../../services/api'
 import type { RoundTeam } from '../../types/round'
@@ -371,6 +372,8 @@ async function loadFormat(round: number, sequence: number) {
 }
 
 onMounted(loadData)
+useSfRefresh(() => loadFormat(currentRound.value, loadSequence),
+  /\/season\/(?:set|next)(?:\/|\?|$)|\/performance\/(?:start|restart|show-format\/(?:settle|settle-show|reopen))(?:\/|\?|$)/)
 
 // 切换轮次时重新加载配置
 watch(currentRound, () => {

@@ -8,8 +8,8 @@
         </div>
         <div class="round-toolbar">
           <t-tag v-if="state.rulesLocked" variant="light">秀型和计分方式已锁定</t-tag>
-          <t-button v-if="planMode && state.shows && !state.rulesLocked && !state.locked" variant="text" :disabled="busy" @click="restoreLegacy">使用原有团秀流程</t-button>
-          <t-button v-if="(canSaveChanges || canSaveLineupPlans || canEditRankingSettings) && (planMode || showDirty)" theme="primary" :loading="pending === 'save'"
+          <t-button v-if="planMode && canSaveChanges && state.shows && !state.stageResults.length" variant="text" :disabled="busy" @click="restoreLegacy">使用原有团秀流程</t-button>
+          <t-button v-if="canSaveChanges && (planMode || showDirty)" theme="primary" :loading="pending === 'save'"
             :disabled="busy"
             @click="save">{{ saveLabel }}</t-button>
           <t-button v-if="!planMode && !isPkSection && state.shows && !state.result" variant="outline"
@@ -21,10 +21,7 @@
         {{ planMode && !state.rulesLocked ? '保存赛制后，本轮将使用下方设置。' :
           planMode ? '本轮使用原有团秀流程。总榜倍率、排名安全资格和 PK 场次适用于已保存的多秀赛制。' : '本轮当前使用原有团秀流程。' }}
       </p>
-      <div v-if="planMode && state.shows && state.rulesLocked" class="round-toolbar">
-        <p class="round-inline-note">{{ canEditRankingSettings ? '并发行动期间可调整尚未结算来源的排名安全资格、总榜计分和 PK 场次。' :
-          '排名安全资格和总榜计分已锁定。' }}{{ state.lineupPlansEditable ? '未分配的舞台仍可调整选歌与派人策略。' : '' }}</p>
-      </div>
+      <p v-if="planMode && !state.rulesLocked && !state.locked" class="round-inline-note">公演开始前可修改赛制。</p>
       <div v-if="!planMode && !isPkSection" class="round-toolbar">
         <router-link class="round-inline-link"
           :to="{ name: 'AdminRoundTeam', params: { round: roundNumber }, query: { tab: 'lineup' } }">额外秀参演名单</router-link>
@@ -35,7 +32,7 @@
         extraShows.some(show => show.kind === 'pre_show' && show.enabled) && !settledKinds.has('pre_show')" class="round-inline-note">
         赛前秀结算前，管理员可在「额外秀参演名单」补派选手，也可在「额外秀选歌」补录曲目。
       </p>
-      <p v-if="state.shows && (canSaveChanges || canSaveLineupPlans || canEditRankingSettings) && dirty" class="round-inline-note">有未保存的修改。</p>
+      <p v-if="state.shows && canSaveChanges && dirty" class="round-inline-note">有未保存的修改。</p>
       <div v-if="planMode" class="round-toolbar" role="group" aria-label="额外秀开关">
         <t-button v-for="show in extraShows" :key="show.kind" size="small"
           :variant="show.enabled ? 'base' : 'outline'" :theme="show.enabled ? 'primary' : 'default'"
@@ -105,9 +102,7 @@
 
     <SafetyPkPlan v-if="planMode" id="pk-safety-plan" tabindex="-1"
       v-model="matchupPlans" :sources="editableMatchupSources" :locked-sources="settledSources"
-      :editable="canSaveChanges || canSaveConcurrentPkPlans" :busy="busy" :error="invalidPkPlan">
-      <t-button v-if="canSaveConcurrentPkPlans" theme="primary" :loading="pending === 'save-pk-plans'"
-        :disabled="busy || !planDirty || Boolean(invalidPkPlan)" @click="saveConcurrentPkPlans">保存 PK 场次</t-button>
+      :editable="canSaveChanges" :busy="busy" :error="invalidPkPlan">
       <router-link v-if="state.matchupsEditable && savedMatchups.length" class="round-inline-link"
         :to="{ name: 'AdminRoundTeam', params: { round: roundNumber }, query: { tab: 'team-pk' } }">前往指定 PK 对阵</router-link>
     </SafetyPkPlan>
@@ -188,7 +183,7 @@
             {{ lineupSummary(show) }} <router-link :to="{ name: 'AdminRoundShowLineup', params: { round: roundNumber } }">前往选歌管理</router-link>
           </p>
           <p v-if="lineupError(show)" class="format-error">{{ lineupError(show) }}</p>
-          <fieldset :disabled="!canSaveChanges" class="format-fields">
+          <fieldset :disabled="!canSaveChanges || settledKinds.has(show.kind)" class="format-fields">
           <div class="format-fields-row">
             <label>
               投票与计分方式
@@ -348,7 +343,7 @@ import SafetyPkEditor from './SafetyPkEditor.vue'
 import SafetyPkPlan from './SafetyPkPlan.vue'
 import { defaultLineupStrategy, defaultShows, matchupError, matchupPlanError, safetySources, scoreSourceLabels, showGameOptions, showLabels } from '../../types/showFormat'
 import type { AdminShowFormatState, MatchupPlan, MatchupSafetyRule, RankSafetyRule, RevealPosition, SafetySource, ShowConfig, ShowEntry, ShowFormatResult, ShowKind, ShowMatrixVisibility } from '../../types/showFormat'
-import { deleteShowFormat, getAdminShowFormat, previewShowFormat, revealShowScore, revealTeamShowRating, runShowFormatAction, savePkAssignments, savePkPlans, saveShowFormat, setShowMatrixVisibility } from '../../services/showFormatService'
+import { deleteShowFormat, getAdminShowFormat, previewShowFormat, revealShowScore, revealTeamShowRating, runShowFormatAction, savePkAssignments, saveShowFormat, setShowMatrixVisibility } from '../../services/showFormatService'
 
 const props = defineProps<{ state: AdminShowFormatState; roundId: string; roundNumber: number; canSettle: boolean; canRunPreShow?: boolean; planMode?: boolean; teamCount?: number }>()
 const emit = defineEmits<{ update: [state: AdminShowFormatState] }>()
@@ -381,10 +376,7 @@ const savedPlans = computed<MatchupPlan[]>(() => savedMatchups.value.map((rule, 
 })))
 const pkDirty = computed(() => !props.planMode && JSON.stringify(matchups.value) !== JSON.stringify(savedMatchups.value))
 const planDirty = computed(() => props.planMode && JSON.stringify(matchupPlans.value) !== JSON.stringify(savedPlans.value))
-const saveLabel = computed(() => {
-  if (!props.planMode) return '保存舞台分'
-  return props.state.rulesLocked && !canEditRankingSettings.value ? '保存选歌与派人策略' : '保存赛制'
-})
+const saveLabel = computed(() => props.planMode ? '保存赛制' : '保存舞台分')
 const original = ref('')
 const error = ref('')
 const pending = ref('')
@@ -402,15 +394,10 @@ const invalidLineup = computed(() => props.planMode ? draft.value.filter(show =>
 const invalidAbstainRange = computed(() => props.planMode && !props.state.rulesLocked && draft.value.some(show =>
   show.enabled && singleChoice(show) && !validAbstainRange(show.abstainRange)))
 const canSaveChanges = computed(() => !props.state.locked && (props.planMode ? !props.state.rulesLocked : Boolean(props.state.shows)))
-const canEditRankingSettings = computed(() => props.planMode && !props.state.locked &&
-  (!props.state.rulesLocked || props.state.concurrentScoringEditable))
+const canEditRankingSettings = computed(() => props.planMode && canSaveChanges.value)
 const invalidScoreMultiplier = computed(() => canEditRankingSettings.value && draft.value.some(show => !validScoreMultiplier(show.scoreMultiplier)))
-const canSaveConcurrentPkPlans = computed(() => props.planMode && !props.state.locked && props.state.concurrentPkPlansEditable)
 const canEditXCastSize = computed(() => !props.state.locked && props.state.lineupPlansEditable && !props.state.xShowCastSizeLock)
 const canEditPkParticipation = computed(() => !props.state.locked && props.state.pkParticipationEditable)
-const canSaveLineupPlans = computed(() => props.planMode && draft.value.some(show => show.enabled && show.kind !== 'team_show' &&
-  ((defaultLineupStrategy(show.kind) && canEditLineup(show.kind)) || (show.lineupStrategy?.type === 'team' && canEditXCastSize.value) ||
-    (show.kind === 'pk_show' && canEditPkParticipation.value))))
 const canEditPk = computed(() => !props.planMode && canSaveChanges.value && props.state.matchupsEditable)
 const activeSources = computed(() => safetySources(draft.value))
 const settledSources = computed<SafetySource[]>(() => props.state.result
@@ -419,7 +406,7 @@ const settledSources = computed<SafetySource[]>(() => props.state.result
 const editableMatchupSources = computed(() => activeSources.value.filter(source => !settledSources.value.includes(source)))
 const invalidPk = computed(() => canEditPk.value && pkDirty.value
   ? matchupError(matchups.value, props.state.teams, settledSources.value) : '')
-const invalidPkPlan = computed(() => props.planMode && (canSaveChanges.value || canSaveConcurrentPkPlans.value)
+const invalidPkPlan = computed(() => props.planMode && canSaveChanges.value
   ? matchupPlanError(matchupPlans.value, activeSources.value) : '')
 const pkResults = computed(() => [
   ...(props.state.result?.matchupResults ?? []),
@@ -468,7 +455,7 @@ function canEditLineup(kind: ShowKind) {
 }
 
 function canEditStageCount(show: ShowConfig) {
-  return canEditLineup(show.kind) && (!props.state.rulesLocked || Boolean(show.lineupStrategy))
+  return canEditLineup(show.kind)
 }
 
 function setStageCount(show: DraftShow, event: Event) {
@@ -565,14 +552,10 @@ watch([() => props.roundId, () => props.state.revision, () => Boolean(props.stat
     const saved = new Map(teamShow.entries.map(entry => [entry.teamId, entry]))
     teamShow.entries = availableTeams.value.map(team => saved.get(team.id) ?? blankEntry(team.id, team.id))
   }
-  if (pending.value !== 'save-pk-plans') {
-    draft.value = shows
-    safetyRules.value = state.safetyRules.filter(rule => rule.source !== 'matchup').map(rule => ({ ...rule }))
-    original.value = JSON.stringify([shows, safetyRules.value])
-  }
-  if (pending.value !== 'save' || !canSaveConcurrentPkPlans.value) {
-    matchupPlans.value = savedPlans.value.map(plan => ({ ...plan }))
-  }
+  draft.value = shows
+  safetyRules.value = state.safetyRules.filter(rule => rule.source !== 'matchup').map(rule => ({ ...rule }))
+  original.value = JSON.stringify([shows, safetyRules.value])
+  matchupPlans.value = savedPlans.value.map(plan => ({ ...plan }))
   // Saving scores does not change the stored assignments or discard an open assignment draft.
   if (pending.value !== 'save' || !pkDirty.value) {
     matchups.value = savedMatchups.value.map(rule => ({ ...rule, teamIds: [...rule.teamIds] }))
@@ -683,14 +666,6 @@ function save() {
   })
 }
 
-function saveConcurrentPkPlans() {
-  if (!canSaveConcurrentPkPlans.value || !planDirty.value || invalidPkPlan.value) return
-  return perform('save-pk-plans', async () => {
-    emit('update', await savePkPlans(props.roundId, props.state.revision, matchupPlans.value))
-    MessagePlugin.success('PK 场次已保存')
-  })
-}
-
 function saveMatchups() {
   if (!canEditPk.value || !pkDirty.value || showDirty.value || invalidPk.value) return
   return perform('save-pk', async () => {
@@ -761,7 +736,7 @@ function publish(kind: ShowKind | 'all') {
 }
 
 function reopen() {
-  confirm('撤回本轮结算', '撤回后可编辑赛制并重新结算，已保存的舞台配置会保留。', () =>
+  confirm('撤回本轮结算', '撤回后可重新录入舞台分并结算。已保存的舞台配置会保留。', () =>
     perform('reopen', async () => emit('update', await runShowFormatAction(props.roundId, props.state.revision, 'reopen'))))
 }
 

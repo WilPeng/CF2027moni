@@ -1319,6 +1319,7 @@ test('optional shows support multiple team representatives, separate reveals, an
   const preShow = await write('/settle-show', { revision: 1, kind: 'pre_show' })
   assert.equal(preShow.status, 200)
   assert.equal(preShow.json.data.stageResults.length, 1)
+  assert.equal(preShow.json.data.rulesLocked, false)
   const revised = structuredClone(shows)
   revised[0].entries[0].score = 999
   assert.equal((await write('', { revision: 2, shows: revised }, admin, 'PUT')).status, 409)
@@ -1989,7 +1990,54 @@ test('guided extra shows confirm songs before casting and preserve balanced PK c
   assert.equal(new Set(pk.stages.flatMap(stage => stage.members.map(member => member.playerId))).size, 8)
 })
 
-test('pre-performance lineup settings stay editable after scoring locks and protect allocated songs', async t => {
+test('opening the performance workspace leaves the format editable until the round starts', async t => {
+  resetFixtures()
+  const roundId = 'performance-start-round'
+  data.Season.push({ id: 'season', currentRound: 1, currentStage: 'concurrent' })
+  data.Round.push({ id: roundId, seasonId: 'season', index: 1, teamCount: 2 })
+  const request = launch(t)
+  const token = await login(request, 'fixture-admin')
+  const path = '/performance/show-format'
+  const read = async () => (await request(path + '?roundId=' + roundId, { token })).json.data
+  const write = (target, method, body = {}) => request(target, { token, method, body: { roundId, ...body } })
+  const save = body => write(path, 'PUT', body)
+  const shows = ['team_show', 'pre_show', 'x_show', 'pk_show'].map(kind => ({
+    kind, enabled: kind === 'x_show', entries: [], scoreSource: 'simulated', includeScore: true,
+    winnerBonus: 0, tieAward: 'all', ...(kind === 'x_show' && { stageCount: 1 })
+  }))
+
+  const saved = await save({ revision: 0, shows })
+  assert.equal(saved.status, 200, saved.json.error)
+  const opened = await write('/performance/open', 'POST')
+  assert.equal(opened.status, 200, opened.json.error)
+  assert.equal(opened.json.data.started, false)
+  const state = await read()
+  assert.equal(state.rulesLocked, false)
+  assert.equal(state.lineupPlansEditable, true)
+
+  const revisedShows = state.shows.map(show => show.kind === 'x_show'
+    ? { ...show, stageCount: 2, scoreSource: 'manual', scoreMultiplier: 1.5 } : show)
+  const revised = await save({
+    revision: state.revision, shows: revisedShows, safetyRules: [{ source: 'x_show', top: 1 }],
+    matchupPlans: [{ compareBy: 'x_show', teamCount: 2, safeCount: 1, dangerCount: 1 }]
+  })
+  assert.equal(revised.status, 200, revised.json.error)
+  assert.equal(revised.json.data.shows.find(show => show.kind === 'x_show').entries.length, 2)
+  assert.equal(revised.json.data.safetyRules.length, 2)
+  assert.equal((await write(path, 'DELETE', { revision: revised.json.data.revision })).status, 200)
+  assert.equal((await save({ revision: 0, shows })).status, 200)
+
+  const started = await write('/performance/start', 'POST')
+  assert.equal(started.status, 200, started.json.error)
+  assert.equal((await read()).rulesLocked, true)
+  assert.equal((await save({ revision: 1, shows: revisedShows })).status, 409)
+  assert.equal((await write(path, 'DELETE', { revision: 1 })).status, 409)
+  assert.equal((await write('/season/set', 'POST', { round: 1, stage: 'concurrent' })).status, 200)
+  assert.equal((await read()).rulesLocked, true)
+  assert.equal((await write(path + '/pk-plans', 'PUT', { revision: 1, matchupPlans: [] })).status, 409)
+})
+
+test('pre-performance scoring and lineup settings stay editable and protect allocated songs', async t => {
   resetFixtures()
   const roundId = 'editable-lineup-round'
   data.Season.push({ id: 'season', currentRound: 1, currentStage: 'preparation' })
@@ -2014,15 +2062,18 @@ test('pre-performance lineup settings stay editable after scoring locks and prot
   assert.equal(saved.status, 200, saved.json.error)
   assert.equal((await request('/season/set', { token: admin, method: 'POST', body: { round: 1, stage: 'concurrent' } })).status, 200)
   let state = (await read()).json.data
-  assert.equal(state.rulesLocked, true)
+  assert.equal(state.rulesLocked, false)
   assert.equal(state.lineupPlansEditable, true)
   assert.equal(state.lineupPlanLocks.x_show, '')
   const grouped = { ...lineupStrategy, selection: 'grouped' }
   const changed = await write('', { revision: state.revision, shows: chooseX(state.shows, { lineupStrategy: grouped }) })
   assert.equal(changed.status, 200, changed.json.error)
   assert.deepEqual(changed.json.data.shows.find(show => show.kind === 'x_show').lineupStrategy, grouped)
-  state = changed.json.data
-  assert.equal((await write('', { revision: state.revision, shows: chooseX(state.shows, { scoreSource: 'manual' }) })).status, 409)
+  const updatedRules = await write('', {
+    revision: changed.json.data.revision, shows: chooseX(changed.json.data.shows, { scoreSource: 'manual' })
+  })
+  assert.equal(updatedRules.status, 200, updatedRules.json.error)
+  state = updatedRules.json.data
 
   const stageIds = state.shows.find(show => show.kind === 'x_show').entries.map(entry => entry.id)
   let revision = state.revision
@@ -2136,7 +2187,7 @@ test('prepare extra-show stage counts and confirm a legacy PK before cross-team 
   const plan = { id: slots[0].id, name: '跨团对决', songId: 'track', group: '对决组', allowGuests: true, playerIds: ['player'] }
   assert.equal((await lineup(6, 'cast', plan, host)).status, 409)
   assert.equal((await phase('concurrent')).status, 200)
-  assert.equal((await resize(6, (await readAdmin()).json.data.shows, 2)).status, 409)
+  assert.equal((await readAdmin()).json.data.rulesLocked, false)
   assert.equal((await lineup(6, 'cast', { ...plan, id: undefined }, host)).status, 409)
   assert.equal((await lineup(6, 'cast', { ...plan, playerIds: ['opponent'] }, host)).status, 409)
   assert.equal((await lineup(6, 'songs', { id: plan.id, songId: 'track' }, host)).status, 409)
@@ -2268,17 +2319,8 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   assert.deepEqual((await getRules()).rules, concurrentRules)
   assert.equal((await applyMechanism(null)).json.data.skipped[0].reason, 'RULES_LOCKED')
   assert.equal((await authWrite('/performance/team-rating-rules', { roundId, rules: mechanismRules }, 'PUT')).json.code, 'RULES_LOCKED')
-  assert.equal((await write('', {
-    revision: plannedRevision, shows, safetyRules: [{ source: 'overall', top: 5 }]
-  }, 'PUT')).status, 409)
-  assert.equal((await write('', { revision: plannedRevision, shows, matchupPlans: [] }, 'PUT')).status, 409)
-  assert.equal((await phase('preparation')).status, 200)
-  assert.equal((await write('', {
-    revision: plannedRevision, shows, safetyRules: [{ source: 'overall', top: 5 }]
-  }, 'PUT')).status, 409)
-  assert.equal((await phase('performance')).status, 200)
 
-  // Rosters and adjudicated scores are operational data, entered after the rules lock.
+  // Extra-show rosters are arranged separately once the round enters performance.
   const ready = structuredClone(shows)
   for (const [index, teamId] of teamIds.entries()) {
     ready[0].entries.push({ id: teamId, teamId, playerIds: [], score: [100, 90, 80, 70, 60, 60][index] })
@@ -2337,6 +2379,11 @@ test('multi-team PKs settle and reveal with their selected score sources', async
   const settled = await settleTeamShow()
   assert.equal(settled.status, 200, settled.json.error)
   let revision = settled.json.data.revision
+  assert.equal(settled.json.data.rulesLocked, true)
+  assert.equal((await write('', {
+    revision, shows: settled.json.data.shows, safetyRules: [{ source: 'overall', top: 5 }]
+  }, 'PUT')).status, 409)
+  assert.equal((await write('', { revision, shows: settled.json.data.shows, matchupPlans: [] }, 'PUT')).status, 409)
   assert.equal(settled.json.data.matchupsEditable, true)
   assert.deepEqual(settled.json.data.safeTeams[0].playerIds.sort(), ['player', 'teammate'])
   assert.deepEqual(settled.json.data.safeTeams.map(team => team.teamId), ['a', 'd'])
@@ -2669,6 +2716,8 @@ test('a restarted multi-show round can save new team rating rules and uses them 
   const reopened = await read(rulesPath)
   assert.equal(reopened.json.data.locked, false)
   assert.deepEqual(reopened.json.data.rules, rules('A'))
+  assert.equal((await read(formatPath)).json.data.rulesLocked, true)
+  delete data.RoundShowFormat[0].performanceStarted
   assert.equal((await read(formatPath)).json.data.rulesLocked, true)
 
   const mechanism = await write('/performance/rating-mechanisms', { name: '重开后的机制', rules: rules('D') })

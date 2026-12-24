@@ -5,8 +5,12 @@
         <h1>公演工作台</h1>
         <p>第 {{ currentRoundNumber }} 公演</p>
       </div>
-      <t-button v-if="canRestartPerformance" theme="danger" variant="outline" :loading="restarting"
-        :disabled="restartBusy" @click="openRestartDialog">重新开始公演</t-button>
+      <div class="round-toolbar">
+        <router-link v-if="formatState && !formatState.rulesLocked && !formatState.locked" class="round-inline-link"
+          :to="{ name: 'AdminRoundPreparation', params: { round: currentRoundNumber }, query: { tab: 'format' } }">修改公演赛制</router-link>
+        <t-button v-if="canRestartPerformance" theme="danger" variant="outline" :loading="restarting"
+          :disabled="restartBusy" @click="openRestartDialog">重新开始公演</t-button>
+      </div>
     </header>
     <div class="page-tabs">
       <RoundSections v-model="activeTab" :sections="visibleWorkAreas" label="公演工作区" />
@@ -553,7 +557,7 @@ useRevealRefresh(() => {
   const live = formatState.value?.liveStandings
   return live?.nextRevealInMs == null ? live?.nextRevealAt : Date.now() + live.nextRevealInMs
 }, refreshShowStandings)
-useSfRefresh(refreshShowStandings, /\/performance\/show-format(?:\/|\?|$)/, 0)
+useSfRefresh(refreshShowStandings, /\/performance\/(?:show-format|start)(?:\/|\?|$)|\/season\/(?:set|next)(?:\/|\?|$)/, 0)
 
 // ==================== 阶段一：选手发挥 ====================
 const performanceStarted = ref<boolean | null>(null)
@@ -611,6 +615,7 @@ async function handleStartPerformance() {
   try {
     await startPerformance(currentRoundIdComputed.value, generationMode.value)
     performanceStarted.value = true
+    void refreshShowStandings()
     MessagePlugin.success('本轮公演已开启')
   } catch (error) {
     MessagePlugin.error(error instanceof Error ? error.message : '开启公演失败')

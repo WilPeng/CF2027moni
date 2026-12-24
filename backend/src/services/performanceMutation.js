@@ -26,13 +26,6 @@ function clearPerformanceRating(filter, { detachTeam = false } = {}) {
   })
 }
 
-function canEditShowRules(format, season, roundIndex) {
-  return Boolean(!format?.rulesLockedAt && season && (
-    season.currentRound < roundIndex ||
-    (season.currentRound === roundIndex && season.currentStage === 'preparation')
-  ))
-}
-
 function canEditShowTeamRatingRules(format, season, roundIndex) {
   if (format?.result) return false
   const currentStage = season?.currentRound === roundIndex ? season.currentStage : null
@@ -41,8 +34,9 @@ function canEditShowTeamRatingRules(format, season, roundIndex) {
   if (currentStage === 'concurrent') return true
   if (format?.stageResults?.length) return false
   // ballotSeed is set by the full restart, including restarts made before this edit path existed.
-  return canEditShowRules(format, season, roundIndex)
-    || Boolean(format?.ballotSeed && currentStage === 'performance')
+  if (format?.ballotSeed && currentStage === 'performance') return true
+  return Boolean(!format?.rulesLockedAt && season &&
+    (season.currentRound < roundIndex || currentStage === 'preparation'))
 }
 
 function showTeamRatingRules(round, season, format) {
@@ -111,6 +105,6 @@ async function replaceRoundData(round, collectionNames, operation, filter = {}) 
 }
 
 module.exports = {
-  roundIds, findShowFormat, canEditShowRules, canEditShowTeamRatingRules, showTeamRatingRules,
+  roundIds, findShowFormat, canEditShowTeamRatingRules, showTeamRatingRules,
   lockShowRulesForStage, withRoundMutation, replaceRoundData, teamShowSettled, clearPerformanceRating
 }
