@@ -184,6 +184,7 @@
           >
             <t-option value="random" label="🎰 随机老虎机（随机）" />
             <t-option value="pointer" label="🎯 摆动指针（反应）" />
+            <t-option value="balloon_pop" label="🎈 旋转指针扎气球" />
             <t-option value="speed" label="⚡ 手速挑战（连击）" />
             <t-option value="strategy" label="🧠 策略抉择（风险）" />
             <t-option value="reflex" label="🔴 反应力（变灯点击）" />
@@ -225,6 +226,7 @@ import { useTeamStore } from '../../stores/teamStore'
 import { usePlayerStore } from '../../stores/playerStore'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import type { PerformanceGenerationMode } from '../../types/performance'
+import { BALLOON_MAX_SCORE } from '../../utils/balloonPop'
 import {
   setPerformanceGenerationMode,
   setConcurrentRelease,
@@ -301,6 +303,7 @@ const LOWER_BETTER_MODES = ['reflex', 'memory', 'bomb', 'spot_diff', 'math']
 const isLowerBetter = computed(() => LOWER_BETTER_MODES.includes(generationMode.value))
 const MODE_NAMES: Record<string, string> = {
   random: '随机分数', pointer: '摆动指针', speed: '手速挑战', strategy: '策略抉择',
+  balloon_pop: '旋转指针扎气球（个）',
   reflex: '反应力(ms)', memory: '记忆配对(秒)', bomb: '数字炸弹(秒)', spot_diff: '找不同(秒)', math: '算术(秒)'
 }
 const genModeZh = computed(() => MODE_NAMES[generationMode.value] || generationMode.value)
@@ -336,6 +339,7 @@ const performanceSegments = computed(() => {
 const MODE_HINTS: Record<string, string> = {
   random: '选手端点击后随机给出 0~100 分',
   pointer: '指针 0~100 摆动，越靠中间分数越高',
+  balloon_pop: '停止旋转指针并向上投掷，扎破的气球越多，成绩越高',
   speed: '限时快速点击，成绩为点击次数',
   strategy: '选择风险档位（30~50 / 20~70 / 0~100）',
   reflex: '变绿后点击，成绩为反应时间（毫秒，越小越好）',
@@ -383,7 +387,8 @@ async function handleGenerationModeChange(value: string | number | boolean) {
 
 // ==================== 生成 ====================
 function generateRandomValue(): number {
-  return Math.floor(Math.random() * 101) // 0 ~ 100
+  const max = generationMode.value === 'balloon_pop' ? BALLOON_MAX_SCORE : 100
+  return Math.floor(Math.random() * (max + 1))
 }
 
 // 为"未生成"的选手生成垫底成绩：不超过已有最低分（越大越好），或不低于已有最高分（越小越好）

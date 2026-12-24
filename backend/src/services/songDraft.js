@@ -7,6 +7,7 @@ const draftGames = {
   reflex: { direction: 'asc', minimumStartTime: 5000, minElapsed: 900 },
   memory: { direction: 'asc', minimumStartTime: 10000, minElapsed: 0 },
   math: { direction: 'desc', minimumStartTime: 31000, minElapsed: 0 },
+  balloon_pop: { direction: 'desc', minimumStartTime: 5000, minElapsed: 750 },
   ...timedDraftGames
 }
 

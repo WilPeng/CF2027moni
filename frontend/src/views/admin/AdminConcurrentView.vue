@@ -47,6 +47,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { useSeasonStore } from '../../stores/seasonStore'
 import { getConcurrentStatus, setConcurrentRelease, setPerformanceGenerationMode, getPerformanceRoundStatus } from '../../services/api'
 import type { ConcurrentStatusResponse, ConcurrentActionType } from '../../types/season'
+import type { PerformanceGenerationMode } from '../../types/performance'
 
 const route = useRoute()
 const router = useRouter()
@@ -56,7 +57,7 @@ const seasonStore = useSeasonStore()
 const loading = ref(false)
 const toggling = ref<ConcurrentActionType | ''>('')
 const status = ref<ConcurrentStatusResponse | null>(null)
-const genMode = ref<'random' | 'pointer' | 'speed' | 'strategy' | 'reflex' | 'memory' | 'bomb' | 'spot_diff' | 'math'>('random')
+const genMode = ref<PerformanceGenerationMode>('random')
 const savingMode = ref(false)
 const publishedMode = ref('')
 const stageChanging = ref(false)
@@ -134,6 +135,7 @@ async function loadData() {
 const MODE_NAMES: Record<string, { name: string; icon: string; desc: string }> = {
   random: { name: '随机老虎机', icon: '🎰', desc: '纯随机抽取' },
   pointer: { name: '摆动指针', icon: '🎯', desc: '反应与时机' },
+  balloon_pop: { name: '旋转指针扎气球', icon: '🎈', desc: '抓准时机停止并投掷，扎破越多成绩越高' },
   speed: { name: '手速挑战', icon: '⚡', desc: '快速连击' },
   strategy: { name: '策略抉择', icon: '🧠', desc: '风险权衡' },
   reflex: { name: '反应力', icon: '🔴', desc: '变灯点击' },

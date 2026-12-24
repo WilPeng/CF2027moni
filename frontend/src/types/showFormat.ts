@@ -106,6 +106,7 @@ export const showGameOptions: Array<{ value: PerformanceGenerationMode | 'none';
   { value: 'none', label: '关闭' },
   { value: 'random', label: '随机老虎机' },
   { value: 'pointer', label: '摆动指针' },
+  { value: 'balloon_pop', label: '旋转指针扎气球' },
   { value: 'speed', label: '手速挑战' },
   { value: 'strategy', label: '策略抉择' },
   { value: 'reflex', label: '反应力测试' },

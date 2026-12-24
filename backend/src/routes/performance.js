@@ -22,6 +22,7 @@ const { calcTeamRating, DEFAULT_TEAM_RATING_RULES, normalizeTeamRatingRules } = 
 const { RATING_TEXTS, computeRatingFaces, rollPlayerRating, calcPlayerScore } = require('../services/playerPerformanceScoring')
 const { needsFreeTeamApproval, freeTeamApprovalRequired } = require('../services/freeTeamMembership')
 const { approvalProbability, DEFAULT_VOTE_TUNING, SHOW_JUDGE_COUNT, seededRandom } = require('../services/showAudienceScoring')
+const { SHOW_GAME_MODES, BALLOON_MAX_SCORE } = require('../services/showStageGameConfig')
 const { createPerformanceFormatRouter, restartShowFormat, previewTeamShowVotes } = require('./performanceFormat')
 const { generateAudienceVoteForRound, clearAudienceVote, randomChineseName, randomGender, randomAge, randomOccupation, teamMatrixVisible } = require('../services/audienceVoteService')
 const PerformanceValue = require('../models/PerformanceValue')
@@ -34,7 +35,6 @@ const DangerConfirm = require('../models/DangerConfirm')
 const Elimination = require('../models/Elimination')
 const RatingMechanism = require('../models/RatingMechanism')
 
-const practiceModes = ['random', 'pointer', 'speed', 'strategy', 'reflex', 'memory', 'bomb', 'spot_diff', 'math']
 const timeModes = ['reflex', 'memory', 'bomb', 'spot_diff', 'math']
 const settlementCollections = [
   'TeamPerformance', 'PlayerPerformance', 'AudienceMember', 'AudienceTeamVote',
@@ -45,8 +45,12 @@ function hasPerformanceValue(value) {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
+function isBalloonCount(value) {
+  return Number.isInteger(value) && value >= 0 && value <= BALLOON_MAX_SCORE
+}
+
 function fallbackPerformanceRange(scores, mode) {
-  if (!scores.length) return { min: 0, max: 100 }
+  if (!scores.length) return { min: 0, max: mode === 'balloon_pop' ? BALLOON_MAX_SCORE : 100 }
   if (timeModes.includes(mode)) {
     const slowest = Math.ceil(Math.max(...scores))
     return { min: slowest + 1, max: slowest + 30 }
@@ -1309,7 +1313,7 @@ router.post('/start', auth, requireAdmin, async (req, res) => {
     if (!round) return res.status(400).json({ success: false, error: '未找到轮次（请传 roundId 或 roundIndex）', code: 'NO_ROUND' })
 
     const { generationMode } = req.body
-    const mode = practiceModes.includes(generationMode) ? generationMode : 'random'
+    const mode = SHOW_GAME_MODES.includes(generationMode) ? generationMode : 'random'
 
     const season = await getCurrentSeason()
     if (season) {
@@ -1346,7 +1350,7 @@ router.post('/generation-mode', auth, requireAdmin, async (req, res) => {
     if (!round) return res.status(400).json({ success: false, error: '未找到轮次', code: 'NO_ROUND' })
 
     const { generationMode } = req.body
-    if (!practiceModes.includes(generationMode)) {
+    if (!SHOW_GAME_MODES.includes(generationMode)) {
       return res.status(400).json({ success: false, error: '生成方式只能是 random/pointer/speed/strategy/reflex', code: 'INVALID_MODE' })
     }
 
@@ -1389,6 +1393,9 @@ router.post('/player-generate', auth, async (req, res) => {
       if (hasPerformanceValue(existing?.performanceValue)) {
         return res.status(409).json({ success: false, error: '您已生成过发挥值，不可重复', code: 'ALREADY_GENERATED', data: { performanceValue: existing.performanceValue } })
       }
+      if (state?.generationMode === 'balloon_pop') {
+        return res.status(409).json({ success: false, error: '请完成扎气球挑战后提交成绩', code: 'PLAY_REQUIRED' })
+      }
       const value = randomInt(0, 100)
       if (existing) {
         existing.performanceValue = value
@@ -1424,8 +1431,12 @@ router.post('/admin-generate', auth, requireAdmin, async (req, res) => {
       }
     const rId = round.id
 
-    // 生成成绩：支持手动指定或随机（不做裁剪，口径因玩法而异）
-    const value = hasPerformanceValue(manualValue) ? manualValue : randomInt(0, 100)
+    const state = await PerformanceRoundState.findOne(filter)
+    const balloonMode = state?.generationMode === 'balloon_pop'
+    const value = hasPerformanceValue(manualValue) ? manualValue : randomInt(0, balloonMode ? BALLOON_MAX_SCORE : 100)
+    if (balloonMode && !isBalloonCount(value)) {
+      return res.status(400).json({ success: false, error: '气球数量超出可提交的范围', code: 'INVALID_PARAMS' })
+    }
 
     // 查找选手所在队伍（兼容两种 roundId 格式）
     const frontRoundId = roundId
@@ -1665,6 +1676,10 @@ router.post('/player-status/save', auth, async (req, res) => {
       const pending = players.filter(player => player.performanceValue !== null)
       const updates = pending.filter(player => !onlyMissing || !hasPerformanceValue(byPlayer.get(player.playerId)?.performanceValue))
       if (updates.length) {
+        const state = await PerformanceRoundState.findOne(filter)
+        if (state?.generationMode === 'balloon_pop' && updates.some(player => !isBalloonCount(player.performanceValue))) {
+          return res.status(400).json({ success: false, error: '气球数量超出可提交的范围', code: 'INVALID_PARAMS' })
+        }
         const now = new Date().toISOString()
         await getCollection('PerformanceValue').bulkWrite(updates.map(({ playerId, performanceValue }) => {
           const previous = byPlayer.get(playerId)

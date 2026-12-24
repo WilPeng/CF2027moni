@@ -97,6 +97,8 @@
         <p class="hint">指针在 0 ~ 100 之间摆动，停得越靠近中间（100）分数越高，两侧为 0</p>
       </div>
 
+      <BalloonPopGame v-else-if="mode === 'balloon_pop'" :authorize-start="authorizeGameStart" @finish="finishDraw" />
+
       <!-- 手速模式：限定时间内连击 -->
       <div v-else-if="mode === 'speed'" class="speed-mode">
         <div class="speed-status">
@@ -395,6 +397,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import BalloonPopGame from '../../components/common/BalloonPopGame.vue'
 import RehearsalFilmPanel from '../../components/common/RehearsalFilmPanel.vue'
 import { useSfRefresh } from '../../composables/useSfRefresh'
 import { useRoute } from 'vue-router'
@@ -403,6 +406,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { getPlayerPerformanceStatus, savePerformancePlayerStatus, getPerformanceRoundStatus, getConcurrentReleaseStatus } from '../../services/api'
 import type { PerformanceGenerationMode } from '../../types/performance'
 import type { ShowStageGameAdapter } from '../../types/showStageExperience'
+import { BALLOON_MAX_SCORE } from '../../utils/balloonPop'
 
 const props = defineProps<{ stageGame?: ShowStageGameAdapter }>()
 const songDraft = computed(() => props.stageGame?.purpose === 'song-draft')
@@ -482,6 +486,7 @@ const modeLabel = computed(() => {
   const map: Record<string, string> = {
     random: '🎰 随机老虎机（纯随机）',
     pointer: '🎯 摆动指针（反应与时机）',
+    balloon_pop: '🎈 旋转指针扎气球',
     speed: '⚡ 手速挑战（快速连击）',
     strategy: '🧠 策略抉择（风险权衡）',
     reflex: '🔴 反应力测试（变灯点击）',
@@ -514,6 +519,7 @@ const isLowerBetter = computed(() => LOWER_BETTER_MODES.includes(mode.value) &&
   !(props.stageGame && (mode.value === 'math' || mode.value === 'bomb')))
 
 const valueUnit = computed(() => {
+  if (mode.value === 'balloon_pop') return '个'
   if (mode.value === 'reflex') return 'ms'
   if (props.stageGame && mode.value === 'math') return '题'
   if (props.stageGame && mode.value === 'bomb') return '次'
@@ -524,6 +530,7 @@ const valueUnit = computed(() => {
 
 const resultText = computed(() => {
   if (myValue.value === null) return ''
+  if (mode.value === 'balloon_pop') return '已记录扎破的气球数'
   if (props.stageGame && mode.value === 'math') return '已记录答对的题数'
   if (props.stageGame && mode.value === 'bomb') return '已记录安全试探的次数'
   if (isLowerBetter.value) {
@@ -539,6 +546,7 @@ const resultText = computed(() => {
 
 const valueClass = computed(() => {
   const v = myValue.value ?? 0
+  if (mode.value === 'balloon_pop') return v === BALLOON_MAX_SCORE ? 'high' : v > 0 ? 'good' : 'low'
   if (isLowerBetter.value) return 'good'
   if (v >= 70) return 'high'
   if (v >= 40) return 'good'
@@ -1200,6 +1208,7 @@ async function loadData() {
     const me = status?.players?.find(p => p.playerId === authStore.currentUser?.id)
     if (me?.generated && me.performanceValue !== null) {
       // 已生成：只显示发挥值，不再显示抽取界面
+      mode.value = status?.generationMode ?? 'random'
       myValue.value = me.performanceValue
       return
     }
@@ -1210,7 +1219,7 @@ async function loadData() {
       getPerformanceRoundStatus(roundId).catch(() => null)
     ])
     isReleased.value = !!release?.performanceReleased
-    const validModes = ['random', 'pointer', 'speed', 'strategy', 'reflex', 'memory', 'bomb', 'spot_diff', 'math']
+    const validModes = ['random', 'pointer', 'balloon_pop', 'speed', 'strategy', 'reflex', 'memory', 'bomb', 'spot_diff', 'math']
     if (roundStatus?.generationMode && validModes.includes(roundStatus.generationMode)) {
       mode.value = roundStatus.generationMode
     }

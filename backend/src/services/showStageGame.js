@@ -1,7 +1,7 @@
 const { createHash, randomInt } = require('node:crypto')
 const { getCollection } = require('../config/db')
 const { roundIds } = require('./performanceMutation')
-const { SHOW_GAME_MODES, showGameKey } = require('./showStageGameConfig')
+const { SHOW_GAME_MODES, BALLOON_MAX_SCORE, showGameKey } = require('./showStageGameConfig')
 
 const strategyRanges = { safe: [30, 50], balanced: [20, 70], gamble: [0, 100] }
 
@@ -37,6 +37,7 @@ function calculateShowGame(mode, { value, tier }, random = randomInt) {
       return { value: rolled, score: rolled }
     }
     case 'pointer': return { value: readValue(value, 100), score: value }
+    case 'balloon_pop': return { value: readValue(value, BALLOON_MAX_SCORE), score: normalize(value, 0, BALLOON_MAX_SCORE) }
     case 'speed': return { value: readValue(value, 500), score: normalize(value, 0, 100) }
     case 'reflex': return { value: readValue(value, 60000), score: 100 - normalize(value, 150, 1000) }
     case 'memory': return { value: readValue(value, 86400), score: 100 - normalize(value, 10, 120) }

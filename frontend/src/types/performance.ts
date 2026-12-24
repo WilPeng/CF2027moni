@@ -222,7 +222,7 @@ export interface PlayerResult {
 }
 
 // 发挥值生成方式
-export type PerformanceGenerationMode = 'random' | 'pointer' | 'speed' | 'strategy' | 'reflex' | 'memory' | 'bomb' | 'spot_diff' | 'math'
+export type PerformanceGenerationMode = 'random' | 'pointer' | 'balloon_pop' | 'speed' | 'strategy' | 'reflex' | 'memory' | 'bomb' | 'spot_diff' | 'math'
 
 // 公演配置
 export interface PerformanceConfig {
